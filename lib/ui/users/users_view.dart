@@ -23,7 +23,7 @@ String profileSummary(LocalProfile profile) {
   ];
   return [
     sources.isEmpty ? tr('未开放站源') : sources.join(' / '),
-    if (!profile.browse) tr('仅看追剧'),
+    if (!profile.browse) tr('仅看收藏'),
     profile.download ? tr('可下载') : tr('仅在线观看'),
   ].join(' · ');
 }
@@ -126,7 +126,7 @@ class UsersView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
               [
-                tr('各用户追剧与历史独立保存，下载文件本机共享。'),
+                tr('各用户收藏与历史独立保存，下载文件本机共享。'),
                 if (admin && profiles.length > 1 && !adminProtected)
                   tr('管理员未设密码，其他用户可直接切回。'),
               ].join('\n'),

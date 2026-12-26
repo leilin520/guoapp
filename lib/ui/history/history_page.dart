@@ -108,8 +108,8 @@ class _HistoryPageState extends State<HistoryPage> {
         title: Text(clear ? tr('清空观看记录？') : tr('删除 {0} 条观看记录？', [ids.length])),
         content: Text(
           clear
-              ? tr('将删除当前列出的 {0} 条观看记录，追剧不受影响。', [ids.length])
-              : tr('追剧不受影响。'),
+              ? tr('将删除当前列出的 {0} 条观看记录，收藏不受影响。', [ids.length])
+              : tr('收藏不受影响。'),
         ),
         actions: [
           FocusRing(

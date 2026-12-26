@@ -31,6 +31,10 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// cmsBatchMaxSites 是一次订阅导入最多安装的 CMS 站点数，防超大
+// 订阅把模块列表刷爆；正常订阅远低于此。
+const cmsBatchMaxSites = 300
+
 const (
 	convertedKindSpider = "spider"
 	convertedKindRule   = "rule"
@@ -64,9 +68,21 @@ type convertedManifest struct {
 	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 }
 
-// convertSourcePackage 把非 zip 输入转换成模块 zip。origin 是本地文件路径
-// 或下载地址，仅用于名称提取与裸 CMS 接口识别。
+// convertSourcePackage 把非 zip 输入转换成单个模块 zip（多站点
+// 订阅只取第一个，完整批量走 convertSourcePackages）。
 func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
+	packages, err := convertSourcePackages(raw, origin)
+	if err != nil {
+		return nil, err
+	}
+	return packages[0], nil
+}
+
+// convertSourcePackages 把非 zip 输入转换成一个或多个模块 zip：
+// MacCMS 订阅/配置数组/多行接口文本里的每个 CMS 站点各生成一个
+// 模块，批量安装。origin 是本地文件路径或下载地址，仅用于名称
+// 提取与裸 CMS 接口识别。
+func convertSourcePackages(raw []byte, origin string) ([][]byte, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 	if text == "" {
 		return nil, errors.New("文件为空，无法转换安装")
@@ -83,7 +99,11 @@ func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
 			return nil, err
 		}
 		if ok {
-			return zipModulePackage(manifest, code)
+			pkg, err := zipModulePackage(manifest, code)
+			if err != nil {
+				return nil, err
+			}
+			return [][]byte{pkg}, nil
 		}
 		return nil, errors.New("Python 源识别失败：未找到 class Spider")
 	}
@@ -99,12 +119,20 @@ func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
 	}
 	if strings.HasPrefix(text, "<") {
 		if isHTTPOrigin(origin) {
-			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return [][]byte{pkg}, nil
 		}
 		return nil, errors.New("这是接口返回的 XML/HTML，不是源配置；请直接填 CMS 接口地址，或导入 .js 源 / CMS 配置 JSON")
 	}
 	if looksLikeJSSource(text) || hasSourceExtension(origin, ".js") {
-		return convertJSSource(text, origin)
+		pkg, err := convertJSSource(text, origin)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{pkg}, nil
 	}
 	return nil, errors.New("无法识别的源格式：支持 .zip 模块包、JS 爬虫源（var spider）、DRpy 规则（var rule，js: 子集）、MacCMS 配置/接口、Python 源与 TVBox 订阅 JSON")
 }
@@ -680,7 +708,7 @@ func normalizeCMSAPI(api string) (normalized, baseURL, host string, err error) {
 	return parsed.String(), parsed.Scheme + "://" + parsed.Host, strings.ToLower(parsed.Hostname()), nil
 }
 
-func convertBareCMSText(text string) ([]byte, error) {
+func convertBareCMSText(text string) ([][]byte, error) {
 	lines := []string{}
 	for _, line := range strings.Split(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -714,12 +742,29 @@ func convertBareCMSText(text string) ([]byte, error) {
 	}
 	note := ""
 	if len(entries) > 1 {
-		note = fmt.Sprintf("共 %d 个 CMS 接口，本次只安装第一个；", len(entries))
+		note = fmt.Sprintf("多接口文本共 %d 个 CMS 接口，本次全部安装；", len(entries))
 	}
-	return buildCMSModule(entries[0].name, entries[0].api, note, nil, nil)
+	packages := [][]byte{}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		normalized, _, _, err := normalizeCMSAPI(entry.api)
+		if err != nil {
+			return nil, err
+		}
+		if seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		pkg, err := buildCMSModule(entry.name, entry.api, note, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		packages = append(packages, pkg)
+	}
+	return packages, nil
 }
 
-func convertJSONSource(text, origin string) ([]byte, error) {
+func convertJSONSource(text, origin string) ([][]byte, error) {
 	var decoded any
 	if err := json.Unmarshal([]byte(cleanTolerantJSON(text)), &decoded); err != nil {
 		return nil, fmt.Errorf("JSON 配置无法解析：%w", err)
@@ -731,39 +776,78 @@ func convertJSONSource(text, origin string) ([]byte, error) {
 		}
 		if api := firstStringField(value, "api", "apiUrl", "api_url", "url", "baseUrl", "base_url", "address"); api != "" {
 			name := firstStringField(value, "name", "title", "key")
-			return buildCMSModule(name, api, "", headerMapField(value), categoriesField(value))
+			pkg, err := buildCMSModule(name, api, "", headerMapField(value), categoriesField(value))
+			if err != nil {
+				return nil, err
+			}
+			return [][]byte{pkg}, nil
 		}
 		if _, hasList := value["list"]; hasList && isHTTPOrigin(origin) {
-			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return [][]byte{pkg}, nil
 		}
 		if _, hasClass := value["class"]; hasClass && isHTTPOrigin(origin) {
-			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return [][]byte{pkg}, nil
 		}
 		return nil, errors.New("JSON 里没有 CMS 接口（api）或 TVBox sites，无法转换")
 	case []any:
+		packages := [][]byte{}
+		seen := map[string]bool{}
 		for _, item := range value {
 			entry, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
 			if sites, ok := entry["sites"].([]any); ok {
-				return convertTVBoxSites(sites)
-			}
-			if api := firstStringField(entry, "api", "apiUrl", "url", "baseUrl"); api != "" {
-				note := ""
-				if len(value) > 1 {
-					note = fmt.Sprintf("共 %d 个 CMS 配置，本次只安装第一个；", len(value))
+				converted, err := convertTVBoxSites(sites)
+				if err != nil {
+					return nil, err
 				}
-				return buildCMSModule(firstStringField(entry, "name", "title", "key"), api, note, headerMapField(entry), categoriesField(entry))
+				packages = append(packages, converted...)
+				continue
 			}
+			api := firstStringField(entry, "api", "apiUrl", "url", "baseUrl")
+			if api == "" {
+				continue
+			}
+			normalized, _, _, err := normalizeCMSAPI(api)
+			if err != nil {
+				continue
+			}
+			if seen[normalized] {
+				continue
+			}
+			seen[normalized] = true
+			note := ""
+			if len(value) > 1 {
+				note = "CMS 配置数组，本次全部安装；"
+			}
+			pkg, err := buildCMSModule(firstStringField(entry, "name", "title", "key"), api, note, headerMapField(entry), categoriesField(entry))
+			if err != nil {
+				return nil, err
+			}
+			packages = append(packages, pkg)
 		}
-		return nil, errors.New("JSON 数组里没有 CMS 配置，无法转换")
+		if len(packages) == 0 {
+			return nil, errors.New("JSON 数组里没有 CMS 配置，无法转换")
+		}
+		if len(packages) > cmsBatchMaxSites {
+			return nil, fmt.Errorf("CMS 站点过多（%d 个，上限 %d），请拆分订阅后导入", len(packages), cmsBatchMaxSites)
+		}
+		return packages, nil
 	default:
 		return nil, errors.New("无法识别的 JSON 源配置")
 	}
 }
 
-func convertTVBoxSites(sites []any) ([]byte, error) {
+func convertTVBoxSites(sites []any) ([][]byte, error) {
 	type candidate struct {
 		name       string
 		api        string
@@ -797,14 +881,39 @@ func convertTVBoxSites(sites []any) ([]byte, error) {
 		})
 	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("订阅里没有可转换的 CMS 站点（type 0/1）；%d 个 JS/PY 等站点暂不能从订阅批量转换，请单独导入 .js 文件", unsupported)
+		return nil, fmt.Errorf("订阅里没有可转换的 CMS 站点（type 0/1）；%d 个 JS/PY 等站点暂不能从订阅批量转换，请单独导入 .js/.py 文件", unsupported)
 	}
 	note := ""
 	if len(candidates) > 1 || unsupported > 0 {
-		note = fmt.Sprintf("订阅含 %d 个 CMS 站点，本次只安装第一个（%s），其余未安装；", len(candidates), cleanSourceName(candidates[0].name))
+		note = fmt.Sprintf("订阅含 %d 个 CMS 站点，本次全部安装；", len(candidates))
+		if unsupported > 0 {
+			note += fmt.Sprintf("另有 %d 个 JS/PY 等站点未转换，需单独导入；", unsupported)
+		}
 	}
-	first := candidates[0]
-	return buildCMSModule(first.name, first.api, note, first.headers, first.categories)
+	packages := [][]byte{}
+	seen := map[string]bool{}
+	for _, candidate := range candidates {
+		normalized, _, _, err := normalizeCMSAPI(candidate.api)
+		if err != nil {
+			continue
+		}
+		if seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		pkg, err := buildCMSModule(candidate.name, candidate.api, note, candidate.headers, candidate.categories)
+		if err != nil {
+			return nil, err
+		}
+		packages = append(packages, pkg)
+	}
+	if len(packages) == 0 {
+		return nil, errors.New("订阅里的 CMS 接口地址均无效，无法转换")
+	}
+	if len(packages) > cmsBatchMaxSites {
+		return nil, fmt.Errorf("CMS 站点过多（%d 个，上限 %d），请拆分订阅后导入", len(packages), cmsBatchMaxSites)
+	}
+	return packages, nil
 }
 
 func siteTypeValue(value any) int {
@@ -2314,7 +2423,65 @@ function __rulePlay(rule, flag, playId) {
   return __mediaFromPlay({ parse: rule.play_parse ? 1 : 0, url: inputURL }, playId);
 }
 
-// ---- MacCMS 适配 ----
+// ---- MacCMS 适配（JSON type 1 / XML type 0 均支持）----
+function __cmsXMLText(value) {
+  var text = __str(value);
+  var cdata = text.match(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/);
+  if (cdata) return __trim(cdata[1]);
+  return __stripHTML(text);
+}
+function __cmsXMLField(block, tag) {
+  var match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">", "i"));
+  return match ? __cmsXMLText(match[1]) : "";
+}
+function __cmsParseXML(text) {
+  var data = { list: [], "class": [], pagecount: 0 };
+  var listMatch = text.match(/<list\b([^>]*)>/i);
+  if (listMatch) {
+    var pageCount = listMatch[1].match(/pagecount\s*=\s*["']?(\d+)/i);
+    if (pageCount) data.pagecount = Number(pageCount[1]) || 0;
+  }
+  var tyPattern = /<ty\b[^>]*\bid\s*=\s*["']?([^"'\s>]+)["']?[^>]*>([\s\S]*?)<\/ty>/gi;
+  var ty;
+  while ((ty = tyPattern.exec(text)) !== null) {
+    data["class"].push({ type_id: ty[1], type_name: __cmsXMLText(ty[2]) });
+  }
+  var videoPattern = /<video\b[^>]*>([\s\S]*?)<\/video>/gi;
+  var video;
+  while ((video = videoPattern.exec(text)) !== null) {
+    var block = video[1];
+    var playFrom = [];
+    var playURL = [];
+    var ddPattern = /<dd\b[^>]*\bflag\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/dd>/gi;
+    var dd;
+    while ((dd = ddPattern.exec(block)) !== null) {
+      playFrom.push(dd[1]);
+      playURL.push(__cmsXMLText(dd[2]));
+    }
+    if (!playURL.length) {
+      var dl = __cmsXMLField(block, "dl");
+      if (dl) { playFrom.push("默认线路"); playURL.push(dl); }
+    }
+    data.list.push({
+      vod_id: __cmsXMLField(block, "id"),
+      type_id: __cmsXMLField(block, "tid"),
+      vod_name: __cmsXMLField(block, "name"),
+      type_name: __cmsXMLField(block, "type"),
+      vod_pic: __cmsXMLField(block, "pic"),
+      vod_lang: __cmsXMLField(block, "lang"),
+      vod_area: __cmsXMLField(block, "area"),
+      vod_year: __cmsXMLField(block, "year"),
+      vod_remarks: __cmsXMLField(block, "note") || __cmsXMLField(block, "state"),
+      vod_actor: __cmsXMLField(block, "actor"),
+      vod_director: __cmsXMLField(block, "director"),
+      vod_content: __cmsXMLField(block, "des"),
+      vod_time: __cmsXMLField(block, "last"),
+      vod_play_from: playFrom.join("$$$"),
+      vod_play_url: playURL.join("$$$")
+    });
+  }
+  return data;
+}
 function __cmsFetch(query) {
   var api = __str(__config.api);
   var separator = api.indexOf("?") >= 0 ? (api.slice(-1) === "?" || api.slice(-1) === "&" ? "" : "&") : "?";
@@ -2322,11 +2489,11 @@ function __cmsFetch(query) {
   var text = typeof response === "string" ? response : response.text;
   var status = typeof response === "string" ? 200 : response.status;
   if (!text) throw new Error("采集接口无响应（HTTP " + status + "）");
-  var data;
-  try { data = JSON.parse(text); } catch (e) {
-    throw new Error("采集接口返回不是 JSON，请检查接口地址");
+  var trimmed = __trim(text);
+  if (trimmed.charAt(0) === "<") return __cmsParseXML(trimmed);
+  try { return JSON.parse(trimmed); } catch (e) {
+    throw new Error("采集接口返回不是 JSON/XML，请检查接口地址");
   }
-  return data;
 }
 function __cmsCategories() {
   if (__config.categories && __config.categories.length) return __config.categories;
@@ -2361,9 +2528,23 @@ function __cmsSearch(page, query) {
   return __cmsPage("ac=videolist" + wd + "&pg=" + page, "ac=detail" + wd + "&pg=" + page, page);
 }
 function __cmsDetail(sourceId) {
-  var data = __cmsFetch("ac=detail&ids=" + encodeURIComponent(sourceId));
-  if (!data.list || !data.list.length) throw new Error("采集接口详情为空");
-  return __detailFromVod(data.list[0], sourceId, __config.baseURL);
+  var ids = encodeURIComponent(sourceId);
+  var data = null;
+  try { data = __cmsFetch("ac=detail&ids=" + ids); } catch (e) { data = null; }
+  var vod = data && data.list && data.list.length ? data.list[0] : null;
+  if (!vod || !vod.vod_play_url) {
+    // XML 站（type 0）详情走 ac=videolist&ids=，部分 JSON 站
+    // ac=detail 不带播放地址时也回退到 videolist。
+    try {
+      var fallback = __cmsFetch("ac=videolist&ids=" + ids);
+      if (fallback.list && fallback.list.length &&
+          (fallback.list[0].vod_play_url || !vod)) {
+        vod = fallback.list[0];
+      }
+    } catch (e) {}
+  }
+  if (!vod) throw new Error("采集接口详情为空");
+  return __detailFromVod(vod, sourceId, __config.baseURL);
 }
 
 // ---- guo 模块导出 ----

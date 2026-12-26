@@ -408,7 +408,7 @@ class SyncSnapshot {
     final followStates = <String, FollowState>{};
     if (rawStates != null) {
       if (rawStates is! Map || rawStates.length > webDavMaxFavorites) {
-        throw FormatException(tr('云端追剧状态无效'));
+        throw FormatException(tr('云端收藏状态无效'));
       }
       for (final entry in rawStates.entries) {
         if (entry.key is! String || !favoriteIds.contains(entry.key)) continue;

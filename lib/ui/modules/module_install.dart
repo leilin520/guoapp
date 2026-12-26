@@ -8,7 +8,61 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 
-Future<String?> applyModuleInstall(
+/// 安装一个已准备好的模块；MacCMS 订阅等多站点导入时 module.batch
+/// 含全部站点，逐个安装并启用，失败的跳过。返回实际安装数与
+/// 提示（全部失败时抛错）。
+Future<({int installed, String? warning})> applyModuleInstall(
+  AppRepository repository,
+  LocalStore store,
+  SourceModule module, {
+  bool enable = true,
+}) async {
+  final targets = module.batch.isEmpty ? [module] : module.batch;
+  if (targets.length == 1) {
+    return (
+      installed: 1,
+      warning: await _applySingleInstall(
+        repository,
+        store,
+        targets.single,
+        enable: enable,
+      ),
+    );
+  }
+  var installed = 0;
+  final failures = <String>[];
+  final notices = <String>[];
+  for (final target in targets) {
+    try {
+      final warning = await _applySingleInstall(
+        repository,
+        store,
+        target,
+        enable: enable,
+      );
+      installed++;
+      if (warning != null) notices.add(warning);
+    } catch (failure) {
+      failures.add(tr('{0}：{1}', [target.name, failure]));
+    }
+  }
+  if (installed == 0) {
+    throw AppFailure(
+      tr('站源{0}失败：{1}', [tr('安装'), failures.join(tr('；'))]),
+    );
+  }
+  return (
+    installed: installed,
+    warning: [
+      tr('已{0} {1} 个站源', [tr('安装'), installed]),
+      if (failures.isNotEmpty)
+        tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
+      ...notices,
+    ].join(tr('，')),
+  );
+}
+
+Future<String?> _applySingleInstall(
   AppRepository repository,
   LocalStore store,
   SourceModule module, {
@@ -58,7 +112,7 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
   for (final entry in entries) {
     if (canContinue != null && !canContinue()) break;
     try {
-      final warning = await applyModuleInstall(
+      final result = await applyModuleInstall(
         repository,
         store,
         await repository.prepareModule(
@@ -67,8 +121,8 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
         ),
         enable: enable,
       );
-      succeeded++;
-      if (warning != null) notices.add(warning);
+      succeeded += result.installed;
+      if (result.warning != null) notices.add(result.warning!);
     } catch (failure) {
       failures.add(tr('{0}：{1}', [entry.name, failure]));
     }

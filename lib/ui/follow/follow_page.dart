@@ -131,17 +131,17 @@ class _FollowPageState extends State<FollowPage> {
           ? tr('已停止，发现 {0} 部有更新', [result.updated])
           : tr('已停止检查更新');
     } else if (result.checked == 0) {
-      message = tr('当前追剧无需检查更新');
+      message = tr('当前收藏无需检查更新');
     } else if (result.updated > 0) {
       message = result.failed > 0
           ? tr('发现 {0} 部有更新，{1} 部检查失败', [result.updated, result.failed])
-          : tr('发现 {0} 部追剧有更新', [result.updated]);
+          : tr('发现 {0} 部收藏有更新', [result.updated]);
     } else if (result.failed == result.checked) {
       message = tr('检查更新失败，请稍后再试');
     } else if (result.failed > 0) {
       message = tr('暂无更新，{0} 部检查失败', [result.failed]);
     } else {
-      message = tr('已检查 {0} 部追剧，暂无更新', [result.checked]);
+      message = tr('已检查 {0} 部收藏，暂无更新', [result.checked]);
     }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -163,10 +163,10 @@ class _FollowPageState extends State<FollowPage> {
     if (ids.isEmpty) return;
     final hasSeries = ids.length > selected.length;
     final title = !hasSeries
-        ? tr('取消追剧 {0} 部？', [ids.length])
+        ? tr('取消收藏 {0} 部？', [ids.length])
         : selected.length == 1
-        ? tr('取消追剧该系列（共 {0} 季）？', [ids.length])
-        : tr('取消追剧 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
+        ? tr('取消收藏该系列（共 {0} 季）？', [ids.length])
+        : tr('取消收藏 {0} 项（共 {1} 季）？', [selected.length, ids.length]);
     final content = hasSeries ? tr('将取消所选系列中全部已追季，观看记录会保留。') : tr('观看记录会保留。');
     final colors = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
@@ -191,7 +191,7 @@ class _FollowPageState extends State<FollowPage> {
                 foregroundColor: colors.onError,
               ),
               onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('取消追剧')),
+              child: Text(tr('取消收藏')),
             ),
           ),
         ],
@@ -248,7 +248,7 @@ class _FollowPageState extends State<FollowPage> {
   Set<String> _ids(_View view) => {for (final entry in view.shown) entry.key};
 
   Widget _search({FocusNode? focusNode}) => SearchField(
-    hint: tr('搜索追剧'),
+    hint: tr('搜索收藏'),
     controller: _query,
     focusNode: focusNode,
     onSubmitted: (_) {},
@@ -352,7 +352,7 @@ class _FollowPageState extends State<FollowPage> {
         ),
         onPressed: selected.isEmpty ? null : () => _unfollow(selected),
         icon: const Icon(Icons.bookmark_remove_outlined, size: 18),
-        label: Text(tr('取消追剧')),
+        label: Text(tr('取消收藏')),
       ),
     );
   }
@@ -415,7 +415,7 @@ class _FollowPageState extends State<FollowPage> {
       child: selection == null
           ? PageHeader(
               key: const ValueKey(false),
-              title: tr('追剧'),
+              title: tr('收藏'),
               actions: [
                 ?_refreshButtonFor(view, icon: false),
                 _editButtonFor(view, icon: false),
@@ -502,7 +502,7 @@ class _FollowPageState extends State<FollowPage> {
   }
 
   Widget _wide(BuildContext context, _View view) {
-    final title = _title(tr('追剧'), 28);
+    final title = _title(tr('收藏'), 28);
     final search = _search();
     final refresh = _refreshButtonFor(view);
     final edit = _editButtonFor(view);
@@ -656,7 +656,7 @@ class _FollowPageState extends State<FollowPage> {
     ];
     final sections = <(String?, List<FollowEntry>)>[
       if (updated.isNotEmpty) (tr('有更新'), updated),
-      if (rest.isNotEmpty) (updated.isEmpty ? null : tr('其他追剧'), rest),
+      if (rest.isNotEmpty) (updated.isEmpty ? null : tr('其他收藏'), rest),
     ];
     final first = view.shown.isEmpty
         ? null
@@ -685,15 +685,15 @@ class _FollowPageState extends State<FollowPage> {
               scale: true,
               child: StatusView(
                 key: ValueKey(view.follows.isEmpty),
-                title: view.follows.isEmpty ? tr('还没有追剧') : tr('没有匹配的追剧'),
+                title: view.follows.isEmpty ? tr('还没有收藏') : tr('没有匹配的收藏'),
                 message: view.follows.isEmpty
                     ? missingSourceHint(
                             widget.store.missingSourceRecords().follows,
-                            tr('部追剧'),
+                            tr('部收藏'),
                           ) ??
                           (widget.store.canBrowse
                               ? null
-                              : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。'))
+                              : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户收藏」添加。'))
                     : null,
                 icon: view.follows.isEmpty
                     ? Icons.bookmark_border_rounded

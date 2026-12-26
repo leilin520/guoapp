@@ -722,7 +722,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       ),
       (
         followed ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-        followed ? tr('已追剧') : tr('追剧'),
+        followed ? tr('已收藏') : tr('收藏'),
         FontWeight.w500,
         20.0,
         _toggleFollow,
@@ -730,7 +730,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (widget.onOtherFollows case final onOtherFollows?)
         (
           Icons.group_add_outlined,
-          tr('为其他用户追剧'),
+          tr('为其他用户收藏'),
           FontWeight.w500,
           20.0,
           onOtherFollows,

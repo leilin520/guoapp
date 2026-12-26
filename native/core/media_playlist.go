@@ -44,6 +44,10 @@ type hlsSegment struct {
 	effectiveMap string
 	hasKey       bool
 	hasMap       bool
+	// index 是分片在原列表中的序号（从 0 起），cue 表示落在
+	// EXT-X-CUE-OUT / SCTE-35 标记的广告区间内。
+	index int
+	cue   bool
 }
 
 type hlsBlock struct {
@@ -80,6 +84,34 @@ func hlsSegmentScope(base *url.URL, reference string) string {
 	return host + dir
 }
 
+// 广告路径关键词只作佐证信号，按路径段边界匹配。
+func hlsScopeLooksLikeAd(scope string) bool {
+	for _, part := range strings.FieldsFunc(scope, func(r rune) bool {
+		return r == '/' || r == '.' || r == '-' || r == '_'
+	}) {
+		switch part {
+		case "ad", "ads", "guanggao", "promo", "advert", "commercial":
+			return true
+		}
+	}
+	return false
+}
+
+// AES-128 且没写 IV 时，IV 按规范取 media sequence number；
+// 删段后序号前移，必须给保留段补显式 IV（原序号的大端 128 位）。
+func hlsKeyWithImplicitIV(line string, sequence int64) string {
+	attributes := nativeHLSAttributes(line)
+	if attributes["METHOD"] != "AES-128" {
+		return line
+	}
+	if _, explicit := attributes["IV"]; explicit {
+		return line
+	}
+	return strings.TrimSpace(line) + ",IV=0x" +
+		strings.Repeat("0", 32-len(strconv.FormatInt(sequence, 16))) +
+		strconv.FormatInt(sequence, 16)
+}
+
 func normalizeHLSKeyLine(line string) string {
 	trimmed := strings.TrimSpace(line)
 	if nativeHLSAttributes(trimmed)["METHOD"] == "NONE" {
@@ -109,6 +141,9 @@ func FilterHLSAds(body, base string) string {
 	pendingHasMap := false
 	activeKey := ""
 	activeMap := ""
+	inCue := false
+	segmentIndex := 0
+	mediaSequence := int64(0)
 
 	flushBlock := func() {
 		if len(current.segments) > 0 {
@@ -165,6 +200,31 @@ func FilterHLSAds(body, base string) string {
 				pending = append(pending, line)
 				continue
 			}
+			if strings.HasPrefix(text, "#EXT-X-MEDIA-SEQUENCE:") && !inSegments {
+				if value, err := strconv.ParseInt(
+					strings.TrimSpace(strings.TrimPrefix(text, "#EXT-X-MEDIA-SEQUENCE:")), 10, 64,
+				); err == nil {
+					mediaSequence = value
+				}
+				header = append(header, line)
+				continue
+			}
+			if strings.HasPrefix(text, "#EXT-X-CUE-OUT") ||
+				(strings.HasPrefix(text, "#EXT-X-DATERANGE:") &&
+					strings.Contains(text, "SCTE35-OUT")) {
+				inCue = true
+				inSegments = true
+				pending = append(pending, line)
+				continue
+			}
+			if strings.HasPrefix(text, "#EXT-X-CUE-IN") ||
+				(strings.HasPrefix(text, "#EXT-X-DATERANGE:") &&
+					strings.Contains(text, "SCTE35-IN")) {
+				inCue = false
+				inSegments = true
+				pending = append(pending, line)
+				continue
+			}
 			if !inSegments {
 				header = append(header, line)
 			} else {
@@ -182,7 +242,10 @@ func FilterHLSAds(body, base string) string {
 			effectiveMap: activeMap,
 			hasKey:       pendingHasKey,
 			hasMap:       pendingHasMap,
+			index:        segmentIndex,
+			cue:          inCue,
 		}
+		segmentIndex++
 		current.segments = append(current.segments, segment)
 		current.duration += pendingDuration
 		pending = nil
@@ -222,10 +285,63 @@ func FilterHLSAds(body, base string) string {
 		}
 	}
 
+	hasDominantScope := mainScope != "" && mainScopeDuration >= totalDuration*0.75
+	// 异源广告候选：整块不在主 scope、≤90s、占比有限。30s 以上的
+	// 还要一个佐证信号（广告路径关键词，或该 scope 只出现在这块），
+	// 避免误删多 CDN 分发的正片段。
+	foreignAd := make([]bool, len(blocks))
+	ratioLimit := 0.2
+	if totalDuration < 180 {
+		ratioLimit = 0.25
+	}
+	for i, block := range blocks {
+		if !hasDominantScope || !block.allOutsideScope(mainScope) ||
+			block.duration <= 0 || block.duration > 90 ||
+			block.duration > totalDuration*ratioLimit {
+			continue
+		}
+		if block.duration < 30 {
+			foreignAd[i] = true
+			continue
+		}
+		keyword := false
+		onlyHere := true
+		for _, segment := range block.segments {
+			if hlsScopeLooksLikeAd(segment.scope) {
+				keyword = true
+			}
+		}
+		for j, other := range blocks {
+			if j == i {
+				continue
+			}
+			for _, segment := range other.segments {
+				for _, mine := range block.segments {
+					if segment.scope == mine.scope {
+						onlyHere = false
+					}
+				}
+			}
+		}
+		foreignAd[i] = keyword || onlyHere
+	}
+	cueAd := make([]bool, len(blocks))
+	for i, block := range blocks {
+		cueAd[i] = len(block.segments) > 0
+		for _, segment := range block.segments {
+			if !segment.cue {
+				cueAd[i] = false
+			}
+		}
+	}
+
 	isMain := make([]bool, len(blocks))
 	mainDuration := 0.0
 	firstMain, lastMain := -1, -1
 	for i, block := range blocks {
+		if foreignAd[i] || cueAd[i] {
+			continue
+		}
 		if block.duration >= 30 || block.duration >= maxBlockDuration*0.4 {
 			isMain[i] = true
 			mainDuration += block.duration
@@ -239,27 +355,19 @@ func FilterHLSAds(body, base string) string {
 		return body
 	}
 
-	hasDominantScope := mainScope != "" && mainScopeDuration >= totalDuration*0.75
 	ad := make([]bool, len(blocks))
 	removed := false
 	keptDuration := 0.0
 	for i, block := range blocks {
-		if !isMain[i] {
-			foreignShort := hasDominantScope &&
-				block.allOutsideScope(mainScope) &&
-				block.duration > 0 &&
-				block.duration <= 90 &&
-				block.duration < totalDuration*0.2
-			midrollShort := firstMain >= 0 &&
-				i > firstMain &&
-				i < lastMain &&
-				block.duration > 0 &&
-				block.duration <= 30
-			if foreignShort || midrollShort {
-				ad[i] = true
-				removed = true
-				continue
-			}
+		midrollShort := !isMain[i] && firstMain >= 0 &&
+			i > firstMain &&
+			i < lastMain &&
+			block.duration > 0 &&
+			block.duration <= 30
+		if foreignAd[i] || cueAd[i] || midrollShort {
+			ad[i] = true
+			removed = true
+			continue
 		}
 		keptDuration += block.duration
 	}
@@ -267,11 +375,37 @@ func FilterHLSAds(body, base string) string {
 		return body
 	}
 
+	// 删掉片头块后，首个保留段之前的 DISCONTINUITY 数变了，
+	// 同步修正 EXT-X-DISCONTINUITY-SEQUENCE（没有就补一行）。
+	leadingRemoved := 0
+	for leadingRemoved < len(blocks) && ad[leadingRemoved] {
+		leadingRemoved++
+	}
+	if leadingRemoved > 0 {
+		found := false
+		for i, line := range header {
+			text := strings.TrimSpace(line)
+			if strings.HasPrefix(text, "#EXT-X-DISCONTINUITY-SEQUENCE:") {
+				value, _ := strconv.ParseInt(
+					strings.TrimSpace(strings.TrimPrefix(text, "#EXT-X-DISCONTINUITY-SEQUENCE:")), 10, 64)
+				header[i] = "#EXT-X-DISCONTINUITY-SEQUENCE:" +
+					strconv.FormatInt(value+int64(leadingRemoved), 10)
+				found = true
+			}
+		}
+		if !found {
+			header = append(header,
+				"#EXT-X-DISCONTINUITY-SEQUENCE:"+strconv.Itoa(leadingRemoved))
+		}
+	}
+
 	output := make([]string, 0, len(lines))
 	output = append(output, header...)
 	prevKept := -1
 	emittedKey := ""
 	emittedMap := ""
+	keptIndex := 0
+	emittedShift := 0
 	for i, block := range blocks {
 		if ad[i] {
 			continue
@@ -280,14 +414,30 @@ func FilterHLSAds(body, base string) string {
 			output = append(output, "#EXT-X-DISCONTINUITY")
 		}
 		for _, segment := range block.segments {
-			if !segment.hasKey && segment.effectiveKey != emittedKey {
+			// 序号因删段前移时，隐式 IV 的 KEY 要补原序号的显式 IV；
+			// 前移量变化（又删了一段广告）时要重新发一次。
+			shift := segment.index - keptIndex
+			shifted := shift != 0
+			if !segment.hasKey &&
+				(segment.effectiveKey != emittedKey || shift != emittedShift) {
 				if segment.effectiveKey != "" {
-					output = append(output, segment.effectiveKey)
-				} else {
+					keyLine := segment.effectiveKey
+					if shifted {
+						keyLine = hlsKeyWithImplicitIV(
+							keyLine, mediaSequence+int64(segment.index))
+					}
+					// KEY 没变且只是前移量变化时，只有隐式 IV
+					// 才需要重发；显式 IV/METHOD=NONE 不受影响。
+					if segment.effectiveKey != emittedKey ||
+						keyLine != segment.effectiveKey {
+						output = append(output, keyLine)
+					}
+				} else if segment.effectiveKey != emittedKey {
 					output = append(output, "#EXT-X-KEY:METHOD=NONE")
 				}
 				emittedKey = segment.effectiveKey
 			}
+			emittedShift = shift
 			if !segment.hasMap && segment.effectiveMap != emittedMap && segment.effectiveMap != "" {
 				output = append(output, segment.effectiveMap)
 				emittedMap = segment.effectiveMap
@@ -296,11 +446,16 @@ func FilterHLSAds(body, base string) string {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(trimmed, "#EXT-X-KEY:") {
 					emittedKey = normalizeHLSKeyLine(line)
+					if shifted {
+						line = hlsKeyWithImplicitIV(
+							line, mediaSequence+int64(segment.index))
+					}
 				} else if strings.HasPrefix(trimmed, "#EXT-X-MAP:") {
 					emittedMap = line
 				}
 				output = append(output, line)
 			}
+			keptIndex++
 		}
 		prevKept = i
 	}

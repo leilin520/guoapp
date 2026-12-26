@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -326,6 +327,43 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     );
   }
 
+  /// 自定义背景图：垫在所有页面之下，图片不透明度可调；
+  /// 页面底色改透明让背景透出来，卡片等前景不变。
+  ThemeData _withBackground(ThemeData theme, LocalStore? store) {
+    if (store == null || store.backgroundImage.isEmpty) return theme;
+    return theme.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      appBarTheme: theme.appBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+      ),
+    );
+  }
+
+  Widget _backgroundLayer(
+    BuildContext context,
+    LocalStore? store,
+    Widget child,
+  ) {
+    final path = store?.backgroundImagePath ?? '';
+    if (path.isEmpty) return child;
+    final colors = Theme.of(context).colorScheme;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: colors.surface),
+        Opacity(
+          opacity: store!.backgroundOpacity,
+          child: Image.file(
+            File(path),
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+
   Widget _application(LocalStore? store) {
     final language = store?.language ?? 'zh';
     if (applyLanguage(language)) {
@@ -437,8 +475,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       locale: appLocale,
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: _themes.$1,
-      darkTheme: _themes.$2,
+      theme: _withBackground(_themes.$1, store),
+      darkTheme: _withBackground(_themes.$2, store),
       themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.systemBars(Theme.of(context).brightness),
@@ -479,15 +517,19 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                         _phone = phone;
                         unawaited(AppDevice.setPhoneMode(phone));
                       }
-                      return PageAnimationScope(
+                      return _backgroundLayer(
+                        context,
+                        store,
+                        PageAnimationScope(
                         animation: Motion.reduced(context)
                             ? PageAnimation.none
                             : store?.pageAnimation ?? PageAnimation.defaultMode,
-                        child: FocusOutlineMotion(
-                          child: FocusOutlineLayer(
-                            child: FocusTraversalGroup(
-                              policy: _traversalPolicy,
-                              child: child!,
+                          child: FocusOutlineMotion(
+                            child: FocusOutlineLayer(
+                              child: FocusTraversalGroup(
+                                policy: _traversalPolicy,
+                                child: child!,
+                              ),
                             ),
                           ),
                         ),

@@ -22,7 +22,9 @@ import (
 
 var nativeUpdateServer = ""
 
-var nativeProjectURL = ""
+// 检查更新关联 leilin520/guoapp 的 GitHub Releases；
+// CI 可用 -X 覆盖，留空则用这个默认值。
+var nativeProjectURL = "https://github.com/leilin520/guoapp"
 
 var releaseMirrorPrefixes = []string{
 	"https://gh-proxy.org/",
@@ -61,7 +63,7 @@ func nativeReleasePrefix() string {
 	return project + "/releases/"
 }
 
-func nativeAppBuildSlug() string { return "guoapp" }
+func nativeAppBuildSlug() string { return "yingguo" }
 
 func nativeAppBuildNumber(version string) (int, bool) {
 	match := nativeAppVersionPattern.FindStringSubmatch(version)
@@ -131,14 +133,63 @@ func (engine *nativeEngine) postUsage(ctx context.Context, server string, payloa
 	return nil
 }
 
+// 版本比较：先比 x.y.z，再比 +build（缺省按 0）。
+func nativeVersionParts(version string) ([4]int, bool) {
+	var parts [4]int
+	text := strings.TrimSpace(version)
+	text = strings.TrimPrefix(text, "app-v")
+	text = strings.TrimPrefix(text, "v")
+	if index := strings.Index(text, "+"); index >= 0 {
+		build, err := strconv.Atoi(text[index+1:])
+		if err != nil {
+			return parts, false
+		}
+		parts[3] = build
+		text = text[:index]
+	} else if index := strings.LastIndex(text, "-"); index > 0 {
+		// app-v1.0.3-4 形式：尾段是 build 号。
+		if build, err := strconv.Atoi(text[index+1:]); err == nil {
+			parts[3] = build
+			text = text[:index]
+		}
+	}
+	fields := strings.Split(text, ".")
+	if len(fields) != 3 {
+		return parts, false
+	}
+	for i, field := range fields {
+		value, err := strconv.Atoi(field)
+		if err != nil || value < 0 {
+			return parts, false
+		}
+		parts[i] = value
+	}
+	return parts, true
+}
+
+func nativeVersionNewer(latest, current string) bool {
+	a, okA := nativeVersionParts(latest)
+	b, okB := nativeVersionParts(current)
+	if !okA || !okB {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
+}
+
 func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (nativeUpdate, error) {
-	current, valid := nativeAppBuildNumber(version)
-	if !valid {
+	if _, valid := nativeVersionParts(version); !valid {
 		return nativeUpdate{}, errors.New("应用版本号无效")
 	}
 	servers := nativeUpdateServers()
 	if len(servers) == 0 {
-		return nativeUpdate{}, errors.New("这个安装包没有配置更新服务器，无法检查更新")
+		// 没有自建更新服务器时，直接查 leilin520/guoapp 的
+		// GitHub Releases 最新版。
+		return engine.checkGitHubRelease(ctx, version)
 	}
 	var latest nativeUpdate
 	var err error
@@ -150,11 +201,10 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 	if err != nil {
 		return nativeUpdate{}, fmt.Errorf("更新服务器请求失败：%w", err)
 	}
-	number, valid := nativeAppBuildNumber(latest.Version)
-	if !valid {
+	if _, valid := nativeVersionParts(latest.Version); !valid {
 		return nativeUpdate{}, errors.New("更新服务器没有返回有效的版本号")
 	}
-	if number <= current {
+	if !nativeVersionNewer(latest.Version, version) {
 		return nativeUpdate{}, nil
 	}
 	prefix := nativeReleasePrefix()
@@ -175,6 +225,82 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 		Available:   true,
 		Version:     latest.Version,
 		URL:         latest.URL,
+		DownloadURL: downloadURL,
+	}, nil
+}
+
+type githubRelease struct {
+	TagName string `json:"tag_name"`
+	HTMLURL string `json:"html_url"`
+	Assets  []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func (engine *nativeEngine) checkGitHubRelease(ctx context.Context, version string) (nativeUpdate, error) {
+	project := strings.TrimRight(strings.TrimSpace(nativeProjectURL), "/")
+	if project == "" {
+		return nativeUpdate{}, errors.New("这个安装包没有配置项目地址，无法检查更新")
+	}
+	repo := strings.TrimPrefix(project, "https://github.com/")
+	if repo == project || !strings.Contains(repo, "/") {
+		return nativeUpdate{}, errors.New("项目地址不是 GitHub 仓库，无法检查更新")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://api.github.com/repos/"+repo+"/releases/latest", nil)
+	if err != nil {
+		return nativeUpdate{}, err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "yingguo")
+	response, err := engine.downloader.client.Do(request)
+	if err != nil {
+		return nativeUpdate{}, fmt.Errorf("检查更新失败：%w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound {
+		// 仓库还没有发布过 Release，按已是最新处理。
+		return nativeUpdate{}, nil
+	}
+	if response.StatusCode != http.StatusOK {
+		return nativeUpdate{}, fmt.Errorf("检查更新失败：HTTP %d", response.StatusCode)
+	}
+	var release githubRelease
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&release); err != nil {
+		return nativeUpdate{}, fmt.Errorf("检查更新失败：%w", err)
+	}
+	latest := strings.TrimSpace(release.TagName)
+	if _, valid := nativeVersionParts(latest); !valid {
+		return nativeUpdate{}, errors.New("最新 Release 的标签不是版本号，已忽略")
+	}
+	if !nativeVersionNewer(latest, version) {
+		return nativeUpdate{}, nil
+	}
+	prefix := nativeReleasePrefix()
+	if prefix == "" || !strings.HasPrefix(release.HTMLURL, prefix) {
+		return nativeUpdate{}, errors.New("最新 Release 不属于本项目，已忽略")
+	}
+	// 按当前平台挑安装包资产，挑不到就只给发布页。
+	extension := map[string]string{
+		"android": ".apk", "ios": ".ipa", "darwin": ".dmg",
+		"windows": ".exe", "linux": ".AppImage",
+	}[runtime.GOOS]
+	downloadURL := ""
+	for _, asset := range release.Assets {
+		if extension == "" || !strings.HasSuffix(asset.Name, extension) ||
+			!strings.HasPrefix(asset.BrowserDownloadURL, prefix+"download/") {
+			continue
+		}
+		if downloadURL == "" ||
+			(runtime.GOARCH == "arm64" && strings.Contains(asset.Name, "arm64")) {
+			downloadURL = asset.BrowserDownloadURL
+		}
+	}
+	return nativeUpdate{
+		Available:   true,
+		Version:     strings.TrimPrefix(strings.TrimPrefix(latest, "app-v"), "v"),
+		URL:         release.HTMLURL,
 		DownloadURL: downloadURL,
 	}, nil
 }

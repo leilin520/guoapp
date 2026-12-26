@@ -1,4 +1,4 @@
-//go:build darwin || linux || windows
+//go:build (darwin && !ios) || linux || windows
 
 package core
 
@@ -6,8 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,8 +89,7 @@ var pyPythonPath string
 var pyPythonErr error
 
 func pyRuntimeCall(ctx context.Context, moduleID string, code []byte, request pyCallRequest) (json.RawMessage, error) {
-	sum := sha256.Sum256(code)
-	key := moduleID + "|" + hex.EncodeToString(sum[:8])
+	key := pyRuntimeKey(moduleID, code, request.Extend)
 	process, err := pyAcquireProcess(key)
 	if err != nil {
 		return nil, err
@@ -304,26 +301,6 @@ func (process *pyProcess) deadError(what string) error {
 		return fmt.Errorf("PY 运行时进程异常退出（%s）：%s", what, tail)
 	}
 	return fmt.Errorf("PY 运行时进程异常退出（%s）", what)
-}
-
-// pyFriendlyError 把 Python traceback 收成一行可读错误，保留
-// 最后一行异常信息；缺三方库时给出明确提示。
-func pyFriendlyError(method, traceback string) string {
-	lines := strings.Split(strings.TrimSpace(traceback), "\n")
-	last := ""
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
-			last = strings.TrimSpace(lines[i])
-			break
-		}
-	}
-	if strings.Contains(last, "ModuleNotFoundError") || strings.Contains(last, "ImportError") {
-		return fmt.Sprintf("PY 源缺少 Python 三方库（%s）：%s。桌面版可先用 pip 安装该库，或换一个不依赖它的源", method, last)
-	}
-	if last == "" {
-		last = "未知错误"
-	}
-	return fmt.Sprintf("PY 源执行失败（%s）：%s", method, last)
 }
 
 func pyReadLine(reader *bufio.Reader, limit int) ([]byte, error) {

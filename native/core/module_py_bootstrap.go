@@ -1,28 +1,31 @@
 package core
 
-// pyBootstrap 是桌面子进程里跑的 Python 引导代码：安装
+// pyBootstrapCore 是各平台共用的 Python 引导代码：安装
 // requests / base.spider 垫片，exec 源代码并实例化 Spider，
-// 然后按行读 stdin 的 JSON 请求、把结果 JSON 写回协议 fd。
+// _handle_json 按 JSON 请求分发并回 JSON。桌面子进程在 core
+// 后追加 stdin 按行协议（pyBootstrap），iOS 内嵌解释器直接
+// 调用 _handle_json（module_py_runtime_ios.go）。
 //
 // 垫片语义参考映果插件（gnoix-guoapp-plugin）PythonSource.swift
-// 的引导代码，区别是桌面端网络直接用标准库 urllib（不经宿主
-// HTTP 层，因此不受 manifest.hosts 白名单约束，见
-// docs/py-source.md 安全说明），且真实安装的 requests 若存在
-// 也不用——统一垫片保证三端行为一致、零三方依赖。
+// 的引导代码，区别是网络直接用标准库 urllib（不经宿主 HTTP
+// 层，因此不受 manifest.hosts 白名单约束，见 docs/py-source.md
+// 安全说明），且真实安装的 requests 若存在也不用——统一垫片
+// 保证各端行为一致、零三方依赖。
 //
-// 协议：stdin 每行一个 JSON
+// 请求 JSON：
 //
-//	{"code": "<base64, 仅首个请求>", "extend": "", "method": "...", "args": [...]}
+//	{"key": "源标识", "code": "<base64>", "extend": "",
+//	 "method": "...", "args": [...]}
 //
-// 协议 fd（原 stdout 的 dup）每行回一个 JSON
-//
-//	{"ok": true, "result": {...}} 或 {"ok": false, "error": "..."}
-//
-// 源代码的 print 被重定向到 stderr，不污染协议。
-const pyBootstrap = `
+// code 只在该 key 尚未加载时执行（桌面子进程每源一进程，
+// 首个请求带 code；内嵌解释器多源共存，靠 key 区分 Spider
+// 实例，重复带 code 不重载、保留 init 状态）。
+// 响应 JSON：{"ok": true, "result": {...}} 或
+// {"ok": false, "error": "..."}。源代码的 print 被重定向到
+// stderr，不污染协议。
+const pyBootstrapCore = `
 import sys, os, json, base64, traceback, inspect
 
-_proto = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
 sys.stdout = sys.stderr
 
 def _install_shims():
@@ -284,7 +287,9 @@ def _install_shims():
 
 _install_shims()
 
-_spider = None
+# key -> Spider 实例。桌面每源一进程只用默认 key；内嵌解释器
+# 多源共存，key 含模块 id + 代码/extend 摘要（宿主生成）。
+_spiders = {}
 
 def _trim_args(fn, args):
     try:
@@ -299,7 +304,6 @@ def _trim_args(fn, args):
     return args[:count]
 
 def _load(code_b64, extend):
-    global _spider
     raw = base64.b64decode(code_b64)
     try:
         text = raw.decode("utf-8-sig")
@@ -315,10 +319,11 @@ def _load(code_b64, extend):
                 break
     if not inspect.isclass(cls):
         raise Exception("源里没有找到 Spider 类")
-    _spider = cls()
-    init = getattr(_spider, "init", None)
+    spider = cls()
+    init = getattr(spider, "init", None)
     if callable(init):
         init(*_trim_args(init, [extend or ""]))
+    return spider
 
 def _json_default(obj):
     if isinstance(obj, (bytes, bytearray)):
@@ -326,13 +331,14 @@ def _json_default(obj):
     return str(obj)
 
 def _handle(request):
-    global _spider
-    if request.get("code"):
-        _load(request["code"], request.get("extend") or "")
-    if _spider is None:
+    key = request.get("key") or "__default__"
+    if request.get("code") and key not in _spiders:
+        _spiders[key] = _load(request["code"], request.get("extend") or "")
+    spider = _spiders.get(key)
+    if spider is None:
         raise Exception("PY 源尚未加载")
     method = request.get("method") or ""
-    fn = getattr(_spider, method, None)
+    fn = getattr(spider, method, None)
     if not callable(fn):
         raise Exception("源未实现 %s" % method)
     args = _trim_args(fn, list(request.get("args") or []))
@@ -341,22 +347,30 @@ def _handle(request):
         result = {}
     return result
 
-for _line in sys.stdin:
-    _line = _line.strip()
-    if not _line:
-        continue
+def _handle_json(line):
     try:
-        _result = _handle(json.loads(_line))
-        _payload = {"ok": True, "result": _result}
+        _payload = {"ok": True, "result": _handle(json.loads(line))}
     except Exception:
         _trace = traceback.format_exc(limit=6)
         _payload = {"ok": False, "error": _trace[-2000:]}
     try:
-        _proto.write(json.dumps(_payload, ensure_ascii=False,
-                                default=_json_default) + "\n")
+        return json.dumps(_payload, ensure_ascii=False,
+                          default=_json_default)
     except Exception:
-        _proto.write(json.dumps(
+        return json.dumps(
             {"ok": False, "error": "PY 源返回值无法序列化"},
-            ensure_ascii=False) + "\n")
+            ensure_ascii=False)
+`
+
+// pyBootstrap 是桌面子进程的完整引导：core 后追加 stdin 按行
+// 协议，响应写回原 stdout 的 dup fd（core 已把 sys.stdout
+// 重定向到 stderr，源的 print 不污染协议）。
+const pyBootstrap = pyBootstrapCore + `
+_proto = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+for _line in sys.stdin:
+    _line = _line.strip()
+    if not _line:
+        continue
+    _proto.write(_handle_json(_line) + "\n")
     _proto.flush()
 `

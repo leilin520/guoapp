@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""CI 里把 assets/yingguo-icon-{1,2,4}.png.b64 还原并生成各平台图标
+"""CI 里把 assets/yingguo-icon-{1,2,4,5,6}.png.b64 还原并生成各平台图标
 （连接器推不了二进制）。
 
-桌面图标三款：1 胶片齿孔（默认/初始）、2 银幕弧光、4 笔触几何。
-- Android：ic_launcher（=1）+ ic_launcher_{1,2,4}（activity-alias 切换）
-- iOS：AppIcon（=1）+ AppIcon2 / AppIcon4（alternate icons）
+桌面图标五款：1 胶片齿孔（默认/初始）、2 银幕弧光、4 笔触几何、
+5 霓虹影院、6 国风金线。
+- Android：ic_launcher（=1）+ ic_launcher_{1,2,4,5,6}（activity-alias 切换）
+- iOS：AppIcon（=1）+ AppIcon2/4/5/6（alternate icons）
 - macOS：AppIcon（=1）；运行时切换 Dock 图标用 assets/icons 预览图
-- 设置页预览：assets/icons/icon-{1,2,4}.png
+- 设置页预览：assets/icons/icon-{1,2,4,5,6}.png
 旧 assets/yingguo-icon.png.b64 已弃用，不再读取。
 """
 import base64
@@ -16,7 +17,7 @@ import pathlib
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ICON_IDS = (1, 2, 4)
+ICON_IDS = (1, 2, 4, 5, 6)
 DEFAULT_ID = 1
 
 IOS_SIZES = [
@@ -83,7 +84,7 @@ def main():
     canvas.save(banner)
     count += 1
 
-    # iOS：AppIcon = 1 号，AppIcon2/AppIcon4 为 alternate icons。
+    # iOS：AppIcon = 1 号，其余为 alternate icons。
     for icon_id, master in masters.items():
         set_name = "AppIcon" if icon_id == DEFAULT_ID else f"AppIcon{icon_id}"
         prefix = "Icon" if icon_id == DEFAULT_ID else f"Icon{icon_id}"

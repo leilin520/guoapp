@@ -37,17 +37,24 @@ class NavigationDock extends StatefulWidget {
 
   static double _barHeight(BuildContext context) =>
       64.0 + (MediaQuery.textScalerOf(context).scale(12) - 12).clamp(0.0, 3.6);
-  static const _bottomGap = 10.0;
-  static const _floatingItemWidth = 76.5;
-  static const _floatingSideGap = 24.0;
+  // 底栏整体下移：贴近屏幕底边，只留一小段间距（安全区只取一部分，
+  // 不再整段垫高）。
+  static const _bottomGap = 4.0;
+  static const _floatingItemWidth = 68.0;
+  static const _floatingSideGap = 16.0;
   static const _classicHeight = 72.0;
+
+  static double _bottomPadding(double safeBottom) =>
+      _bottomGap + (safeBottom - 18).clamp(0.0, double.infinity);
 
   static double extentOf(
     BuildContext context, {
     DockStyle style = DockStyle.floating,
   }) => style == DockStyle.classic
       ? _classicHeight
-      : DockGlass.bleed + _barHeight(context) + _bottomGap;
+      : DockGlass.bleed +
+            _barHeight(context) +
+            _bottomPadding(MediaQuery.paddingOf(context).bottom);
 
   final Animation<double>? translation;
   final DockPreferences preferences;
@@ -359,7 +366,7 @@ class _NavigationDockState extends State<NavigationDock>
           NavigationDock._floatingSideGap + padding.left,
           DockGlass.bleed,
           NavigationDock._floatingSideGap + padding.right,
-          NavigationDock._bottomGap + padding.bottom,
+          NavigationDock._bottomPadding(padding.bottom),
         ),
         child: Center(
           heightFactor: 1,

@@ -96,7 +96,13 @@ Map<TelevisionDecoder, String> get _androidDecoders => {
 };
 List<List<(String, String)>> get _links => [
   [
-    (tr('GitHub · 重建版'), const String.fromEnvironment('PROJECT_URL')),
+    (
+      tr('GitHub · 重建版'),
+      const String.fromEnvironment(
+        'PROJECT_URL',
+        defaultValue: 'https://github.com/leilin520/guoapp',
+      ),
+    ),
     (tr('GitHub · 原作者'), 'https://github.com/fish2018'),
   ],
   [
@@ -106,7 +112,6 @@ List<List<(String, String)>> get _links => [
       const String.fromEnvironment('TELEGRAM_CHANNEL_URL'),
     ),
   ],
-  [(tr('感谢赞助 · mnyyds'), 'https://github.com/mnyyds')],
 ];
 
 class SettingsSection extends StatelessWidget {
@@ -322,8 +327,8 @@ class SettingsSection extends StatelessWidget {
             ),
           ?_editorError(),
           SwitchTile(
-            title: tr('过滤 HLS 广告'),
-            subtitle: admin ? tr('跳过插播广告切片，缺段时可关闭') : adminOnly,
+            title: tr('屏蔽广告'),
+            subtitle: admin ? tr('屏蔽视频流插播广告切片，缺段时可关闭') : adminOnly,
             value: resource?.filterHlsAds ?? true,
             onChanged: editable
                 ? (value) => _saveResource(

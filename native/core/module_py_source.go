@@ -27,9 +27,11 @@ import (
 //   - 桌面（macOS/Linux/Windows）：module_py_runtime_desktop.go 用
 //     系统 Python 3 子进程真跑（常驻进程 + requests/base.spider
 //     垫片，见 module_py_bootstrap.go）。
-//   - Android/iOS：module_py_runtime_stub.go 直接返回
-//     「PY 运行时未内置」错误；内嵌 CPython 的接入步骤写在
-//     docs/py-source.md。
+//   - iOS：module_py_runtime_ios.go 内嵌 BeeWare CPython 3.13
+//     （CI 打包进 Runner.app，dlopen + dlsym 调 C API，单解释器
+//     串行队列，多源靠 key 隔离 Spider 实例）。
+//   - Android：module_py_runtime_stub.go 直接返回
+//     「PY 运行时未内置」错误；内嵌接入步骤写在 docs/py-source.md。
 //
 // host.pyCall 需要在 module_host.go 的 hostUtilities 里加一行接线
 // （本文件不改既有文件，接线片段见 docs/py-source.md）；未接线时
@@ -45,7 +47,7 @@ const (
 
 // pyRuntimeUnavailableMessage 是无 Python 运行时时给用户看的统一
 // 报错文案。生成的 JS 与移动端 stub 共用同一句式，方便识别。
-const pyRuntimeUnavailableMessage = "PY 运行时未内置：此源是 TVBox Python 源，当前版本尚未接入 Python 解释器，暂时无法打开。源代码已随模块保存，接入运行时后可直接使用；桌面版可用系统 Python 3 运行。"
+const pyRuntimeUnavailableMessage = "PY 运行时未内置：此源是 TVBox Python 源，当前平台尚未接入 Python 解释器，暂时无法打开。源代码已随模块保存，接入运行时后可直接使用；桌面版可用系统 Python 3、iOS 版已内嵌 CPython 运行。"
 
 var (
 	// from base.spider import Spider / import base.spider 等。
@@ -101,7 +103,7 @@ func convertPythonSourceExt(raw []byte, extend string) (manifest, code []byte, o
 		ID:                id,
 		Name:              name,
 		Version:           pySourceVersion,
-		Description:       "TVBox Python 源 · 桌面版用系统 Python 3 运行，Android/iOS 暂未内置 PY 运行时",
+		Description:       "TVBox Python 源 · 桌面版用系统 Python 3、iOS 版内嵌 CPython 运行，Android 暂未内置 PY 运行时",
 		Runtime:           moduleRuntimeJS,
 		API:               1,
 		Hosts:             hosts,
@@ -305,6 +307,36 @@ var pyCallMethods = map[string]bool{
 	"detailContent":    true,
 	"searchContent":    true,
 	"playerContent":    true,
+}
+
+// pyFriendlyError 把 Python traceback 收成一行可读错误，保留
+// 最后一行异常信息；缺三方库时给出明确提示。
+func pyFriendlyError(method, traceback string) string {
+	lines := strings.Split(strings.TrimSpace(traceback), "\n")
+	last := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			last = strings.TrimSpace(lines[i])
+			break
+		}
+	}
+	if strings.Contains(last, "ModuleNotFoundError") || strings.Contains(last, "ImportError") {
+		return fmt.Sprintf("PY 源缺少 Python 三方库（%s）：%s。桌面版可先用 pip 安装该库，iOS 版请换一个不依赖它的源", method, last)
+	}
+	if last == "" {
+		last = "未知错误"
+	}
+	return fmt.Sprintf("PY 源执行失败（%s）：%s", method, last)
+}
+
+// pyRuntimeKey 标识一个常驻 Spider 实例：模块 + 代码摘要 +
+// extend 摘要。代码或 extend 变了就换新实例（重新 exec/init），
+// 不变则复用、保留 init 状态。桌面子进程与 iOS 内嵌共用。
+func pyRuntimeKey(moduleID string, code []byte, extend string) string {
+	codeSum := sha256.Sum256(code)
+	extendSum := sha256.Sum256([]byte(extend))
+	return moduleID + "|" + hex.EncodeToString(codeSum[:8]) +
+		"|" + hex.EncodeToString(extendSum[:4])
 }
 
 // pyHostCall 是 host.pyCall 的宿主实现，供 module_host.go 接线：

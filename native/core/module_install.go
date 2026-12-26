@@ -51,6 +51,11 @@ type nativeModuleInfo struct {
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
 	Error        string                    `json:"error,omitempty"`
+	// Batch 是同一次导入要一起安装的全部模块（含自身），仅
+	// MacCMS 订阅等多站点导入时非空；BatchSkipped 是转换/
+	// 校验失败被跳过的站点说明，确认弹窗展示。
+	Batch        []nativeModuleInfo `json:"batch,omitempty"`
+	BatchSkipped []string           `json:"batchSkipped,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -133,29 +138,21 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
-	module, err := unpackModule(raw)
-	if err != nil && indexed == "" && !bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
+	packages := [][]byte{raw}
+	if _, err := unpackModule(raw); err != nil && indexed == "" && !bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
 		// 非 zip 输入尝试转换安装：JS 爬虫源、DRpy 规则、MacCMS
 		// 配置/接口、TVBox 订阅 JSON（见 source_convert.go）。
+		// MacCMS 订阅等多站点输入会转换出多个模块包，批量准备、
+		// 一次确认、逐个安装。
 		origin := file
 		if address != "" {
 			origin = address
 		}
-		converted, convertErr := convertSourcePackage(raw, origin)
+		converted, convertErr := convertSourcePackages(raw, origin)
 		if convertErr != nil {
 			return nativeModuleInfo{}, convertErr
 		}
-		raw = converted
-		module, err = unpackModule(raw)
-	}
-	if err != nil {
-		return nativeModuleInfo{}, err
-	}
-	if indexed != "" && module.manifest.ID != indexed {
-		return nativeModuleInfo{}, fmt.Errorf("索引里的 %s 实际是模块 %s", indexed, module.manifest.ID)
-	}
-	if err := moduleConflict(module.manifest); err != nil {
-		return nativeModuleInfo{}, err
+		packages = converted
 	}
 	folder := filepath.Join(engine.cacheDirectory, modulePackageFolder)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -168,6 +165,50 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 				_ = os.Remove(filepath.Join(folder, entry.Name()))
 			}
 		}
+	}
+	infos := []nativeModuleInfo{}
+	skipped := []string{}
+	seen := map[string]bool{}
+	for _, pkg := range packages {
+		info, err := engine.stageModulePackage(folder, pkg, indexed)
+		if err != nil {
+			if len(packages) == 1 {
+				return nativeModuleInfo{}, err
+			}
+			skipped = append(skipped, err.Error())
+			continue
+		}
+		if seen[info.ID] {
+			continue
+		}
+		seen[info.ID] = true
+		infos = append(infos, info)
+	}
+	if len(infos) == 0 {
+		return nativeModuleInfo{}, fmt.Errorf("没有可安装的站源：%s", strings.Join(skipped, "；"))
+	}
+	primary := infos[0]
+	if len(infos) > 1 {
+		primary.Batch = infos
+	}
+	if len(skipped) > 0 {
+		primary.BatchSkipped = skipped
+	}
+	return primary, nil
+}
+
+// stageModulePackage 校验单个模块包并暂存到缓存目录，返回带
+// 安装 token 的模块信息（确认后 installModule 按 token 安装）。
+func (engine *nativeEngine) stageModulePackage(folder string, raw []byte, indexed string) (nativeModuleInfo, error) {
+	module, err := unpackModule(raw)
+	if err != nil {
+		return nativeModuleInfo{}, err
+	}
+	if indexed != "" && module.manifest.ID != indexed {
+		return nativeModuleInfo{}, fmt.Errorf("索引里的 %s 实际是模块 %s", indexed, module.manifest.ID)
+	}
+	if err := moduleConflict(module.manifest); err != nil {
+		return nativeModuleInfo{}, err
 	}
 	token := make([]byte, 16)
 	_, _ = rand.Read(token)

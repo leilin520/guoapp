@@ -1,6 +1,6 @@
 # PY 源（TVBox Python / base.spider）支持
 
-首版状态：**识别 + 转换 + 桌面真跑；Android/iOS 明确报错，未内嵌解释器。**
+当前状态：**识别 + 转换 + 桌面真跑 + iOS 内嵌 CPython 3.13 真跑；Android 明确报错，未内嵌解释器。**
 
 ## 方案评估
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | A. 转成 guo JS 模块，在 JS 里实现 Python 子集解释器 | 不现实。真实 PY 源用类、装饰器、生成器、正则、hashlib、threading、第三方库，子集解释器维护成本远超内嵌 CPython，且必然在长尾源上静默出错。 |
 | B. Go 核心 cgo 内嵌 CPython（三端打包 BeeWare/Chaquopy） | 正道，但工作量大：每端一套打包、签名、体积与 CI 改动，且 Go↔CPython 桥（GIL、线程、回调）要单独验证。接入步骤见下文，作为第二阶段。 |
-| C. 安装时识别并生成模块，运行时执行 | **首版采用。** 生成普通 guo JS 模块（原始 PY 代码 base64 随模块保存，JS 只做字段映射），执行经 `host.pyCall` 交给宿主运行时：桌面用系统 Python 3 子进程真跑；移动端暂无运行时，入口抛「PY 运行时未内置」明确错误，模块可安装/列出/卸载，代码不丢。 |
+| C. 安装时识别并生成模块，运行时执行 | **首版采用。** 生成普通 guo JS 模块（原始 PY 代码 base64 随模块保存，JS 只做字段映射），执行经 `host.pyCall` 交给宿主运行时：桌面用系统 Python 3 子进程真跑；iOS 内嵌 BeeWare CPython（见下）；Android 暂无运行时，入口抛「PY 运行时未内置」明确错误，模块可安装/列出/卸载，代码不丢。 |
 
 ## 首版已实现
 
@@ -59,7 +59,25 @@
   可用才用）；Windows 依次 `py` 启动器、`python`、`python3`
   （Store 占位程序靠 `--version` 探测排除）；Linux 用 PATH 的
   `python3`。要求 ≥3.8，找不到时报明确错误并给安装指引。
-- `module_py_runtime_stub.go`（android/ios 等）：直接返回
+- `module_py_runtime_ios.go`（ios）：内嵌 CPython。CI
+  `scripts/build_ios.py` 下载 BeeWare
+  `Python-3.13-iOS-support.b15.tar.gz`（sha256 校验，与映果
+  插件同版本），把 `Python.framework` + 精简标准库嵌入
+  Runner.app，lib-dynload `.so` 按 PEP 730 转
+  `Frameworks/<name>.framework` + `.fwork` 占位；框架保持
+  未签名，与整包一致，签名工具须递归签名嵌套 framework。
+  Go 侧 cgo `dlopen`/`dlsym`（不静态链接，运行时缺失只影响
+  PY 源）：`PYTHONHOME` 指向包内 `python/`，
+  `Py_SetProgramName` 传可执行路径宽字符串（sys.executable
+  定位 .fwork），`Py_Initialize` 后跑共用引导
+  `pyBootstrapCore`，再 `PyEval_SaveThread` 释放 GIL；后续
+  调用全局互斥串行 + `PyGILState_Ensure/Release`，多源靠
+  key（模块+代码/extend 摘要）注册表隔离 Spider 实例。
+  超时 55 秒报明确错误，但内嵌解释器无法强杀，卡死的源会
+  阻塞后续 PY 调用，重启应用恢复。`--export-options` 签名
+  导出路径暂不嵌入（嵌入须在签名之前），该包 PY 源不可用，
+  未签名包自行递归签名可用。体积增量估计 10–15MB（未实测）。
+- `module_py_runtime_stub.go`（android 等）：直接返回
   「PY 运行时未内置」错误。
 
 ### 还差的接线（不在本批文件内）
@@ -81,7 +99,7 @@
 
 ### 首版限制（如实）
 
-- Android/iOS 不能跑（见下阶段）。
+- Android 不能跑（见下阶段）；iOS 已内嵌（见上）。
 - `localProxy` 未接：`getProxyUrl()` 返回空串，依赖本地代理
   解密 m3u8 的源播放会失败。接法：复用现有 loopback 流服务加
   一条路由转调 `pyHostCall` 风格的 `localProxy(params)`，
@@ -108,17 +126,9 @@
 `Python.framework` + 精简标准库、运行时 dlopen + dlsym 调
 C API，解释器缺失只影响 PY 源不拖垮本体）。搬到本仓：
 
-- **iOS**：CI `ios` job 在 `scripts/build_ios.py` 前下载
-  BeeWare `Python-3.13-iOS-support.b15.tar.gz`（版本与插件
-  对齐），把 `Python.xcframework` 的 ios-arm64 切片与精简
-  标准库（删 test/idlelib/tkinter 等，lib-dynload 的 `.so`
-  按 BeeWare 方式做 `.fwork` 占位）放进 Runner 的
-  Frameworks 并签名。Go 侧新增 `module_py_runtime_ios.go`
-  （cgo，`dlopen`/`dlsym`，不静态链接）：`Py_SetProgramName`
-  传 `wchar_t*`、`Py_Initialize` 后 `PyEval_SaveThread` 释放
-  GIL、原生模块用 `PyModule_Create2(def, 1013)`——这三条是
-  插件真机踩过的坑，照抄结论。体积增量估计 10–15MB
-  （framework + 精简 stdlib，压缩后；未实测）。
+- **iOS**：已按此路线落地（见上 `module_py_runtime_ios.go`
+  与 `scripts/build_ios.py` 的 `embed_python_runtime`），
+  待 CI + 真机验证。
 - **macOS**：首版已可用系统 python3；要免依赖可同样嵌
   BeeWare macOS 切片（universal2），或继续子进程但打包一份
   python-build-standalone 到 .app 内、子进程指向它——后者

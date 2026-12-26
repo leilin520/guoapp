@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as path;
 
 import '../../app_language.dart';
 import '../../content_translation.dart';
@@ -160,6 +164,7 @@ class AppearanceSettings extends StatelessWidget {
     final icon = desktopIconSupported
         ? const _DesktopIconSection()
         : null;
+    final background = _BackgroundSection(store: store);
     final interface = _Section(
       title: tr('界面与语言'),
       children: [
@@ -244,7 +249,7 @@ class AppearanceSettings extends StatelessWidget {
         if (box.maxWidth < 920) {
           return Column(
             spacing: gap,
-            children: [theme, palette, ?icon, ?dock, ?header, interface, content],
+            children: [theme, palette, background, ?icon, ?dock, ?header, interface, content],
           );
         }
         return Row(
@@ -255,7 +260,7 @@ class AppearanceSettings extends StatelessWidget {
               flex: 6,
               child: Column(
                 spacing: gap,
-                children: [theme, palette, ?icon, ?dock, ?header],
+                children: [theme, palette, background, ?icon, ?dock, ?header],
               ),
             ),
             Expanded(
@@ -265,6 +270,124 @@ class AppearanceSettings extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+
+/// 自定义背景：选一张本地图片做全局背景，不透明度滑杆调节。
+class _BackgroundSection extends StatefulWidget {
+  const _BackgroundSection({required this.store});
+  final LocalStore store;
+
+  @override
+  State<_BackgroundSection> createState() => _BackgroundSectionState();
+}
+
+class _BackgroundSectionState extends State<_BackgroundSection> {
+  double? _draftOpacity;
+  var _busy = false;
+
+  Future<void> _pick() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final file = await FilePicker.pickFile(type: FileType.image);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) throw StateError(tr('图片无法读取'));
+      final extension = path.extension(file.name).toLowerCase();
+      final name =
+          'background${extension.isEmpty ? '.jpg' : extension}';
+      final root = widget.store.files.root;
+      await root.create(recursive: true);
+      final old = widget.store.backgroundImage;
+      await File(path.join(root.path, name)).writeAsBytes(bytes, flush: true);
+      if (old.isNotEmpty && old != name) {
+        try {
+          await File(path.join(root.path, old)).delete();
+        } catch (_) {}
+      }
+      await widget.store.setBackgroundImage(name);
+      // 同名覆盖时清掉图片缓存，立刻显示新图。
+      PaintingBinding.instance.imageCache.clear();
+    } catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('背景图设置失败：{0}', [failure]))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _clear() async {
+    final old = widget.store.backgroundImage;
+    await widget.store.setBackgroundImage('');
+    if (old.isNotEmpty) {
+      try {
+        await File(
+          path.join(widget.store.files.root.path, old),
+        ).delete();
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final hasImage = store.backgroundImage.isNotEmpty;
+    final opacity = _draftOpacity ?? store.backgroundOpacity;
+    return _Section(
+      title: tr('自定义背景'),
+      children: [
+        if (hasImage)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Opacity(
+                opacity: opacity.clamp(0.05, 1.0),
+                child: Image.file(
+                  File(store.backgroundImagePath),
+                  height: 110,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox(height: 110),
+                ),
+              ),
+            ),
+          ),
+        SettingsTile(
+          icon: Icons.image_outlined,
+          title: hasImage ? tr('更换背景图') : tr('选择背景图'),
+          subtitle: tr('本地图片做全局背景'),
+          enabled: !_busy,
+          onTap: _busy ? null : _pick,
+        ),
+        if (hasImage) ...[
+          SliderTile(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            title: tr('图片不透明度'),
+            value: opacity,
+            min: 0,
+            max: 1,
+            divisions: 100,
+            label: (value) => '${(value * 100).round()}%',
+            onPreview: (value) => setState(() => _draftOpacity = value),
+            onChanged: (value) => saveSetting(
+              context,
+              () => store.setBackgroundOpacity(value),
+            ),
+          ),
+          SettingsTile(
+            icon: Icons.image_not_supported_outlined,
+            title: tr('清除背景图'),
+            onTap: _clear,
+          ),
+        ],
+      ],
     );
   }
 }
@@ -342,12 +465,12 @@ class _DesktopIconSectionState extends State<_DesktopIconSection> {
                       borderRadius: BorderRadius.circular(14),
                       child: Image.asset(
                         icon.asset,
-                        width: 64,
-                        height: 64,
+                        width: 52,
+                        height: 52,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Container(
-                          width: 64,
-                          height: 64,
+                          width: 52,
+                          height: 52,
                           color: colors.surfaceContainerHighest,
                           child: const Icon(Icons.image_outlined),
                         ),
@@ -593,9 +716,14 @@ class _DockSectionState extends State<_DockSection> {
         label: tr('发现'),
       ),
       NavigationDestination(
+        icon: const Icon(Icons.search_rounded),
+        selectedIcon: const Icon(Icons.search_rounded),
+        label: tr('搜索'),
+      ),
+      NavigationDestination(
         icon: const Icon(Icons.bookmark_border_rounded),
         selectedIcon: const Icon(Icons.bookmark_rounded),
-        label: tr('追剧'),
+        label: tr('收藏'),
       ),
       if (widget.store.historyTab)
         NavigationDestination(
@@ -981,7 +1109,7 @@ class _HeaderPreview extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                tr('追剧'),
+                tr('收藏'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

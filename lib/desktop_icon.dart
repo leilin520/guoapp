@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// 桌面图标：1 胶片齿孔（默认）、2 银幕弧光、4 笔触几何。
+/// 桌面图标：1 胶片齿孔（默认）、2 银幕弧光、4 笔触几何、
+/// 5 霓虹影院、6 国风金线。
 /// iOS 走 alternate icons，Android 走 activity-alias，
 /// macOS 运行时换 Dock 图标（Finder 图标固定为默认款）。
 class DesktopIcon {
@@ -17,6 +18,8 @@ const desktopIcons = [
   DesktopIcon(1, '胶片齿孔'),
   DesktopIcon(2, '银幕弧光'),
   DesktopIcon(4, '笔触几何'),
+  DesktopIcon(5, '霓虹影院'),
+  DesktopIcon(6, '国风金线'),
 ];
 
 const defaultDesktopIconId = 1;

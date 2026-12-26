@@ -51,7 +51,7 @@ Map<String, String> _missingSources(
     ...downloads.keys,
   }.toList()..sort();
   String describe(String source) => [
-    if (records.follows[source] case final count?) tr('追剧 {0} 部', [count]),
+    if (records.follows[source] case final count?) tr('收藏 {0} 部', [count]),
     if (records.history[source] case final count?) tr('观看记录 {0} 条', [count]),
     if (downloads[source] case final count?) tr('下载 {0} 集', [count]),
   ].join(tr('，'));
@@ -182,15 +182,16 @@ class _ModulesPageState extends State<ModulesPage>
       builder: (_) => _ModuleDialog(module: module, install: true),
     );
     if (accepted != true) return;
-    final warning = await _applyInstall(module);
+    final result = await _applyInstall(module);
     _show(
-      warning ?? tr('{0} 已安装', [module.name]),
-      kind: warning == null ? NoticeKind.success : NoticeKind.info,
+      result.warning ?? tr('{0} 已安装', [module.name]),
+      kind: result.warning == null ? NoticeKind.success : NoticeKind.info,
     );
   }
 
-  Future<String?> _applyInstall(SourceModule module) =>
-      applyModuleInstall(_repository, _store, module);
+  Future<({int installed, String? warning})> _applyInstall(
+    SourceModule module,
+  ) => applyModuleInstall(_repository, _store, module);
 
   Future<void> _installAll(List<ModuleIndexEntry> entries) async {
     final accepted = await showDialog<bool>(
@@ -218,10 +219,12 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  /// 本地添加源：可多选，一次选多个源一起添加。单个文件走原来的
+  /// 确认弹窗；多个文件逐个转换安装，失败的跳过并汇总提示。
   Future<void> _installFile() => _run(() async {
-    final PlatformFile? file;
+    final List<PlatformFile> files;
     try {
-      file = await FilePicker.pickFile(
+      files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['zip', 'js', 'py', 'json', 'txt'],
       );
@@ -231,20 +234,57 @@ class _ModulesPageState extends State<ModulesPage>
       }
       rethrow;
     }
-    if (file == null) return;
-    var location = file.path;
-    if (location == null) {
+    if (files.isEmpty) return;
+    Future<String> locate(PlatformFile file, int index) async {
+      final location = file.path;
+      if (location != null) return location;
       final size = await file.length();
       if (size == null || size > 8 * 1024 * 1024) {
         throw AppFailure(tr('安装包过大或无法读取'));
       }
-      location = path.join(
+      final target = path.join(
         (await getApplicationCacheDirectory()).path,
-        'module-picked${path.extension(file.name)}',
+        'module-picked-$index${path.extension(file.name)}',
       );
-      await File(location).writeAsBytes(await file.readAsBytes());
+      await File(target).writeAsBytes(await file.readAsBytes());
+      return target;
     }
-    await _install(await _repository.prepareModule(file: location));
+
+    if (files.length == 1) {
+      await _install(
+        await _repository.prepareModule(file: await locate(files.single, 0)),
+      );
+      return;
+    }
+    final epoch = _store.profileEpoch;
+    var succeeded = 0;
+    final failures = <String>[];
+    final notices = <String>[];
+    for (final (index, file) in files.indexed) {
+      if (!_store.profile.admin ||
+          _store.locked ||
+          _store.profileEpoch != epoch) {
+        break;
+      }
+      try {
+        final result = await _applyInstall(
+          await _repository.prepareModule(file: await locate(file, index)),
+        );
+        succeeded += result.installed;
+        if (result.warning != null) notices.add(result.warning!);
+      } catch (failure) {
+        failures.add(tr('{0}：{1}', [file.name, failure]));
+      }
+    }
+    _show(
+      [
+        tr('已{0} {1} 个站源', [tr('安装'), succeeded]),
+        if (failures.isNotEmpty)
+          tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
+        ...notices,
+      ].join(tr('，')),
+      kind: failures.isEmpty ? NoticeKind.success : NoticeKind.info,
+    );
   });
 
   Future<void> _installAddress() async {
@@ -286,7 +326,7 @@ class _ModulesPageState extends State<ModulesPage>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('卸载 {0}？', [module.name])),
-        content: Text(tr('该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
+        content: Text(tr('该站源的收藏、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
         actions: [
           FocusRing(
             radius: 20,
@@ -528,7 +568,7 @@ class _ModulesPageState extends State<ModulesPage>
           SettingsTile(
             title: tr('选择本地文件'),
             subtitle: tr(
-              '支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装',
+              '可多选，多个源一起添加；支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装',
             ),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
@@ -1346,43 +1386,113 @@ class _ModuleDialog extends StatelessWidget {
   final bool install;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      !install
-          ? module.name
-          : module.installed
-          ? tr('更新 {0}？', [module.name])
-          : tr('安装 {0}？', [module.name]),
-    ),
-    content: _ModuleDetails(module: module, install: install),
-    actions: [
-      if (install) ...[
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('取消')),
+  Widget build(BuildContext context) {
+    // MacCMS 订阅等多站点导入：一次确认、全部安装。
+    if (install && module.batch.length > 1) {
+      final colors = Theme.of(context).colorScheme;
+      final adult = module.batch.where((entry) => entry.adult).length;
+      return AlertDialog(
+        title: Text(tr('安装 {0} 个站源？', [module.batch.length])),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text(tr('这些站源会逐个安装并启用。')),
+              if (module.description.isNotEmpty) Text(module.description),
+              Text(tr('各站源可访问的域名和功能，安装后可在「已安装」里查看。')),
+              for (final entry in module.batch)
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        entry.hosts.isEmpty
+                            ? entry.name
+                            : '${entry.name} · ${entry.hosts.join(tr('、'))}',
+                      ),
+                    ),
+                    if (entry.adult)
+                      Text(
+                        tr('限制级'),
+                        style: TextStyle(color: colors.error),
+                      ),
+                  ],
+                ),
+              if (adult > 0)
+                Text(
+                  tr('包含 {0} 个限制级站源。', [adult]),
+                  style: TextStyle(color: colors.error),
+                ),
+              if (module.batchSkipped.isNotEmpty) ...[
+                Text(
+                  tr('以下站点无法转换，已跳过：'),
+                  style: TextStyle(color: colors.error),
+                ),
+                for (final skipped in module.batchSkipped) Text(skipped),
+              ],
+              Text(tr('安装失败的会跳过，完成后提示结果。')),
+            ],
           ),
         ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(module.installed ? tr('更新') : tr('安装')),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
           ),
-        ),
-      ] else
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('关闭')),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('全部安装')),
+            ),
           ),
-        ),
-    ],
-  );
+        ],
+      );
+    }
+    return AlertDialog(
+      title: Text(
+        !install
+            ? module.name
+            : module.installed
+            ? tr('更新 {0}？', [module.name])
+            : tr('安装 {0}？', [module.name]),
+      ),
+      content: _ModuleDetails(module: module, install: install),
+      actions: [
+        if (install) ...[
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(module.installed ? tr('更新') : tr('安装')),
+            ),
+          ),
+        ] else
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('关闭')),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _ModuleMenu extends StatelessWidget {

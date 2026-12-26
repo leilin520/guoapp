@@ -38,14 +38,6 @@ class SourceBar extends StatelessWidget {
     final form = AppScope.formFactorOf(context);
     final television = form == FormFactor.television;
     final hint = tr('在 {0} 中搜索', [source]);
-    final switcher = Builder(
-      builder: (anchor) => BarButton(
-        appearance: television ? BarAppearance.standard : BarAppearance.plain,
-        icon: Icons.public_rounded,
-        tooltip: tr('切换站源'),
-        onPressed: () => onSwitchSource(anchor),
-      ),
-    );
     final search = BarButton(
       appearance: television ? BarAppearance.standard : BarAppearance.accent,
       icon: Icons.search_rounded,
@@ -53,15 +45,12 @@ class SourceBar extends StatelessWidget {
       onPressed: onOpenSearch,
     );
     return switch (form) {
+      // 换源在左上角源名上（点源名弹出站源列表），右上角不再放换源按钮。
       FormFactor.phone || FormFactor.pad => PageHeader(
         title: source,
-        actions: [
-          ...leading,
-          switcher,
-          const SizedBox(width: 6),
-          search,
-          ...actions,
-        ],
+        onTitleTap: onSwitchSource,
+        titleTooltip: tr('切换站源'),
+        actions: [...leading, search, ...actions],
       ),
       FormFactor.window => Padding(
         padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
@@ -118,11 +107,20 @@ class SourceBar extends StatelessWidget {
           children: [
             ?televisionLeading,
             const Spacer(),
-            Text(
-              source,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            Builder(
+              builder: (anchor) => TextButton.icon(
+                onPressed: () => onSwitchSource(anchor),
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                label: Text(
+                  source,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
             ),
-            switcher,
             search,
             ...actions,
           ],

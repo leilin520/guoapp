@@ -106,8 +106,8 @@ class WebDavCard extends StatelessWidget {
         title: Text(push ? tr('用本机覆盖云端？') : tr('用云端覆盖本机？')),
         content: Text(
           push
-              ? tr('将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。')
-              : tr('将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。'),
+              ? tr('将使用当前用户本机的收藏、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。')
+              : tr('将使用云端文件直接替换当前用户本机的收藏、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。'),
         ),
         actions: [
           FocusRing(
@@ -157,7 +157,7 @@ class WebDavCard extends StatelessWidget {
     if (controller.lastSyncAt case final time?) {
       return tr('上次同步：{0}', [_formatTime(time)]);
     }
-    return tr('立即双向合并追剧、历史与搜索');
+    return tr('立即双向合并收藏、历史与搜索');
   }
 
   String _formatTime(DateTime time) {
@@ -195,7 +195,7 @@ class WebDavCard extends StatelessWidget {
                   ? adminOnly
                   : configured
                   ? controller.config.displayLocation
-                  : tr('跨设备同步追剧、历史与搜索'),
+                  : tr('跨设备同步收藏、历史与搜索'),
               value: configured ? tr('已配置') : tr('未配置'),
               enabled: admin && !busy,
               onTap: () => _openEditor(context, controller),
@@ -412,7 +412,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
               ),
               Text(
                 tr(
-                  'WebDAV 仅同步当前用户的追剧、历史和搜索，密码仅存本机。旧版无法读取压缩文件，请先将所有设备升级到新版。',
+                  'WebDAV 仅同步当前用户的收藏、历史和搜索，密码仅存本机。旧版无法读取压缩文件，请先将所有设备升级到新版。',
                 ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,

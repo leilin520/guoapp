@@ -218,6 +218,8 @@ class LocalStore extends ChangeNotifier {
     pageAnimation,
     dockPreferences,
     headerPreferences,
+    backgroundImage,
+    backgroundOpacity,
     source,
     SourceSite.values,
   );
@@ -756,6 +758,18 @@ class LocalStore extends ChangeNotifier {
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
   bool get pureBlack => _backupFlag('pureBlack');
+
+  /// 自定义背景图（files.root 下的文件名，空 = 无）与图片不透明度。
+  String get backgroundImage => switch (_settings['backgroundImage']) {
+    final String name when name.isNotEmpty => name,
+    _ => '',
+  };
+  double get backgroundOpacity => switch (_settings['backgroundOpacity']) {
+    final num value => value.toDouble().clamp(0.0, 1.0),
+    _ => 0.35,
+  };
+  String get backgroundImagePath =>
+      backgroundImage.isEmpty ? '' : '${files.root.path}/$backgroundImage';
   DockPreferences get dockPreferences =>
       _cachedDock ??= DockPreferences.fromJson(_map(_settings['dock']));
   HeaderPreferences get headerPreferences =>
@@ -1133,6 +1147,10 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
+  Future<void> setBackgroundImage(String name) =>
+      _setting('backgroundImage', name);
+  Future<void> setBackgroundOpacity(double value) =>
+      _setting('backgroundOpacity', value.clamp(0.0, 1.0));
   Future<void> setDockPreferences(DockPreferences value) =>
       _setting('dock', value.toJson());
   Future<void> setHeaderPreferences(HeaderPreferences value) =>
@@ -1228,7 +1246,7 @@ class LocalStore extends ChangeNotifier {
         favUpdated.remove(drama.id);
         favDeleted[drama.id] = nowMs;
       } else {
-        if (entries.length >= 20000) throw StateError(tr('追剧数量已达上限，请先整理追剧'));
+        if (entries.length >= 20000) throw StateError(tr('收藏数量已达上限，请先整理收藏'));
         entries[drama.id] = drama;
         states[drama.id] = FollowState.initial(drama);
         favUpdated[drama.id] = nowMs;
@@ -1317,7 +1335,7 @@ class LocalStore extends ChangeNotifier {
     final favDeleted = Map<String, int>.of(meta.favoriteDeletedAt);
     if (following) {
       if (!entries.containsKey(drama.id) && entries.length >= 20000) {
-        throw StateError(tr('追剧数量已达上限，请先整理追剧'));
+        throw StateError(tr('收藏数量已达上限，请先整理收藏'));
       }
       entries[drama.id] = drama;
       states.putIfAbsent(drama.id, () => FollowState.initial(drama));
@@ -1975,7 +1993,7 @@ class LocalStore extends ChangeNotifier {
       final favoriteIds = favorites.map((row) => (row as Map)['id']).toSet();
       if (states.length > 20000 ||
           states.keys.any((id) => id is! String || !favoriteIds.contains(id))) {
-        throw FormatException(tr('备份追剧状态无效'));
+        throw FormatException(tr('备份收藏状态无效'));
       }
       for (final row in states.values) {
         FollowState.fromJson(Map<String, dynamic>.from(row as Map));

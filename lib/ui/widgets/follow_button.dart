@@ -36,8 +36,8 @@ Future<void> quickFollow(
         persist: false,
         content: Text(
           followed
-              ? tr('已取消追剧「{0}」', [drama.title])
-              : tr('已追剧「{0}」', [drama.title]),
+              ? tr('已取消收藏「{0}」', [drama.title])
+              : tr('已收藏「{0}」', [drama.title]),
         ),
         action: SnackBarAction(
           label: tr('撤销'),
@@ -98,7 +98,7 @@ class FollowPill extends StatelessWidget {
           ),
           icon: ToggleIconSwitcher(
             child: Icon(
-              followed ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+              followed ? Icons.favorite_rounded : Icons.favorite_border_rounded,
               key: ValueKey(followed),
             ),
           ),
@@ -110,12 +110,12 @@ class FollowPill extends StatelessWidget {
                 maintainSize: true,
                 maintainAnimation: true,
                 maintainState: true,
-                child: Text(tr('已追剧')),
+                child: Text(tr('已收藏')),
               ),
               FadeSwitcher(
                 duration: Motion.short,
                 child: Text(
-                  followed ? tr('已追剧') : tr('追剧'),
+                  followed ? tr('已收藏') : tr('收藏'),
                   key: ValueKey(followed),
                 ),
               ),
@@ -150,7 +150,7 @@ class FollowIcon extends StatelessWidget {
     builder: (context, _) {
       final followed = store.isFavorite(drama.id);
       return Semantics(
-        label: followed ? tr('已追剧，轻点取消') : tr('追剧'),
+        label: followed ? tr('已收藏，轻点取消') : tr('收藏'),
         button: true,
         excludeSemantics: true,
         child: IconButton(

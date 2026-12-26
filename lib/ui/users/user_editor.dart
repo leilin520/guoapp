@@ -88,7 +88,7 @@ class _UserEditorState extends State<UserEditor> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('删除 {0}？', [profile.name])),
-        content: Text(tr('会同时删除该用户的追剧和观看记录，下载文件保留。')),
+        content: Text(tr('会同时删除该用户的收藏和观看记录，下载文件保留。')),
         actions: [
           FocusRing(
             radius: 20,
@@ -279,7 +279,7 @@ class _UserEditorState extends State<UserEditor> {
             children: [
               SwitchTile(
                 title: tr('允许浏览发现与搜索'),
-                subtitle: tr('关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集'),
+                subtitle: tr('关闭后隐藏发现页与搜索，仅可观看收藏和观看记录中的剧集'),
                 value: _browse,
                 onChanged: (value) => setState(() => _browse = value),
               ),

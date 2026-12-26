@@ -50,10 +50,12 @@ import MediaPlayer
         let arguments = call.arguments as? [String: Any]
         switch call.method {
         case "getDesktopIcon":
-          // 桌面图标：1 胶片齿孔（默认，nil）、2 银幕弧光、4 笔触几何。
+          // 桌面图标：1 胶片齿孔（默认，nil）、2 银幕弧光、4 笔触几何、5 霓虹影院、6 国风金线。
           switch UIApplication.shared.alternateIconName {
           case "AppIcon2": result(2)
           case "AppIcon4": result(4)
+          case "AppIcon5": result(5)
+          case "AppIcon6": result(6)
           default: result(1)
           }
           return
@@ -68,6 +70,8 @@ import MediaPlayer
           case 1: name = nil
           case 2: name = "AppIcon2"
           case 4: name = "AppIcon4"
+          case 5: name = "AppIcon5"
+          case 6: name = "AppIcon6"
           default:
             result(FlutterError(code: "invalid_icon",
                                 message: "桌面图标编号无效", details: nil))

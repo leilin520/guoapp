@@ -1,11 +1,14 @@
 import argparse
+import hashlib
 import os
 import platform
+import plistlib
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -31,7 +34,7 @@ def validate_unsigned_application(application):
         raise SystemExit('Runner.app 未通过无签名检查：' + signature.stderr)
 
 
-def validate_package(package, prefix):
+def validate_package(package, prefix, require_python=False):
     with zipfile.ZipFile(package) as archive:
         for name in [prefix + '/Runner', prefix + '/Info.plist']:
             if name not in archive.namelist() or archive.getinfo(name).file_size == 0:
@@ -39,9 +42,135 @@ def validate_package(package, prefix):
         mpv_path = prefix + '/Frameworks/Mpv.framework/Mpv'
         if mpv_path not in archive.namelist() or b'guoapp-ios-pixelbuffer' not in archive.read(mpv_path):
             raise SystemExit('iOS 压缩包缺少 VideoToolbox 原始帧后端。')
+        if require_python:
+            # PY 源运行时（BeeWare CPython 3.13）：解释器、标准库
+            # 与常用扩展模块 framework 缺一不可，缺了真机 dlopen
+            # 或 import 才报错，CI 先拦。
+            for name in [
+                prefix + '/Frameworks/Python.framework/Python',
+                prefix + '/python/lib/python3.13/os.py',
+                prefix + '/Frameworks/_ssl.framework/_ssl',
+                prefix + '/python/lib/python3.13/lib-dynload/_ssl.fwork',
+            ]:
+                if name not in archive.namelist() or archive.getinfo(name).file_size == 0:
+                    raise SystemExit('iOS 压缩包缺少 Python 运行时文件：' + name)
         corrupt = archive.testzip()
         if corrupt:
             raise SystemExit('iOS 压缩包损坏：' + corrupt)
+
+
+# BeeWare Python-Apple-support 3.13（与映果插件 CI 同版本同校验）：
+# CI 现下载，仓库不带大文件。更新版本时同步改 URL 与 sha256。
+PYTHON_SUPPORT_URL = (
+    'https://github.com/beeware/Python-Apple-support/releases/download/'
+    '3.13-b15/Python-3.13-iOS-support.b15.tar.gz'
+)
+PYTHON_SUPPORT_SHA256 = (
+    '80175765a31babe43b0910395cf86ba4e8412adf1902b069d55b74d523ecc5d1'
+)
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def embed_python_runtime(application):
+    """把 BeeWare CPython 3.13 嵌入 Runner.app（PY 源运行时）。
+
+    布局与映果插件一致：Frameworks/Python.framework + python/
+    精简标准库；lib-dynload 的 .so 按 PEP 730 转成
+    Frameworks/<name>.framework + .fwork 占位。框架保持未签名，
+    与 --no-codesign 的整包一致，交 lei 的签名工具递归签名
+    （预先 ad-hoc 签名可能被签名工具跳过，导致 team 不一致
+    dlopen 失败）。
+    """
+    cache = root / 'native' / 'build' / 'python-support'
+    cache.mkdir(parents=True, exist_ok=True)
+    tarball = cache / 'Python-3.13-iOS-support.b15.tar.gz'
+    if not tarball.is_file() or _sha256(tarball) != PYTHON_SUPPORT_SHA256:
+        run(['curl', '-fL', '--retry', '3', '--retry-delay', '5',
+             '-o', str(tarball), PYTHON_SUPPORT_URL])
+        if _sha256(tarball) != PYTHON_SUPPORT_SHA256:
+            raise SystemExit('Python 支持包 sha256 校验不符，已终止。')
+    support = cache / 'extracted'
+    xcframework = support / 'Python.xcframework'
+    if not xcframework.is_dir():
+        if support.exists():
+            shutil.rmtree(support)
+        support.mkdir(parents=True)
+        with tarfile.open(tarball, 'r:gz') as archive:
+            for member in archive.getmembers():
+                target = (support / member.name).resolve()
+                if not str(target).startswith(str(support.resolve())):
+                    raise SystemExit('Python 支持包含越界路径：' + member.name)
+            archive.extractall(support)
+    if not xcframework.is_dir():
+        raise SystemExit('Python 支持包里没有 Python.xcframework。')
+
+    frameworks = application / 'Frameworks'
+    frameworks.mkdir(parents=True, exist_ok=True)
+    python_framework = frameworks / 'Python.framework'
+    if python_framework.exists():
+        shutil.rmtree(python_framework)
+    shutil.copytree(xcframework / 'ios-arm64' / 'Python.framework',
+                    python_framework, symlinks=True)
+
+    python_home = application / 'python'
+    if python_home.exists():
+        shutil.rmtree(python_home)
+    stdlib = python_home / 'lib' / 'python3.13'
+    shutil.copytree(
+        xcframework / 'lib' / 'python3.13', stdlib,
+        ignore=shutil.ignore_patterns(
+            'test', 'idlelib', 'tkinter', 'ensurepip', 'unittest',
+            'pydoc_data', 'lib2to3', 'turtledemo', '__phello__',
+            '__pycache__'),
+    )
+    dynload = stdlib / 'lib-dynload'
+    dynload.mkdir(parents=True, exist_ok=True)
+    source_dynload = (xcframework / 'ios-arm64' / 'lib-arm64' /
+                      'python3.13' / 'lib-dynload')
+    template = xcframework / 'build' / 'iOS-dylib-Info-template.plist'
+    template_info = {}
+    if template.is_file():
+        with open(template, 'rb') as handle:
+            template_info = plistlib.load(handle)
+    for shared in sorted(source_dynload.glob('*.so')):
+        name = shared.name.split('.')[0]
+        if name.startswith('_test') or name.startswith('xxlimited'):
+            continue
+        framework = frameworks / f'{name}.framework'
+        if framework.exists():
+            shutil.rmtree(framework)
+        framework.mkdir(parents=True)
+        binary = framework / name
+        shutil.copy2(shared, binary)
+        binary.chmod(0o755)
+        info = dict(template_info)
+        info['CFBundleExecutable'] = name
+        info['CFBundleIdentifier'] = (
+            'com.yingguo.app.python.' + name.replace('_', '-'))
+        info.setdefault('CFBundleName', name)
+        info.setdefault('CFBundlePackageType', 'FMWK')
+        with open(framework / 'Info.plist', 'wb') as handle:
+            plistlib.dump(info, handle)
+        # .fwork 内容为相对 app 包根的路径，运行时按
+        # dirname(sys.executable) 解析（PEP 730）。
+        (dynload / f'{name}.fwork').write_text(
+            f'Frameworks/{name}.framework/{name}\n', encoding='utf-8')
+        (framework / f'{name}.origin').write_text(
+            f'python/lib/python3.13/lib-dynload/{name}.fwork\n',
+            encoding='utf-8')
+    sysconfig = (xcframework / 'ios-arm64' / 'lib-arm64' / 'python3.13' /
+                 '_sysconfigdata__ios_arm64-iphoneos.py')
+    if sysconfig.is_file():
+        shutil.copy2(sysconfig, stdlib / sysconfig.name)
+    (python_framework / 'Python').chmod(0o755)
+    print('已嵌入 Python 3.13 运行时（PY 源）:', application)
 
 
 def write_app_config():
@@ -136,6 +265,10 @@ def main():
         config = options.export_options.expanduser().resolve()
         if not config.is_file():
             raise SystemExit('ExportOptions.plist 不存在。')
+        # 签名导出路径暂不嵌入 Python 运行时（嵌入须在签名之前，
+        # flutter build ipa 内部完成签名）；PY 源请用未签名包
+        # 自行递归签名。见 docs/py-source.md。
+        print('警告：--export-options 签名包未嵌入 Python 运行时，PY 源不可用。')
         run([flutter, 'build', 'ipa', '--release', '--no-pub', '--export-options-plist', str(config), *flutter_arguments])
         for package in (root / 'build' / 'ios' / 'ipa').glob('*.ipa'):
             destination = output / f'{app.slug}-{package_version}-ios.ipa'
@@ -145,6 +278,7 @@ def main():
     else:
         run([flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub', *flutter_arguments])
         application = root / 'build' / 'ios' / 'iphoneos' / 'Runner.app'
+        embed_python_runtime(application)
         validate_unsigned_application(application)
         symbols = subprocess.check_output(['xcrun', 'nm', '-gU', str(application / 'Runner')], text=True)
         for symbol in ['_DuanjuRequest', '_DuanjuFree']:
@@ -159,7 +293,7 @@ def main():
         if ipa.exists():
             ipa.unlink()
         run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(payload), str(ipa)])
-        validate_package(ipa, 'Payload/Runner.app')
+        validate_package(ipa, 'Payload/Runner.app', require_python=True)
         shutil.rmtree(payload)
         artifacts.append(ipa)
     if not artifacts:

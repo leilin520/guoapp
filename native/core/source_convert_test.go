@@ -159,31 +159,73 @@ func TestConvertTVBoxSubscription(t *testing.T) {
     {"key": "js1", "name": "JS站", "type": 3, "api": "https://example.net/spider.js"},
     {"key": "cms1", "name": "🎬采集一", "type": 1, "api": "https://one.example.net/api.php/provide/vod/", "ext": "电影$1#剧集$2"},
     {"key": "cms2", "name": "采集二", "type": 0, "api": "https://two.example.net/api.php/provide/vod/"},
+    {"key": "cms2dup", "name": "采集二重复", "type": 1, "api": "https://two.example.net/api.php/provide/vod/"},
   ],
 }`
-	raw, err := convertSourcePackage([]byte(subscription), "https://example.net/sub.json")
+	packages, err := convertSourcePackages([]byte(subscription), "https://example.net/sub.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, err := unpackModule(raw)
+	// 两个 CMS 站点各一个模块（重复接口去重），JS 站不转换。
+	if len(packages) != 2 {
+		t.Fatalf("packages = %d, want 2", len(packages))
+	}
+	names := []string{}
+	for index, raw := range packages {
+		module, err := unpackModule(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, module.manifest.Name)
+		if !strings.Contains(module.manifest.Description, "全部安装") {
+			t.Fatalf("description does not note batch install: %q", module.manifest.Description)
+		}
+		_, code, err := modulePackageFiles(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := []string{"one.example.net", "two.example.net"}[index]
+		if !strings.Contains(string(code), host) {
+			t.Fatalf("package %d does not embed %s", index, host)
+		}
+		if index == 0 && !strings.Contains(string(code), `"电影"`) {
+			t.Fatal("converted module should embed ext categories")
+		}
+		// XML（type 0）与 JSON（type 1）共用同一适配层。
+		if !strings.Contains(string(code), "__cmsParseXML") {
+			t.Fatal("converted module missing cms xml parser")
+		}
+	}
+	if names[0] != "采集一" || names[1] != "采集二" {
+		t.Fatalf("names = %v", names)
+	}
+}
+
+func TestPrepareCMSSubscriptionBatch(t *testing.T) {
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}}, cacheDirectory: t.TempDir()}
+	file := filepath.Join(t.TempDir(), "sub.json")
+	subscription := `{"sites":[` +
+		`{"key":"a","name":"采集甲","type":1,"api":"https://a.example.net/api.php/provide/vod/"},` +
+		`{"key":"b","name":"采集乙","type":0,"api":"https://b.example.net/api.php/provide/vod/"}]}`
+	if err := os.WriteFile(file, []byte(subscription), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := engine.prepareModule(context.Background(), file, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if module.manifest.Name != "采集一" {
-		t.Fatalf("name = %q", module.manifest.Name)
+	if len(info.Batch) != 2 {
+		t.Fatalf("batch = %+v", info.Batch)
 	}
-	if !strings.Contains(module.manifest.Description, "只安装第一个") {
-		t.Fatalf("description does not note single install: %q", module.manifest.Description)
-	}
-	_, code, err := modulePackageFiles(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(code), "one.example.net") || strings.Contains(string(code), "two.example.net") {
-		t.Fatal("converted module should embed only the first cms site")
-	}
-	if !strings.Contains(string(code), `"电影"`) {
-		t.Fatal("converted module should embed ext categories")
+	for _, entry := range info.Batch {
+		if entry.Token == "" {
+			t.Fatalf("batch entry missing token: %+v", entry)
+		}
+		t.Cleanup(func() { _, _ = engine.uninstallModule(entry.ID) })
+		result, err := engine.installModule(entry.Token)
+		if err != nil || result["source"] != entry.ID || !nativeSourceAvailable(entry.ID) {
+			t.Fatalf("install %s = %v, %v", entry.ID, result, err)
+		}
 	}
 }
 

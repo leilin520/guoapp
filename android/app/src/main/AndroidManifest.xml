@@ -33,8 +33,8 @@
             <meta-data android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/NormalTheme"/>
         </activity>
-        <!-- 桌面图标三款：1 胶片齿孔（默认启用）、2 银幕弧光、4 笔触几何。
-             设置里切换时启用目标 alias、禁用其余两个。 -->
+        <!-- 桌面图标五款：1 胶片齿孔（默认启用）、2 银幕弧光、4 笔触几何、5 霓虹影院、6 国风金线。
+             设置里切换时启用目标 alias、禁用其余。 -->
         <activity-alias
             android:name="com.guoapp.Icon1Alias"
             android:targetActivity=".MainActivity"
@@ -68,6 +68,32 @@
             android:enabled="false"
             android:label="${appLabel}"
             android:icon="@mipmap/ic_launcher_4">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.guoapp.Icon5Alias"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_5">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.guoapp.Icon6Alias"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="${appLabel}"
+            android:icon="@mipmap/ic_launcher_6">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

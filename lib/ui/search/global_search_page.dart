@@ -1,0 +1,195 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../app_language.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../../source_catalog.dart';
+import '../app_scope.dart';
+import '../detail/detail_page.dart';
+import '../widgets/drama_grid.dart';
+import '../widgets/follow_button.dart';
+import '../widgets/page_header.dart';
+import '../widgets/search_field.dart';
+import '../widgets/status_view.dart';
+
+/// 全局搜索：底栏「搜索」入口，在所有已启用站源里搜同一关键词，
+/// 结果按站源分组逐个出现（先回来的先显示）。
+class GlobalSearchPage extends StatefulWidget {
+  const GlobalSearchPage({super.key, required this.store});
+  final LocalStore store;
+
+  @override
+  State<GlobalSearchPage> createState() => _GlobalSearchPageState();
+}
+
+class _GlobalSearchPageState extends State<GlobalSearchPage> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  final _groups = <(SourceSite, List<Drama>)>[];
+  var _submitted = '';
+  var _pending = 0;
+  var _generation = 0;
+
+  @override
+  void dispose() {
+    _generation++;
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit(String text) async {
+    final query = text.trim();
+    if (query.isEmpty) return;
+    _controller.text = query;
+    _focus.unfocus();
+    unawaited(
+      widget.store.rememberSearch(query).catchError((Object _) {}),
+    );
+    final generation = ++_generation;
+    final sources = widget.store.sources;
+    setState(() {
+      _submitted = query;
+      _groups.clear();
+      _pending = sources.length;
+    });
+    final repository = AppScope.of(context).repository;
+    await Future.wait([
+      for (final source in sources)
+        () async {
+          List<Drama> items = const [];
+          try {
+            final page = await SourceCatalog(repository, source)
+                .search(query)
+                .timeout(const Duration(seconds: 25));
+            items = page.items;
+          } catch (_) {
+            // 单个源失败/超时不影响其他源的结果。
+          }
+          if (!mounted || generation != _generation) return;
+          setState(() {
+            _pending--;
+            if (items.isNotEmpty) {
+              _groups.add((source, items));
+              _groups.sort(
+                (a, b) => sources
+                    .indexOf(a.$1)
+                    .compareTo(sources.indexOf(b.$1)),
+              );
+            }
+          });
+        }(),
+    ]);
+  }
+
+  void _open(Drama drama) => openDramaDetail(context, widget.store, drama);
+
+  @override
+  Widget build(BuildContext context) {
+    final form = AppScope.formFactorOf(context);
+    final inset = form == FormFactor.phone ? 16.0 : 32.0;
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            PageHeader(title: tr('搜索')),
+            Padding(
+              padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+              child: SearchField(
+                hint: tr('在所有站源中搜索'),
+                controller: _controller,
+                focusNode: _focus,
+                onSubmitted: _submit,
+                letterKeyboard: widget.store.televisionKeyboard,
+              ),
+            ),
+            Expanded(child: _body(inset)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body(double inset) {
+    if (_submitted.isEmpty) {
+      return ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) {
+          final recent = widget.store.recentSearches;
+          if (recent.isEmpty) {
+            return StatusView(
+              title: tr('在所有站源中搜索'),
+              message: tr('输入剧名或关键词'),
+              icon: Icons.search_rounded,
+            );
+          }
+          return ListView(
+            padding: EdgeInsets.fromLTRB(inset, 8, inset, 24),
+            children: [
+              Text(
+                tr('最近搜索'),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final query in recent)
+                    ActionChip(
+                      avatar: const Icon(Icons.history_rounded, size: 16),
+                      label: Text(query),
+                      onPressed: () => _submit(query),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      );
+    }
+    if (_groups.isEmpty) {
+      return _pending > 0
+          ? StatusView.loading(title: tr('正在搜索'))
+          : StatusView(
+              title: tr('没有找到「{0}」', [_submitted]),
+              message: tr('换个关键词试试'),
+              icon: Icons.search_off_rounded,
+            );
+    }
+    return CustomScrollView(
+      slivers: [
+        if (_pending > 0)
+          const SliverToBoxAdapter(child: LinearProgressIndicator()),
+        for (final (source, items) in _groups) ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(inset, 16, inset, 8),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                '${source.name} · ${items.length}',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: inset),
+            sliver: DramaSliverGrid(
+              items: items,
+              watchedOf: (drama) => widget.store.watched(drama.id) != null,
+              onOpen: _open,
+              onMore: (drama) => quickFollow(context, widget.store, drama),
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
+    );
+  }
+}

@@ -24,6 +24,7 @@ import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
+import '../search/global_search_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../widgets/page_header.dart';
@@ -37,7 +38,8 @@ import '../widgets/source_bar.dart';
 
 enum AppTab {
   explore('发现', Icons.explore_outlined, Icons.explore),
-  follow('追剧', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
+  search('搜索', Icons.search_rounded, Icons.search_rounded),
+  follow('收藏', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
   history('历史', Icons.history_rounded, Icons.history_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
 
@@ -240,7 +242,7 @@ class AppShellState extends State<AppShell>
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
       if (switch (tab) {
-        AppTab.explore => widget.store.canBrowse,
+        AppTab.explore || AppTab.search => widget.store.canBrowse,
         AppTab.history =>
           widget.store.historyTab && !AppScope.of(context).television,
         AppTab.follow || AppTab.mine => true,
@@ -368,6 +370,7 @@ class AppShellState extends State<AppShell>
 
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.search => GlobalSearchPage(store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
       updater: _followUpdater,
@@ -480,7 +483,9 @@ class AppShellState extends State<AppShell>
                         final entry = switch (_tab) {
                           AppTab.follow => _followEntry,
                           AppTab.mine => _mineEntry,
-                          AppTab.explore || AppTab.history => null,
+                          AppTab.explore ||
+                          AppTab.search ||
+                          AppTab.history => null,
                         };
                         if (event is KeyUpEvent ||
                             event.logicalKey != LogicalKeyboardKey.arrowDown ||

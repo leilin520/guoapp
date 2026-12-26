@@ -56,7 +56,7 @@ private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
 private const val PICTURE_IN_PICTURE_ACTION = "com.guoapp.PICTURE_IN_PICTURE_ACTION"
-private val DESKTOP_ICON_IDS = listOf(1, 2, 4)
+private val DESKTOP_ICON_IDS = listOf(1, 2, 4, 5, 6)
 
 private const val LARGE_CANVAS_DP = 1000f
 private const val TARGET_CANVAS_DP = 720f

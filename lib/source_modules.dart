@@ -48,6 +48,8 @@ class SourceModule {
     this.previous = '',
     this.token = '',
     this.error = '',
+    this.batch = const [],
+    this.batchSkipped = const [],
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -69,6 +71,13 @@ class SourceModule {
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
+    batch: [
+      for (final row in json['batch'] as List? ?? const [])
+        if (row is Map) SourceModule.fromJson(Map<String, dynamic>.from(row)),
+    ],
+    batchSkipped: (json['batchSkipped'] as List? ?? const [])
+        .whereType<String>()
+        .toList(),
   );
   final String id;
   final String name;
@@ -83,6 +92,11 @@ class SourceModule {
   final String previous;
   final String token;
   final String error;
+
+  /// 同一次导入要一起安装的全部模块（含自身），仅 MacCMS 订阅等
+  /// 多站点导入时非空；batchSkipped 是被跳过的站点说明。
+  final List<SourceModule> batch;
+  final List<String> batchSkipped;
 }
 
 String describeDynamicHostPolicy(SourceModule module) {

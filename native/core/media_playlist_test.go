@@ -207,3 +207,42 @@ func TestStreamAndDownloadRespectFilterHLSAdsSetting(t *testing.T) {
 		t.Fatalf("expected 22 assets when filtering is disabled, got %d", len(bundleUnfiltered.assets))
 	}
 }
+
+func TestFilterHLSAdsRemovesLongForeignPrerollAndFixesImplicitIV(t *testing.T) {
+	// 40s 异源片头广告（旧阈值下会被当正片）+ AES-128 隐式 IV。
+	raw := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		"#EXT-X-MEDIA-SEQUENCE:100\n" +
+		buildSegments("https://ads.example/promo/ad", 8, 5) +
+		"#EXT-X-DISCONTINUITY\n" +
+		"#EXT-X-KEY:METHOD=AES-128,URI=\"main.key\"\n" +
+		buildSegments("main", 40, 6) +
+		"#EXT-X-ENDLIST\n"
+	filtered := FilterHLSAds(raw, "https://cdn.example/video/index.m3u8")
+	if strings.Contains(filtered, "ads.example") {
+		t.Fatalf("long foreign preroll ad was not stripped:\n%s", filtered)
+	}
+	// 首个保留段原序号 108，KEY 必须带显式 IV=0x6c。
+	if !strings.Contains(filtered, "IV=0x0000000000000000000000000000006c") {
+		t.Fatalf("implicit IV was not pinned to original sequence:\n%s", filtered)
+	}
+	if !strings.Contains(filtered, "#EXT-X-DISCONTINUITY-SEQUENCE:1") {
+		t.Fatalf("discontinuity sequence not corrected:\n%s", filtered)
+	}
+}
+
+func TestFilterHLSAdsRemovesCueMarkedBlock(t *testing.T) {
+	raw := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		buildSegments("main_a", 20, 6) +
+		"#EXT-X-DISCONTINUITY\n#EXT-X-CUE-OUT:30\n" +
+		buildSegments("insert", 5, 6) +
+		"#EXT-X-CUE-IN\n#EXT-X-DISCONTINUITY\n" +
+		buildSegments("main_b", 20, 6) +
+		"#EXT-X-ENDLIST\n"
+	filtered := FilterHLSAds(raw, "https://cdn.example/video/index.m3u8")
+	if strings.Contains(filtered, "insert_000.ts") {
+		t.Fatalf("cue-marked ad block was not stripped:\n%s", filtered)
+	}
+	if !strings.Contains(filtered, "main_b_000.ts") {
+		t.Fatalf("main segments missing:\n%s", filtered)
+	}
+}

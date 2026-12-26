@@ -604,50 +604,49 @@ class _DetailPageState extends State<DetailPage> {
     child: child,
   );
 
+  /// 手机详情页按映果插件版：上方整幅封面，下方卡片里标题/信息，
+  /// 播放 · 收藏 · 下载一行按钮，再下面选集网格。
   Widget _phonePage(DramaDetails details) {
     const m = _phone;
     final padding = MediaQuery.paddingOf(context);
-    final top = padding.top + kToolbarHeight;
     final left = padding.left;
     final right = padding.right;
     final drama = details.drama;
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, kToolbarHeight),
       body: PullRefresh(
-        edgeOffset: top,
+        edgeOffset: padding.top + kToolbarHeight,
         onRefresh: _refresh,
         child: CustomScrollView(
           dragStartBehavior: AppScope.dragStartOf(context),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
-              child: _withBackdrop(
-                drama,
-                top + 250,
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    20 + left,
-                    top + 4,
-                    20 + right,
-                    0,
+              child: SizedBox(
+                height: 340,
+                width: double.infinity,
+                child: DramaCover(drama: drama, radius: 0),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Transform.translate(
+                offset: const Offset(0, -24),
+                child: Container(
+                  margin: EdgeInsets.fromLTRB(12 + left, 0, 12 + right, 0),
+                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(24),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        spacing: 16,
-                        children: [
-                          _cover(drama, m),
-                          Expanded(
-                            child: _enter(0, _followingHeadline(details, m, 0)),
-                          ),
-                        ],
-                      ),
+                      _enter(0, _headline(details, m, spacing: 6)),
                       if (_stats(drama, m) case final stats?)
                         Padding(
-                          padding: const EdgeInsets.only(top: 14),
+                          padding: const EdgeInsets.only(top: 10),
                           child: _enter(1, stats),
                         ),
                       if (_tags(drama, m) case final tags?)
@@ -662,9 +661,31 @@ class _DetailPageState extends State<DetailPage> {
                         ),
                       if (details.warning.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.only(top: 4),
+                          padding: const EdgeInsets.only(top: 8),
                           child: _warning(details.warning, m),
                         ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Row(
+                          spacing: 10,
+                          children: [
+                            Expanded(child: _playButton(details, m)),
+                            ..._followActions(drama, m),
+                            if (_canDownload)
+                              FocusRing(
+                                radius: m.button / 2,
+                                child: IconButton.filledTonal(
+                                  tooltip: tr('下载选集'),
+                                  onPressed: _ready ? _download : null,
+                                  style: IconButton.styleFrom(
+                                    minimumSize: Size.square(m.button),
+                                  ),
+                                  icon: const Icon(Icons.download_rounded),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -673,7 +694,7 @@ class _DetailPageState extends State<DetailPage> {
             if (details.seasons.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(16 + left, 14, 16 + right, 4),
+                  padding: EdgeInsets.fromLTRB(16 + left, 0, 16 + right, 4),
                   child: _seasonRow(details, m),
                 ),
               ),
@@ -713,39 +734,7 @@ class _DetailPageState extends State<DetailPage> {
           ],
         ),
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DockedPlaybackBar(store: widget.store),
-          Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    if (_canDownload)
-                      FocusRing(
-                        radius: m.button / 2,
-                        child: IconButton.filledTonal(
-                          tooltip: tr('下载选集'),
-                          onPressed: _ready ? _download : null,
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(m.button),
-                          ),
-                          icon: const Icon(Icons.download_rounded),
-                        ),
-                      ),
-                    Expanded(child: _playButton(details, m)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+      bottomNavigationBar: DockedPlaybackBar(store: widget.store),
     );
   }
 
@@ -760,7 +749,7 @@ class _DetailPageState extends State<DetailPage> {
       FocusRing(
         radius: m.follow / 2,
         child: IconButton.filledTonal(
-          tooltip: tr('为其他用户追剧'),
+          tooltip: tr('为其他用户收藏'),
           onPressed: () => _manageOtherFollows(drama),
           style: IconButton.styleFrom(
             minimumSize: Size.square(m.follow),
@@ -2286,7 +2275,7 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
           profile.allows(widget.drama.source),
     );
     return AlertDialog(
-      title: Text(tr('为其他用户追剧')),
+      title: Text(tr('为其他用户收藏')),
       content: SizedBox(
         width: 420,
         child: followed == null
@@ -2322,7 +2311,7 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
                               final subtitle = !allowed
                                   ? tr('未开放此站源')
                                   : !profile.browse
-                                  ? tr('仅看追剧')
+                                  ? tr('仅看收藏')
                                   : null;
                               return TileFocus(
                                 builder: (focusNode) => ListTile(

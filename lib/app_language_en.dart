@@ -123,8 +123,8 @@ const englishTexts = <String, String>{
   '更新{0}季': '{0} new seasons',
   '系列剧提醒无效': 'Invalid series reminder',
   '系列目录无效': 'Invalid series catalog',
-  '追剧状态无效': 'Invalid follow state',
-  '追剧检查记录无效': 'Invalid follow check record',
+  '收藏状态无效': 'Invalid follow state',
+  '收藏检查记录无效': 'Invalid follow check record',
   '页面不存在': 'Page not found',
   '不支持的请求': 'Unsupported request',
   '处理失败，请重试': 'Failed. Please try again',
@@ -172,7 +172,7 @@ const englishTexts = <String, String>{
   '站源无效': 'Invalid source',
   '当前用户已变更，请重试': 'The current user has changed. Please try again',
   '当前用户没有此站源权限': 'The current user doesn\'t have access to this source',
-  '追剧数量已达上限，请先整理追剧':
+  '收藏数量已达上限，请先整理收藏':
       'You\'ve reached the follow limit. Remove some follows first',
   '仅管理员可以修改此设置': 'Only the admin can change this setting',
   '密码输入过于频繁，请稍后再试': 'Too many password attempts. Try again later',
@@ -195,7 +195,7 @@ const englishTexts = <String, String>{
   '备份站源顺序无效': 'Invalid source order in backup',
   '备份模块列表无效': 'Invalid module list in backup',
   '备份记录过多': 'Too many records in backup',
-  '备份追剧状态无效': 'Invalid follow state in backup',
+  '备份收藏状态无效': 'Invalid follow state in backup',
   '备份搜索记录无效': 'Invalid search history in backup',
   '请从设置中恢复备份': 'Restore the backup from Settings',
   '无法验证管理员身份，请使用包含管理员密码的备份恢复':
@@ -341,8 +341,8 @@ const englishTexts = <String, String>{
   '播放': 'Play',
   '继续播放 第 {0} 集': 'Continue episode {0}',
   '播放 第 {0} 集': 'Play episode {0}',
-  '已追剧': 'Following',
-  '追剧': 'Follow',
+  '已收藏': 'Favorited',
+  '收藏': 'Favorites',
   '简介': 'Synopsis',
   '设备注册未完成，请重试': 'Device registration didn\'t finish. Please try again',
   '正在注册设备...': 'Registering device...',
@@ -486,38 +486,38 @@ const englishTexts = <String, String>{
   '全部站源': 'All sources',
   '管理站源': 'Manage sources',
   '未能切换站源，请重试': 'Couldn\'t switch sources. Please try again',
-  '取消追剧 {0} 部？': 'Unfollow {0} dramas?',
-  '取消追剧该系列（共 {0} 季）？': 'Unfollow this series ({0} seasons)?',
-  '取消追剧 {0} 项（共 {1} 季）？': 'Unfollow {0} items ({1} seasons)?',
+  '取消收藏 {0} 部？': 'Unfollow {0} dramas?',
+  '取消收藏该系列（共 {0} 季）？': 'Unfollow this series ({0} seasons)?',
+  '取消收藏 {0} 项（共 {1} 季）？': 'Unfollow {0} items ({1} seasons)?',
   '将取消所选系列中全部已追季，观看记录会保留。':
       'All followed seasons in the selected series will be unfollowed. Watch history will be kept.',
   '观看记录会保留。': 'Watch history will be kept.',
   '在看第{0}季': 'Watching S{0}',
   '共{0}季': '{0} seasons',
-  '取消追剧': 'Unfollow',
-  '搜索追剧': 'Search follows',
+  '取消收藏': 'Remove favorite',
+  '搜索收藏': 'Search favorites',
   '检查中 {0}/{1}': 'Checking {0}/{1}',
   '已停止，发现 {0} 部有更新': 'Stopped. Found updates for {0} follows',
   '已停止检查更新': 'Stopped checking for updates',
-  '当前追剧无需检查更新': 'No followed dramas need checking',
+  '当前收藏无需检查更新': 'No followed dramas need checking',
   '发现 {0} 部有更新，{1} 部检查失败': 'Found updates for {0} follows ({1} failed)',
-  '发现 {0} 部追剧有更新': 'Found updates for {0} follows',
+  '发现 {0} 部收藏有更新': 'Found updates for {0} follows',
   '暂无更新，{0} 部检查失败': 'No updates found ({0} failed)',
-  '已检查 {0} 部追剧，暂无更新': 'Checked {0} follows; no updates',
+  '已检查 {0} 部收藏，暂无更新': 'Checked {0} follows; no updates',
   '有更新': 'Updated',
-  '其他追剧': 'Other follows',
-  '还没有追剧': 'Not following anything yet',
-  '没有匹配的追剧': 'No matching follows',
-  '部追剧': 'followed dramas',
+  '其他收藏': 'Other favorites',
+  '还没有收藏': 'No favorites yet',
+  '没有匹配的收藏': 'No matching favorites',
+  '部收藏': 'followed dramas',
   '未观看 · 共 {0} 集': 'Not watched · {0} episodes',
   '未观看': 'Not watched',
   '已看完': 'Finished',
   '看到第 {0} 集 / 共 {1} 集': 'Watched to ep. {0} / {1} episodes',
   '清空观看记录？': 'Clear watch history?',
   '删除 {0} 条观看记录？': 'Delete {0} watch records?',
-  '将删除当前列出的 {0} 条观看记录，追剧不受影响。':
+  '将删除当前列出的 {0} 条观看记录，收藏不受影响。':
       'This deletes the {0} watch records listed. Follows aren\'t affected.',
-  '追剧不受影响。': 'Follows aren\'t affected.',
+  '收藏不受影响。': 'Follows aren\'t affected.',
   '清空': 'Clear',
   '搜索观看记录': 'Search watch history',
   '观看记录': 'Watch history',
@@ -567,6 +567,7 @@ const englishTexts = <String, String>{
       'Each source\'s accessible domains and features can be viewed under "Installed" after installation.',
   '限制级': 'Restricted',
   '包含 {0} 个限制级站源。': 'Includes {0} restricted sources.',
+  '以下站点无法转换，已跳过：': 'These sources could not be converted and were skipped:',
   '安装失败的会跳过，完成后提示结果。':
       'Failed installs are skipped; results are shown when done.',
   '全部安装': 'Install all',
@@ -582,7 +583,7 @@ const englishTexts = <String, String>{
   '正在更新 {0} 个站源': 'Updating {0} sources',
   '更新完成：{0}': 'Update finished: {0}',
   '站源更新失败：{0}': 'Source update failed: {0}',
-  '追剧 {0} 部': '{0} followed',
+  '收藏 {0} 部': '{0} followed',
   '观看记录 {0} 条': '{0} watch records',
   '已安装': 'Installed',
   '在线仓库': 'Online repository',
@@ -595,7 +596,7 @@ const englishTexts = <String, String>{
       'This device has no system file manager. Use "Install over LAN" or "Enter download URL"',
   '安装包过大或无法读取': 'The package is too large or can\'t be read',
   '卸载 {0}？': 'Uninstall {0}?',
-  '该站源的追剧、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。':
+  '该站源的收藏、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。':
       'This source\'s follows, watch history and downloaded videos are kept but hidden until it\'s reinstalled. Episodes being downloaded will be paused.',
   '卸载': 'Uninstall',
   '{0} 已卸载': '{0} uninstalled',
@@ -799,6 +800,8 @@ const englishTexts = <String, String>{
   '桌面图标': 'App icon',
   '胶片齿孔': 'Film strip',
   '银幕弧光': 'Screen arc',
+  '霓虹影院': 'Neon Cinema',
+  '国风金线': 'Gold Line',
   '笔触几何': 'Brush geometry',
   '桌面图标切换失败：{0}': 'Could not switch app icon: {0}',
   'macOS 切换的是 Dock 图标，Finder 里仍是默认款':
@@ -842,7 +845,7 @@ const englishTexts = <String, String>{
   '恢复备份？': 'Restore backup?',
   '包含 {0} 个用户、{1} 个模块。': 'Contains {0} users and {1} modules. ',
   '包含 {0} 个用户。': 'Contains {0} users. ',
-  '将替换本机的用户、追剧、观看记录、偏好设置和站源开关；已下载视频保留。':
+  '将替换本机的用户、收藏、观看记录、偏好设置和站源开关；已下载视频保留。':
       'This replaces the users, follows, watch history, preferences and source switches on this device; downloaded videos are kept. ',
   '恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。':
       'After restoring, sign in with the admin password from the backup, and optionally install modules missing on this device.',
@@ -850,7 +853,7 @@ const englishTexts = <String, String>{
       'After restoring, sign in with the admin password from the backup.',
   '恢复': 'Restore',
   '从备份恢复用户与记录？': 'Restore users and records from backup?',
-  '将使用这份备份替换损坏的用户配置、追剧、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。':
+  '将使用这份备份替换损坏的用户配置、收藏、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。':
       'This backup will replace the corrupted user profiles, follows, watch history and preferences; downloaded videos are kept. Exporting the original settings first is recommended.',
   '继续恢复': 'Continue restoring',
   '验证管理员': 'Verify admin',
@@ -868,7 +871,7 @@ const englishTexts = <String, String>{
   '清除': 'Clear',
   '缓存已清理': 'Cache cleared',
   '删除全部数据？': 'Delete all data?',
-  '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。':
+  '将删除所有用户、收藏、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。':
       'This deletes all users, follows, watch history, settings, installed modules, cache and downloaded videos, and can\'t be undone. Videos exported to the gallery are kept. The app will quit when done.',
   '正在删除，请保持应用运行…': 'Deleting. Keep the app running…',
   '数据已删除': 'Data deleted',
@@ -934,7 +937,6 @@ const englishTexts = <String, String>{
   'GitHub · 原作者': 'GitHub · Original author',
   'Telegram · 交流群组': 'Telegram · Group',
   'Telegram · 更新频道': 'Telegram · Updates channel',
-  '感谢赞助 · mnyyds': 'Thanks to sponsor · mnyyds',
   '无法读取网络与下载设置': 'Can\'t read network and download settings',
   '显示弹幕': 'Show danmaku',
   '默认倍速': 'Default speed',
@@ -962,8 +964,9 @@ const englishTexts = <String, String>{
   '预开下一集': 'Preopen next episode',
   '提前就绪下一集，切集更快': 'Preloads the next episode for faster switching',
   '需先开启预加载下一集': 'Turn on "Preload next episode" first',
-  '过滤 HLS 广告': 'Filter HLS ads',
-  '跳过插播广告切片，缺段时可关闭':
+  '屏蔽广告': 'Block ads',
+  '屏蔽视频流插播广告切片，缺段时可关闭':
+      'Skip inserted ad segments in streams; turn off if parts go missing',
       'Skips inserted ad segments; turn off if scenes are missing',
   '横屏视频竖屏看': 'Portrait style for landscape',
   '竖屏居中播放，上下滑切集': 'Centered in portrait; swipe up/down to switch episodes',
@@ -1116,7 +1119,7 @@ const englishTexts = <String, String>{
       '**Do not promote or share this app, its installers, download links, or content obtained through it on any public platform (such as social media, short-video platforms, forums or public groups).**',
   '站源内容（包括其中的广告、链接、二维码、联系方式等）均由第三方提供，**请自行鉴别真伪，切勿轻信其中的充值、投资、博彩、兼职等信息**；**由此造成的任何财产损失，作者不承担任何责任**。':
       'Source content (including ads, links, QR codes and contact details) is provided by third parties. **Judge its authenticity yourself and never trust top-up, investment, gambling or side-job offers in it.** **The author is not responsible for any financial loss this causes.**',
-  '观看记录、追剧和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。':
+  '观看记录、收藏和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。':
       'Watch history, follows, downloads and other data are stored only on this device. With "Anonymous usage stats" on, a random ID, version and platform are sent on launch to count users; you can turn this off in Settings › About.',
   '你应遵守所在地法律法规及各站点的服务条款，**不得将本应用用于违法或商业用途**；**因使用本应用产生的一切后果由你自行承担**。':
       'You must comply with local laws and each site\'s terms of service. **Do not use this app for illegal or commercial purposes.** **You bear all consequences of using this app.**',
@@ -1153,7 +1156,7 @@ const englishTexts = <String, String>{
   '重新读取': 'Reload',
   '两次输入的密码不一致': 'The passwords don\'t match',
   '删除 {0}？': 'Delete {0}?',
-  '会同时删除该用户的追剧和观看记录，下载文件保留。':
+  '会同时删除该用户的收藏和观看记录，下载文件保留。':
       'This user\'s follows and watch history will also be deleted; downloaded files are kept.',
   '设置密码（可选）': 'Set password (optional)',
   '不设密码时切换到该用户无需验证':
@@ -1170,7 +1173,7 @@ const englishTexts = <String, String>{
   '允许访问的站源': 'Allowed sources',
   '已选 {0} 个': '{0} selected',
   '允许浏览发现与搜索': 'Allow Explore and Search',
-  '关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集':
+  '关闭后隐藏发现页与搜索，仅可观看收藏和观看记录中的剧集':
       'Hides Explore and Search when off; only followed dramas and watch history can be viewed',
   '允许下载': 'Allow downloads',
   '可下载和管理本机视频；关闭后仅在线观看，下载入口置灰':
@@ -1181,14 +1184,14 @@ const englishTexts = <String, String>{
   '正在保存…': 'Saving…',
   '管理员 · 全部权限': 'Admin · Full access',
   '未开放站源': 'No sources allowed',
-  '仅看追剧': 'Following only',
-  '为其他用户追剧': 'Follow for other users',
+  '仅看收藏': 'Favorites only',
+  '为其他用户收藏': 'Favorite for other users',
   '用户不存在': 'User not found',
   '该用户未开放此站源': 'This source is not allowed for this user',
   '未开放此站源': 'Source not allowed',
   '可下载': 'Can download',
   '仅在线观看': 'Online only',
-  '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。':
+  '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户收藏」添加。':
       'Explore and Search are disabled for this user; an admin can add follows from any drama\'s detail page via "Follow for other users".',
   '登录 {0}': 'Sign in as {0}',
   '添加用户': 'Add user',
@@ -1204,7 +1207,7 @@ const englishTexts = <String, String>{
   '打开应用时先选择并验证用户': 'Select and verify a user when opening the app',
   '锁定当前用户': 'Lock current user',
   '返回登录页，再次进入需输密码': 'Returns to sign-in; password required to re-enter',
-  '各用户追剧与历史独立保存，下载文件本机共享。':
+  '各用户收藏与历史独立保存，下载文件本机共享。':
       'Follows and history are saved per user; downloads are shared on this device.',
   '管理员未设密码，其他用户可直接切回。':
       'No admin password set; other users can switch back directly.',
@@ -1217,10 +1220,10 @@ const englishTexts = <String, String>{
   '已看过': 'Watched',
   '{0}集': '{0} episodes',
   '评分{0}': 'Rating {0}',
-  '已取消追剧「{0}」': 'Unfollowed "{0}"',
-  '已追剧「{0}」': 'Following "{0}"',
+  '已取消收藏「{0}」': 'Unfollowed "{0}"',
+  '已收藏「{0}」': 'Following "{0}"',
   '撤销': 'Undo',
-  '已追剧，轻点取消': 'Following, tap to unfollow',
+  '已收藏，轻点取消': 'Following, tap to unfollow',
   '输入剧名拼音首字母，例如 BDZC': 'Enter the pinyin initials of the title, e.g. BDZC',
   '确定': 'OK',
   '用左侧键盘输入': 'Type with the keyboard on the left',
@@ -1232,16 +1235,16 @@ const englishTexts = <String, String>{
   'WebDAV 云同步': 'WebDAV cloud sync',
   'WebDAV 已配置 · 备份与清理': 'WebDAV configured · Backup and cleanup',
   'WebDAV、备份与缓存清理': 'WebDAV, backup and cache cleanup',
-  'WebDAV 仅同步当前用户的追剧、历史和搜索，密码仅存本机。旧版无法读取压缩文件，请先将所有设备升级到新版。':
+  'WebDAV 仅同步当前用户的收藏、历史和搜索，密码仅存本机。旧版无法读取压缩文件，请先将所有设备升级到新版。':
       'WebDAV only syncs the current user\'s follows, history and searches; passwords stay local. Update all devices first, as older versions cannot read compressed files.',
   '已清除 WebDAV 配置': 'WebDAV configuration cleared',
   '配置已保存，但首次同步失败：{0}': 'Configuration saved, but initial sync failed: {0}',
   'WebDAV 配置已保存': 'WebDAV configuration saved',
   '用本机覆盖云端？': 'Overwrite cloud with local data?',
   '用云端覆盖本机？': 'Overwrite local data with cloud?',
-  '将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。':
+  '将使用当前用户本机的收藏、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。':
       'This will replace the cloud file with the current user\'s local follows, update statuses, watch history, and search history. Unmerged changes from other devices will be overwritten.',
-  '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。':
+  '将使用云端文件直接替换当前用户本机的收藏、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。':
       'This will replace the current user\'s local follows, update statuses, watch history, and search history with the cloud file. Unsynced local changes will be lost.',
   '覆盖云端': 'Overwrite cloud',
   '覆盖本机': 'Overwrite local',
@@ -1250,11 +1253,11 @@ const englishTexts = <String, String>{
   '正在双向合并同步…': 'Syncing and merging…',
   '上次失败：{0}': 'Last error: {0}',
   '上次同步：{0}': 'Last synced: {0}',
-  '立即双向合并追剧、历史与搜索': 'Merge follows, history and searches with cloud now',
+  '立即双向合并收藏、历史与搜索': 'Merge follows, history and searches with cloud now',
   '刚刚': 'Just now',
   '{0} 分钟前': '{0} min ago',
   '今天 {0}': 'Today {0}',
-  '跨设备同步追剧、历史与搜索': 'Sync follows, history and searches across devices',
+  '跨设备同步收藏、历史与搜索': 'Sync follows, history and searches across devices',
   '已配置': 'Configured',
   '未配置': 'Not configured',
   '局域网扫码配置': 'LAN QR code setup',
@@ -1335,7 +1338,7 @@ const englishTexts = <String, String>{
   '不支持的云端同步文件格式': 'Unsupported cloud sync file format',
   '云端同步记录无效': 'Invalid cloud sync records',
   '云端同步记录数量超出上限': 'Cloud sync record count exceeds the limit',
-  '云端追剧状态无效': 'Invalid cloud follow status',
+  '云端收藏状态无效': 'Invalid cloud follow status',
   '云端搜索记录无效': 'Invalid cloud search history',
   '统一音频': 'Normalizing audio',
   '第 {0} 集的画面格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
@@ -1402,4 +1405,15 @@ const englishTexts = <String, String>{
   '顶栏': 'Top bar',
   '渐变磨砂': 'Frosted gradient',
   '备份顶栏设置无效': 'Invalid top bar settings in backup',
+  '在所有站源中搜索': 'Search all sources',
+  '自定义背景': 'Custom background',
+  '选择背景图': 'Choose background image',
+  '更换背景图': 'Change background image',
+  '本地图片做全局背景': 'Use a local image as the app background',
+  '图片不透明度': 'Image opacity',
+  '清除背景图': 'Clear background image',
+  '图片无法读取': 'Could not read the image',
+  '背景图设置失败：{0}': 'Could not set background: {0}',
+  '可多选，多个源一起添加；支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装':
+      'Select multiple files to add sources together; .zip modules, .js/.py sources and CMS JSON supported',
 };

@@ -233,7 +233,7 @@ class FollowState {
         read != null && (read is! int || read < 0 || read > known) ||
         seeded != null && seeded is! bool ||
         cataloged != null && cataloged is! bool) {
-      throw FormatException(tr('追剧状态无效'));
+      throw FormatException(tr('收藏状态无效'));
     }
     final catalog = normalizeSeriesCatalog(catalogEntries);
     return FollowState(
@@ -489,13 +489,13 @@ class FollowCheck {
         json[0] is! int ||
         json[1] is! int ||
         (json[1] as int) < 0) {
-      throw FormatException(tr('追剧检查记录无效'));
+      throw FormatException(tr('收藏检查记录无效'));
     }
     DateTime? seasonsCheckedAt;
     var seasonFailures = 0;
     if (json.length == 4) {
       if (json[2] is! int || json[3] is! int || (json[3] as int) < 0) {
-        throw FormatException(tr('追剧检查记录无效'));
+        throw FormatException(tr('收藏检查记录无效'));
       }
       final timestamp = json[2] as int;
       if (timestamp > 0) {
