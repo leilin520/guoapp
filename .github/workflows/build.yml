@@ -113,10 +113,24 @@ jobs:
               exit 1
             fi
           done
+      # 三个 ABI 各自一个 artifact（每个只含对应 APK），
+      # 不再打成一个压缩包，手机上按架构单独下载。
       - uses: actions/upload-artifact@v4
         with:
-          name: android
-          path: dist/android/*
+          name: android-arm64-v8a
+          path: dist/android/*-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-armeabi-v7a
+          path: dist/android/*-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-x86_64
+          path: dist/android/*-x86_64.apk
           if-no-files-found: error
           retention-days: 14
   ios:
