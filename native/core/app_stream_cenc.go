@@ -27,6 +27,7 @@ func (stream *nativeStreamServer) nativeOpenLocalCENC(filePath string, key []byt
 	stream.listenerMu.Unlock()
 	session := &nativeStreamSession{
 		origin:       origin,
+		token:        token,
 		assets:       map[string]nativeStreamAsset{},
 		cencKey:      append([]byte(nil), key...),
 		cencAuto:     true,

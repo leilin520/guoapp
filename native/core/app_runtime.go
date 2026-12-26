@@ -186,15 +186,15 @@ type nativeEngine struct {
 	catalogFlushTimer     *time.Timer
 	searchCacheMu         sync.RWMutex
 	searchCache           map[string]nativeSearchEntry
-	covers              *nativeCoverCache
-	stream              *nativeStreamServer
-	cast                nativeCast
-	playbacks           map[string]nativePlaybackChoice
-	playbackMu          sync.Mutex
-	playbackSequence    int64
-	playbackCancel      context.CancelFunc
-	sourceCatalogMu     sync.Mutex
-	sourceCatalogs      map[string]chan struct{}
+	covers                *nativeCoverCache
+	stream                *nativeStreamServer
+	cast                  nativeCast
+	playbacks             map[string]nativePlaybackChoice
+	playbackMu            sync.Mutex
+	playbackSequence      int64
+	playbackCancel        context.CancelFunc
+	sourceCatalogMu       sync.Mutex
+	sourceCatalogs        map[string]chan struct{}
 }
 
 var nativeState struct {
@@ -291,6 +291,7 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	moveLegacyNativeCache(directory, cache)
 	cfg := DefaultConfig()
 	cfg.dataDir = directory
+	setPyRuntimeDataDir(directory)
 	cfg.cacheDir = cache
 	router := &proxyRouter{}
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,

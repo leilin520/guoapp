@@ -213,105 +213,14 @@ func (manager *nativeDownloads) downloadSegment(ctx context.Context, address, re
 	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 && (!key || info.Size() == 16) {
 		return info.Size(), nil
 	}
-	if !IsProviderHTTPMediaURL(address) {
-		return 0, errors.New("媒体下载地址无效")
-	}
-	requestCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	inactivity := time.AfterFunc(30*time.Second, cancel)
-	defer inactivity.Stop()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, address, nil)
+	size, err := manager.downloadWithRetry(ctx, address, referer, target, key, nil)
 	if err != nil {
-		return 0, err
+		return size, err
 	}
-	request.Header.Set("User-Agent", UserAgent)
-	request.Header.Set("Referer", referer)
-	request.Header.Set("Accept-Encoding", "identity")
-	client := *manager.engine.downloader.client
-	client.Timeout = 0
-	response, err := manager.engine.downloader.doMediaRequestWithClient(request, &client)
-	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		if requestCtx.Err() != nil {
-			return 0, errors.New("下载连接 30 秒没有响应，请检查网络后继续")
-		}
-		var transport *url.Error
-		if errors.As(err, &transport) {
-			return 0, fmt.Errorf("下载连接失败：%w", transport.Err)
-		}
-		return 0, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
-		return 0, nativeDownloadError(response.StatusCode)
-	}
-	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
-		return 0, errors.New("服务器返回了压缩媒体响应，无法安全续传")
-	}
-	contentType := strings.ToLower(response.Header.Get("Content-Type"))
-	if !key && (strings.Contains(contentType, "text/html") || strings.Contains(contentType, "application/json")) {
-		return 0, fmt.Errorf("下载地址返回的类型是 %s，不是视频，请刷新下载地址后重试", Truncate(contentType, 64))
-	}
-	total := response.ContentLength
-	if key && total > 64 {
-		return 0, errors.New("视频密钥格式无效")
-	}
-	partPath := target + ".part"
-	file, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return 0, errors.New("无法写入下载文件，请检查存储空间")
-	}
-	buf := getStreamCopyBuffer()
-	defer putStreamCopyBuffer(buf)
-	buffer := buf[:]
-	var received int64
-	for {
-		n, readErr := response.Body.Read(buffer)
-		if n > 0 {
-			if key && received+int64(n) > 64 {
-				err = errors.New("视频密钥过大")
-				break
-			}
-			written, writeErr := file.Write(buffer[:n])
-			received += int64(written)
-			if writeErr != nil || written != n {
-				err = errors.New("写入下载文件失败，请检查剩余空间")
-				break
-			}
-			inactivity.Reset(30 * time.Second)
-		}
-		if readErr != nil {
-			if readErr != io.EOF {
-				err = errors.New("媒体文件未接收完整，点击继续下载")
-			}
-			break
-		}
-	}
-	if err == nil {
-		err = requestCtx.Err()
-	}
-	if err == nil && (received == 0 || (total >= 0 && received != total)) {
-		err = errors.New("媒体文件未接收完整，点击继续下载")
-	}
-	if err == nil && key && received != 16 {
-		err = errors.New("视频密钥长度无效")
-	}
-	closeErr := file.Close()
-	if err != nil {
-		_ = os.Remove(partPath)
-		return received, err
-	}
-	if closeErr != nil {
-		_ = os.Remove(partPath)
-		return received, closeErr
-	}
-	if err = os.Rename(partPath, target); err != nil {
-		_ = os.Remove(partPath)
-		return received, err
-	}
-	return received, nil
+	// 分片的续传元数据只在未完成时需要，完成即删，避免分片目录
+	// 里堆满 .json；删失败也无害（下次先命中上面的已完成检查）。
+	_ = os.Remove(target + ".json")
+	return size, nil
 }
 
 func nativeDownloadValidator(header http.Header) string {
@@ -339,35 +248,100 @@ func (manager *nativeDownloads) downloadFile(ctx context.Context, address, refer
 	if data, err := os.ReadFile(target + ".json"); err == nil {
 		_ = json.Unmarshal(data, &metadata)
 	}
-	if metadata.URL != address {
-		metadata = nativeDownloadFileState{}
-	}
-	if metadata.Complete {
+	if metadata.URL == address && metadata.Complete {
 		if info, err := os.Stat(target); err == nil && info.Size() == metadata.Total && info.Size() > 0 && (!key || info.Size() == 16) {
-			progress(info.Size(), info.Size())
+			if progress != nil {
+				progress(info.Size(), info.Size())
+			}
 			return info.Size(), nil
 		}
 	}
-	partial := target + ".part"
-	offset := int64(0)
-	if metadata.Validator != "" && !key {
-		if info, err := os.Stat(partial); err == nil && info.Size() > 0 && (metadata.Total <= 0 || info.Size() <= metadata.Total) {
-			offset = info.Size()
-		}
-	}
-	for attempt := 0; attempt < 2; attempt++ {
-		size, restart, err := manager.downloadFileAttempt(ctx, address, referer, target, key, offset, metadata, progress)
-		if !restart {
-			return size, err
-		}
-		offset, metadata = 0, nativeDownloadFileState{}
-	}
-	return 0, errors.New("服务器无法恢复下载，请重试")
+	return manager.downloadWithRetry(ctx, address, referer, target, key, progress)
 }
 
-func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address, referer, target string, key bool, offset int64, old nativeDownloadFileState, progress func(int64, int64)) (int64, bool, error) {
+// downloadResumeState 读取续传状态：元数据与 .part 大小匹配同一
+// 地址时返回可续传偏移。无 validator 也允许续传（不少 CDN 不给
+// ETag/Last-Modified），靠续传响应校验总长一致兜底；总长未知
+// （chunked）时无法校验，保守从头下。密钥不续传（16 字节重下即可）。
+func downloadResumeState(address, target string, key bool) (int64, nativeDownloadFileState) {
+	var metadata nativeDownloadFileState
+	if data, err := os.ReadFile(target + ".json"); err == nil {
+		_ = json.Unmarshal(data, &metadata)
+	}
+	if metadata.URL != address || key {
+		return 0, nativeDownloadFileState{}
+	}
+	info, err := os.Stat(target + ".part")
+	if err != nil || info.Size() <= 0 {
+		return 0, metadata
+	}
+	if metadata.Total <= 0 || info.Size() > metadata.Total {
+		return 0, nativeDownloadFileState{}
+	}
+	return info.Size(), metadata
+}
+
+// downloadWithRetry 是单文件/分片的重试+断点续传循环：瞬时失败
+// 退避后从 .part 续传，服务器拒绝续传则清掉 .part 从头重下
+// （restart 不占重试次数，但单独限次防死循环），确定性错误与
+// ctx 取消立即返回。最终失败时 .part 与元数据保留，用户点继续
+// 下载仍可续传。
+func (manager *nativeDownloads) downloadWithRetry(ctx context.Context, address, referer, target string, key bool, progress func(int64, int64)) (int64, error) {
 	if !IsProviderHTTPMediaURL(address) {
-		return 0, false, errors.New("媒体下载地址无效")
+		return 0, errors.New("媒体下载地址无效")
+	}
+	attempts := max(1, downloadMaxAttempts)
+	restarts := 0
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		offset, metadata := downloadResumeState(address, target, key)
+		if offset > 0 && metadata.Total == offset {
+			// 上次已下满但没来得及改名（崩溃/被杀），直接落盘完成。
+			if err := os.Rename(target+".part", target); err == nil {
+				metadata.Complete = true
+				encoded, _ := json.Marshal(metadata)
+				_ = nativeDownloadWrite(target+".json", encoded)
+				if progress != nil {
+					progress(offset, offset)
+				}
+				return offset, nil
+			}
+			offset, metadata = 0, nativeDownloadFileState{}
+		}
+		result := manager.downloadFileAttempt(ctx, address, referer, target, key, offset, metadata, progress)
+		if result.err == nil {
+			return result.size, nil
+		}
+		lastErr = result.err
+		if ctx.Err() != nil {
+			return result.size, ctx.Err()
+		}
+		if result.restart {
+			restarts++
+			if restarts > 2 {
+				return result.size, errors.New("服务器无法恢复下载，请重试")
+			}
+			_ = os.Remove(target + ".part")
+			_ = os.Remove(target + ".json")
+			attempt-- // restart 不占重试次数
+			continue
+		}
+		if !result.retryable || attempt == attempts-1 {
+			return result.size, result.err
+		}
+		if err := sleepDownloadRetry(ctx, downloadRetryDelay(attempt, result.retryAfter)); err != nil {
+			return result.size, err
+		}
+	}
+	return 0, lastErr
+}
+
+func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address, referer, target string, key bool, offset int64, old nativeDownloadFileState, progress func(int64, int64)) downloadAttemptResult {
+	fail := func(size int64, retryable bool, err error) downloadAttemptResult {
+		return downloadAttemptResult{size: size, retryable: retryable, err: err}
 	}
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -375,68 +349,76 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 	defer inactivity.Stop()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, address, nil)
 	if err != nil {
-		return 0, false, err
+		return fail(0, false, err)
 	}
 	request.Header.Set("User-Agent", UserAgent)
 	request.Header.Set("Referer", referer)
 	request.Header.Set("Accept-Encoding", "identity")
 	if offset > 0 {
 		request.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
-		request.Header.Set("If-Range", old.Validator)
+		if old.Validator != "" {
+			request.Header.Set("If-Range", old.Validator)
+		}
 	}
 	client := *manager.engine.downloader.client
 	client.Timeout = 0
 	response, err := manager.engine.downloader.doMediaRequestWithClient(request, &client)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, false, ctx.Err()
+			return fail(0, false, ctx.Err())
 		}
 		if requestCtx.Err() != nil {
 			manager.engine.downloader.resetClientConnections(&client)
-			return 0, false, errors.New("下载连接 30 秒没有响应，请检查网络后继续")
+			return fail(offset, true, errors.New("下载连接 30 秒没有响应，正在自动重试"))
 		}
 		var transport *url.Error
 		if errors.As(err, &transport) {
-			return 0, false, fmt.Errorf("下载连接失败：%w", transport.Err)
+			return fail(offset, true, fmt.Errorf("下载连接失败：%w", transport.Err))
 		}
-		return 0, false, err
+		return fail(offset, true, err)
 	}
 	defer response.Body.Close()
 	if offset > 0 && (response.StatusCode == http.StatusRequestedRangeNotSatisfiable || response.StatusCode == http.StatusPreconditionFailed) {
-		return 0, true, nil
+		return downloadAttemptResult{restart: true, err: errors.New("服务器拒绝续传，重新下载")}
 	}
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
-		return 0, false, nativeDownloadError(response.StatusCode)
+		result := fail(offset, downloadRetryableStatus(response.StatusCode), nativeDownloadError(response.StatusCode))
+		result.retryAfter = downloadRetryAfter(response.Header)
+		return result
 	}
 	if response.StatusCode == http.StatusOK {
+		// 服务器忽略 Range（或无续传）：从头写，覆盖旧 .part。
 		offset = 0
 	}
 	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
-		return 0, false, errors.New("服务器返回了压缩媒体响应，无法安全续传")
+		return fail(offset, false, errors.New("服务器返回了压缩媒体响应，无法安全续传"))
 	}
 	contentType := strings.ToLower(response.Header.Get("Content-Type"))
 	if !key && (strings.Contains(contentType, "text/html") || strings.Contains(contentType, "application/json")) {
-		return 0, false, fmt.Errorf("下载地址返回的类型是 %s，不是视频，请刷新下载地址后重试", Truncate(contentType, 64))
+		return fail(offset, false, fmt.Errorf("下载地址返回的类型是 %s，不是视频，请刷新下载地址后重试", Truncate(contentType, 64)))
 	}
 	total := response.ContentLength
 	validator := nativeDownloadValidator(response.Header)
 	if response.StatusCode == http.StatusPartialContent {
 		start, end, full, valid := nativeDownloadRange(response.Header.Get("Content-Range"))
 		if !valid || start != offset || (response.ContentLength >= 0 && response.ContentLength != end-start+1) {
-			return 0, false, errors.New("服务器返回的续传范围不正确，已停止下载")
+			if offset > 0 {
+				return downloadAttemptResult{restart: true, err: errors.New("服务器返回的续传范围不正确，重新下载")}
+			}
+			return fail(0, true, errors.New("服务器返回的下载范围不正确，正在自动重试"))
 		}
-		if offset > 0 && ((validator != "" && validator != old.Validator) || (old.Total > 0 && old.Total != full)) {
-			return 0, true, nil
+		if offset > 0 && ((validator != "" && old.Validator != "" && validator != old.Validator) || (old.Total > 0 && old.Total != full)) {
+			return downloadAttemptResult{restart: true, err: errors.New("源文件已变化，重新下载")}
 		}
 		total = full
 	}
 	if key && (total > 64 || offset > 0) {
-		return 0, false, errors.New("视频密钥格式无效")
+		return fail(0, false, errors.New("视频密钥格式无效"))
 	}
 	metadata := nativeDownloadFileState{URL: address, Validator: validator, Total: total}
 	encoded, _ := json.Marshal(metadata)
 	if err := nativeDownloadWrite(target+".json", encoded); err != nil {
-		return 0, false, err
+		return fail(offset, false, err)
 	}
 	flags := os.O_CREATE | os.O_WRONLY
 	if offset == 0 {
@@ -446,12 +428,13 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 	}
 	file, err := os.OpenFile(target+".part", flags, 0600)
 	if err != nil {
-		return 0, false, errors.New("无法写入下载文件，请检查存储空间")
+		return fail(offset, false, errors.New("无法写入下载文件，请检查存储空间"))
 	}
 	received := offset
 	buf := getStreamCopyBuffer()
 	defer putStreamCopyBuffer(buf)
 	buffer := buf[:]
+	retryable := false
 	for {
 		n, readErr := response.Body.Read(buffer)
 		if n > 0 {
@@ -466,48 +449,84 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 				break
 			}
 			inactivity.Reset(30 * time.Second)
-			progress(received, total)
+			if progress != nil {
+				progress(received, total)
+			}
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
 				if ctx.Err() == nil {
 					manager.engine.downloader.resetClientConnections(&client)
 				}
-				err = errors.New("媒体文件未接收完整，点击继续下载")
+				err = errors.New("媒体文件未接收完整，正在自动重试")
+				retryable = true
 			}
 			break
 		}
 	}
-	if err == nil {
-		err = requestCtx.Err()
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err == nil && requestCtx.Err() != nil {
+		err = errors.New("下载连接 30 秒没有响应，正在自动重试")
+		retryable = true
 	}
 	if err == nil && (received == 0 || (total >= 0 && received != total)) {
-		err = errors.New("媒体文件未接收完整，点击继续下载")
+		err = errors.New("媒体文件未接收完整，正在自动重试")
+		retryable = true
 	}
 	if err == nil && key && received != 16 {
 		err = errors.New("视频密钥长度无效")
+		retryable = false
 	}
 	if err == nil {
 		err = file.Sync()
 	}
 	closeErr := file.Close()
 	if err != nil {
-		return received, false, err
+		// .part 保留，下一次尝试（或用户继续下载）从 received 续传。
+		return fail(received, retryable && ctx.Err() == nil, err)
 	}
 	if closeErr != nil {
-		return received, false, closeErr
+		return fail(received, false, closeErr)
 	}
 	if err = os.Rename(target+".part", target); err != nil {
-		return received, false, err
+		return fail(received, false, err)
 	}
 	metadata.Complete, metadata.Total = true, received
 	encoded, _ = json.Marshal(metadata)
 	if err = nativeDownloadWrite(target+".json", encoded); err != nil {
-		return received, false, err
+		return fail(received, false, err)
 	}
-	return received, false, nil
+	return downloadAttemptResult{size: received}
 }
 
 func (manager *nativeDownloads) downloadPlaylist(ctx context.Context, address, referer string) (string, string, error) {
-	return manager.engine.downloader.fetchMediaPlaylist(ctx, address, referer)
+	var lastErr error
+	for attempt := 0; attempt < max(1, downloadPlaylistAttempts); attempt++ {
+		if attempt > 0 {
+			if err := sleepDownloadRetry(ctx, downloadRetryDelay(attempt-1, 0)); err != nil {
+				return "", "", err
+			}
+		}
+		body, base, err := manager.engine.downloader.fetchMediaPlaylist(ctx, address, referer)
+		if err == nil {
+			return body, base, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		var playlistErr *PlaylistError
+		if errors.As(err, &playlistErr) {
+			// 地址返回的不是播放列表，重试也不会变。
+			return "", "", err
+		}
+		if message := err.Error(); strings.Contains(message, " HTTP 4") &&
+			!strings.Contains(message, " HTTP 408") && !strings.Contains(message, " HTTP 429") {
+			// 4xx 是确定性失败（地址失效/被拒），不退避重试拖慢报错。
+			return "", "", err
+		}
+	}
+	return "", "", lastErr
 }

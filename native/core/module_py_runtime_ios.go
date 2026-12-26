@@ -262,12 +262,9 @@ import "C"
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -323,7 +320,7 @@ func pyIOSCall(requestJSON, method string) (json.RawMessage, error) {
 		if pyIOSInitErr != nil {
 			return nil, pyIOSInitErr
 		}
-		cBootstrap := C.CString(pyIOSBootstrapScript())
+		cBootstrap := C.CString(pyEmbeddedBootstrapScript())
 		rc := C.yingguo_py_init(cBootstrap)
 		C.free(unsafe.Pointer(cBootstrap))
 		if rc != 0 {
@@ -355,28 +352,4 @@ func pyIOSCall(requestJSON, method string) (json.RawMessage, error) {
 		response.Result = json.RawMessage("{}")
 	}
 	return response.Result, nil
-}
-
-// pyIOSBootstrapScript 把 pyBootstrapCore 以 base64 嵌入引导
-// 脚本执行，失败 traceback 写进 __yingguo_boot_error 供 C 读出。
-func pyIOSBootstrapScript() string {
-	encoded := base64.StdEncoding.EncodeToString([]byte(pyBootstrapCore))
-	var chunks strings.Builder
-	for len(encoded) > 0 {
-		part := encoded[:min(len(encoded), 120)]
-		encoded = encoded[len(part):]
-		chunks.WriteString(strconv.Quote(part))
-		chunks.WriteString("\n")
-	}
-	return "import base64 as __yingguo_b64, traceback as __yingguo_tb\n" +
-		"__yingguo_boot_error = \"\"\n" +
-		"__yingguo_request = \"\"\n" +
-		"__yingguo_response = \"\"\n" +
-		"try:\n" +
-		"    exec(compile(__yingguo_b64.b64decode(\n" +
-		chunks.String() +
-		"    ).decode(\"utf-8\"), \"<yingguo-py-bootstrap>\", \"exec\"), globals())\n" +
-		"except BaseException:\n" +
-		"    __yingguo_boot_error = __yingguo_tb.format_exc(limit=8)\n" +
-		"    raise\n"
 }

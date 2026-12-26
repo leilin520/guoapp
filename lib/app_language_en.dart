@@ -308,6 +308,7 @@ const englishTexts = <String, String>{
   '请返回剧库后重新选择。': 'Go back to the library and choose again.',
   '更新剧集信息': 'Update drama info',
   '下载选集': 'Download episodes',
+  '下载当前集': 'Download this episode',
   '共 {0} 集': '{0} episodes',
   '评分 {0}': 'Rating {0}',
   'VIP 状态待补齐': 'VIP status pending',

@@ -1,6 +1,6 @@
 # PY 源（TVBox Python / base.spider）支持
 
-当前状态：**识别 + 转换 + 桌面真跑 + iOS 内嵌 CPython 3.13 真跑；Android 明确报错，未内嵌解释器。**
+当前状态：**识别 + 转换 + 桌面真跑 + iOS 内嵌 CPython 3.13 + Android 内嵌 CPython 3.11（三 ABI，待 CI + 真机验证）。**
 
 ## 方案评估
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | A. 转成 guo JS 模块，在 JS 里实现 Python 子集解释器 | 不现实。真实 PY 源用类、装饰器、生成器、正则、hashlib、threading、第三方库，子集解释器维护成本远超内嵌 CPython，且必然在长尾源上静默出错。 |
 | B. Go 核心 cgo 内嵌 CPython（三端打包 BeeWare/Chaquopy） | 正道，但工作量大：每端一套打包、签名、体积与 CI 改动，且 Go↔CPython 桥（GIL、线程、回调）要单独验证。接入步骤见下文，作为第二阶段。 |
-| C. 安装时识别并生成模块，运行时执行 | **首版采用。** 生成普通 guo JS 模块（原始 PY 代码 base64 随模块保存，JS 只做字段映射），执行经 `host.pyCall` 交给宿主运行时：桌面用系统 Python 3 子进程真跑；iOS 内嵌 BeeWare CPython（见下）；Android 暂无运行时，入口抛「PY 运行时未内置」明确错误，模块可安装/列出/卸载，代码不丢。 |
+| C. 安装时识别并生成模块，运行时执行 | **首版采用。** 生成普通 guo JS 模块（原始 PY 代码 base64 随模块保存，JS 只做字段映射），执行经 `host.pyCall` 交给宿主运行时：桌面用系统 Python 3 子进程真跑；iOS 内嵌 BeeWare CPython、Android 内嵌 Chaquopy 预编译 CPython（见下）。 |
 
 ## 首版已实现
 
@@ -77,7 +77,39 @@
   阻塞后续 PY 调用，重启应用恢复。`--export-options` 签名
   导出路径暂不嵌入（嵌入须在签名之前），该包 PY 源不可用，
   未签名包自行递归签名可用。体积增量估计 10–15MB（未实测）。
-- `module_py_runtime_stub.go`（android 等）：直接返回
+- `module_py_runtime_android.go`（android）：内嵌 CPython。
+  注意 `GOOS=android` 隐含 `linux` build tag，桌面子进程版
+  的 tag 必须写 `(linux && !android)`，否则 Android 实际编
+  的是桌面版（设备上找不到 python3，PY 源无法加载——此前
+  APK 的实际状态），且与内嵌版重复定义 `pyRuntimeCall`。
+  BeeWare Python-Android-support 已停在 3.10，改用 Chaquopy
+  预编译包（Maven Central `com.chaquo.python:target`，
+  `3.11.17-0`，sha256 校验；3.12+ 无 armeabi-v7a，三 ABI
+  统一 3.11，与 iOS 3.13 并存）。CI
+  `scripts/build_android.py` 下载支持包嵌入 APK：
+  `jniLibs/<abi>/` 放 `libpython3.11.so` +
+  `libssl/libcrypto/libsqlite3_python.so` + lib-dynload 扩展
+  模块（legacy packaging 安装时解压到 nativeLibraryDir；
+  扩展模块放数据目录会被 W^X 拦，必须走 jniLibs），
+  `assets/python/stdlib.zip` 放精简标准库（540 文件）。
+  Go 侧 cgo `dlopen`/`dlsym`（不静态链接，运行时缺失只影响
+  PY 源）：nativeLibraryDir 经 `dladdr` 定位，OpenSSL/SQLite
+  依赖按全路径预载；首个 PY 调用把标准库从 APK assets 解压
+  到 `<数据目录>/python-runtime/3.11.17-0/lib/python3.11`
+  （临时目录 + 原子改名 + 完成标记，旧版本目录清理），
+  `PYTHONHOME` 指向解压根、`PYTHONPATH` 带标准库与
+  nativeLibraryDir，`Py_Initialize` 后跑共用引导
+  `pyBootstrapCore`，再 `PyEval_SaveThread` 释放 GIL；后续
+  调用全局互斥串行 + `PyGILState_Ensure/Release`，多源靠
+  key 注册表隔离。超时 55 秒报明确错误，内嵌解释器无法
+  强杀，卡死的源阻塞后续 PY 调用，重启应用恢复。
+  64 位 .so 已校验 16KB page 对齐（CI 脚本拦），
+  Chaquopy 构建 API level 24 与 minSdk 24 一致。体积增量
+  每 ABI APK 约 arm64-v8a/x86_64 19MB、armeabi-v7a 14MB
+  （legacy packaging 下 .so 未压缩存 APK；split-per-abi
+  分包不叠加）。`scripts/package_release.py` 校验 APK 内
+  libpython/_ssl/标准库齐全。待 CI + 真机验证（见文末）。
+- `module_py_runtime_stub.go`（其余平台）：直接返回
   「PY 运行时未内置」错误。
 
 ### 还差的接线（不在本批文件内）
@@ -99,7 +131,8 @@
 
 ### 首版限制（如实）
 
-- Android 不能跑（见下阶段）；iOS 已内嵌（见上）。
+- Android/iOS 已内嵌（见上），均待真机验证；Android 为
+  3.11、iOS 为 3.13，源若用 3.12+ 新语法会在 Android 报错。
 - `localProxy` 未接：`getProxyUrl()` 返回空串，依赖本地代理
   解密 m3u8 的源播放会失败。接法：复用现有 loopback 流服务加
   一条路由转调 `pyHostCall` 风格的 `localProxy(params)`，
@@ -135,14 +168,11 @@ C API，解释器缺失只影响 PY 源不拖垮本体）。搬到本仓：
   改动最小、崩溃隔离最好，体积增量估计 15–25MB。macOS
   当前非沙箱（entitlements `app-sandbox=false`），子进程
   路线无额外障碍；若将来开沙箱需 `network.client` 等权限。
-- **Android**：BeeWare 有 Python-Android-support（实验性），
-  或用 CPython 官方 Android 构建（3.13+ PEP 738）产出的
-  `libpython3.13.so` + 标准库 zip，按 ABI（arm64-v8a 优先，
-  armeabi-v7a/x86_64 视需要）放进 `jniLibs`，标准库放
-  assets 首启解压。Go 侧 cgo dlopen 同 iOS 桥。体积增量
-  每 ABI 估计 12–20MB（`--split-per-abi` 已开，按 ABI 分包
-  不叠加）。注意 16KB page size 对齐（现有 NDK 链接参数已
-  处理核心库，libpython 需同样校验）。
+- **Android**：已按此路线落地（见上
+  `module_py_runtime_android.go` 与 `scripts/build_android.py`
+  的 `embed_python_runtime`），预编译包用 Chaquopy 而非
+  BeeWare（其 Android 包停在 3.10；CPython 官方 PEP 738
+  不发 Android 二进制）。待 CI + 真机验证。
 
 桥接实现要点：解释器进程内单例、专用串行队列（GIL 下所有
 调用排队，与桌面每源一进程不同，源之间共享解释器但独立
@@ -153,7 +183,11 @@ C API，解释器缺失只影响 PY 源不拖垮本体）。搬到本仓：
 源不可用。工作量估计：iOS 1–2 天（含 CI 打包与真机验证），
 Android 2–3 天（ABI/解压/对齐），桥接层共用约 1 天。
 
-### 路线 2：Android Chaquopy（Flutter 集成）
+### 路线 2：Android Chaquopy Gradle 插件（Flutter 集成，未采用）
+
+注：已落地的 Android 内嵌只借 Chaquopy 的预编译 CPython
+二进制（target 包），不用其 Gradle 插件与 Java 桥，执行仍在
+Go 核心 dlopen，与路线 1 一致。
 
 `android/app/build.gradle.kts` 加 `com.chaquo.python` 插件，
 `chaquopy { defaultConfig { version = "3.12"; pip { install("requests") } } }`，
@@ -171,3 +205,16 @@ Python 代码放 `android/app/src/main/python/`，Kotlin 侧
 - 不把 PY 源转发到远程服务器执行（隐私与可用性都不行）。
 - 内嵌后仍不承诺所有源可跑：C 扩展依赖、localProxy、
   WebView 解析（parse=1）是已知长尾，逐源处理。
+
+## Android 真机验证点（CI 首包后）
+
+1. 三个 ABI APK 分别安装启动，PY 源打开分类/搜索/详情/播放
+   （至少一个纯标准库源 + 一个用 hashlib/ssl 的源）。
+2. 首个 PY 调用标准库解压耗时与成功率；杀进程重开后复用
+   解压目录（不重复解压）；覆盖升级后旧版本目录被清理。
+3. 16KB page 设备（如 Pixel 新机）上 libpython 与扩展模块
+   能加载（CI 已校验对齐，真机为准）。
+4. armeabi-v7a 老设备 PY 源能跑（3.11 唯一覆盖 v7a 的版本）。
+5. 卡死/超时源后其余功能不受影响，重启恢复；多 PY 源切换
+   Spider 实例隔离。
+6. APK 体积增量确认（arm64 约 +19MB）可接受。

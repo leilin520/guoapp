@@ -9,6 +9,7 @@ import '../../drama_skip_range.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
+import '../downloads/download_actions.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'danmaku_overlay.dart';
@@ -54,6 +55,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _play = FocusNode();
   final _next = FocusNode();
   final _danmaku = FocusNode();
+  final _download = FocusNode();
   final _speed = FocusNode();
   final _quality = FocusNode();
   final _fit = FocusNode();
@@ -69,6 +71,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   Timer? _noticeTimer;
   String _notice = '';
   bool _visible = true;
+  // build 时缓存：按键回调里不能 dependOnInheritedWidget。
+  bool _supportsDownloads = false;
   bool _failed = false;
   _Menu? _menu;
   Duration? _seekTarget;
@@ -137,6 +141,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _play,
       _next,
       _danmaku,
+      _download,
       _speed,
       _quality,
       _fit,
@@ -325,11 +330,21 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
   }
 
+  bool get _canDownload =>
+      _supportsDownloads && _session.store.canDownload && !_session.local;
+
+  void _downloadCurrent() => unawaited(
+    downloadEpisodes(context, _session.store, _session.detail, [
+      _session.episode,
+    ]),
+  );
+
   List<FocusNode> get _row => [
     _previous,
     _play,
     _next,
     if (_session.danmakuSupported) _danmaku,
+    if (_canDownload) _download,
     _skip,
     _speed,
     _quality,
@@ -342,6 +357,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _speed && _session.ready ||
       node == _quality && _session.ready && !_session.local ||
       node == _play ||
+      node == _download && _canDownload ||
       node == _fit ||
       node == _skip ||
       node == _danmaku;
@@ -587,6 +603,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   @override
   Widget build(BuildContext context) {
+    _supportsDownloads = AppScope.of(context).repository.supportsDownloads;
     final dark = playerTheme(context, television: true);
     return Theme(
       data: dark,
@@ -760,6 +777,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
                   () => unawaited(_change(_session.toggleDanmaku)),
                   color: _session.danmakuEnabled ? colors.primary : null,
+                ),
+              if (_canDownload)
+                _round(
+                  _download,
+                  Icons.download_rounded,
+                  tr('下载当前集'),
+                  _downloadCurrent,
                 ),
               CompositedTransformTarget(
                 link: _links[_Menu.skip]!,

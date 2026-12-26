@@ -133,6 +133,11 @@ class _DockGlassState extends State<DockGlass> {
     required double ratio,
   }) {
     final radius = BorderRadius.circular(999);
+    // 不透明度 0：背景完全透明，只留边框与选中胶囊。液态玻璃 shader
+    // 输出恒为不透明（opacity 只控制染色浓度），磨砂也会留下模糊，
+    // 所以 0 时整层背景（含阴影/透镜填充）都必须旁路，不能只把
+    // alpha 设成 0。高对比度模式仍保留实色底，保证可辨识。
+    final transparent = opacity <= 0 && !contrast;
     final tint = dark ? const Color(0xff1c1e23) : Colors.white;
     final solidColor = dark
         ? colors.surfaceContainer
@@ -159,40 +164,46 @@ class _DockGlassState extends State<DockGlass> {
       ),
     );
 
-    final background = switch (widget.material) {
-      DockMaterial.solid => ColoredBox(
-        color: contrast
-            ? colors.surface
-            : solidColor.withValues(alpha: opacity),
-      ),
-      DockMaterial.frosted => BackdropFilter(
-        enabled: active && !contrast && opacity < .995,
-        filter: DockGlass.frostedBlur,
-        child: ColoredBox(
-          color: contrast || !active
-              ? colors.surface
-              : tint.withValues(alpha: opacity),
-        ),
-      ),
-      DockMaterial.liquidGlass =>
-        glass
-            ? refract(lens: false)
-            : BackdropFilter(
-                enabled: active && !contrast && opacity < .995,
-                filter: _frost,
-                child: ColoredBox(
-                  color: contrast || !active
-                      ? colors.surface
-                      : tint.withValues(alpha: opacity),
-                ),
+    final background = transparent
+        ? const SizedBox.expand()
+        : switch (widget.material) {
+            DockMaterial.solid => ColoredBox(
+              color: contrast
+                  ? colors.surface
+                  : solidColor.withValues(alpha: opacity),
+            ),
+            DockMaterial.frosted => BackdropFilter(
+              enabled: active && !contrast && opacity < .995,
+              filter: DockGlass.frostedBlur,
+              child: ColoredBox(
+                color: contrast || !active
+                    ? colors.surface
+                    : tint.withValues(alpha: opacity),
               ),
-    };
+            ),
+            DockMaterial.liquidGlass =>
+              glass
+                  ? refract(lens: false)
+                  : BackdropFilter(
+                      enabled: active && !contrast && opacity < .995,
+                      filter: _frost,
+                      child: ColoredBox(
+                        color: contrast || !active
+                            ? colors.surface
+                            : tint.withValues(alpha: opacity),
+                      ),
+                    ),
+          };
 
-    final borderColor = switch ((dark, widget.material)) {
-      (true, _) => Colors.white.withValues(alpha: .10),
-      (false, DockMaterial.frosted) => Colors.white.withValues(alpha: .55),
-      (false, _) => colors.outlineVariant.withValues(alpha: .45),
-    };
+    // 透明时边框是唯一的轮廓，适当加强，避免在浅色内容上消失。
+    final borderColor = transparent
+        ? colors.outline.withValues(alpha: dark ? .55 : .5)
+        : switch ((dark, widget.material)) {
+            (true, _) => Colors.white.withValues(alpha: .10),
+            (false, DockMaterial.frosted) =>
+              Colors.white.withValues(alpha: .55),
+            (false, _) => colors.outlineVariant.withValues(alpha: .45),
+          };
 
     final innerContent = Stack(
       fit: StackFit.expand,
@@ -219,7 +230,7 @@ class _DockGlassState extends State<DockGlass> {
             child: DecoratedBox(
               decoration: ShapeDecoration(
                 shape: StadiumBorder(
-                  side: BorderSide(color: borderColor, width: .5),
+                  side: BorderSide(color: borderColor, width: transparent ? 1 : .5),
                 ),
               ),
             ),
@@ -231,11 +242,12 @@ class _DockGlassState extends State<DockGlass> {
       decoration: ShapeDecoration(
         shape: const StadiumBorder(),
         shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .32 : .14),
-            blurRadius: 12,
-            blurStyle: BlurStyle.outer,
-          ),
+          if (!transparent)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? .32 : .14),
+              blurRadius: 12,
+              blurStyle: BlurStyle.outer,
+            ),
         ],
       ),
       child: ClipRRect(borderRadius: radius, child: innerContent),
@@ -254,13 +266,14 @@ class _DockGlassState extends State<DockGlass> {
                 decoration: ShapeDecoration(
                   shape: const StadiumBorder(),
                   shadows: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: (dark ? .42 : .23) * lift,
+                    if (!transparent)
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: (dark ? .42 : .23) * lift,
+                        ),
+                        blurStyle: BlurStyle.outer,
+                        blurRadius: 3 + 8 * lift,
                       ),
-                      blurStyle: BlurStyle.outer,
-                      blurRadius: 3 + 8 * lift,
-                    ),
                   ],
                 ),
                 child: ClipRRect(
@@ -269,7 +282,9 @@ class _DockGlassState extends State<DockGlass> {
                       ? refract(lens: true)
                       : DecoratedBox(
                           decoration: ShapeDecoration(
-                            color: colors.primary.withValues(alpha: .09 * lift),
+                            color: transparent
+                                ? Colors.transparent
+                                : colors.primary.withValues(alpha: .09 * lift),
                             shape: StadiumBorder(
                               side: BorderSide(
                                 color: Colors.white.withValues(
@@ -295,6 +310,7 @@ class _DockGlassState extends State<DockGlass> {
     final active = TickerMode.valuesOf(context).enabled;
     final glass =
         !Platform.isAndroid &&
+        widget.opacity > 0 &&
         widget.material == DockMaterial.liquidGlass &&
         active &&
         !contrast &&

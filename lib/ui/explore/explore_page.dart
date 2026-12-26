@@ -56,6 +56,11 @@ class ExplorePageState extends State<ExplorePage> {
   bool _dragging = false;
   String _shown = '';
 
+  /// 平板收缩顶栏状态：内容上滑后源名称行缩小一号并上移一行，
+  /// 分类行随之上移定格；滑回顶部恢复。只影响 pad 形态，
+  /// 手机已有 SlideOnScroll 隐藏源名行，桌面源名与分类同行。
+  final _headerCollapsed = ValueNotifier<bool>(false);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -66,6 +71,7 @@ class ExplorePageState extends State<ExplorePage> {
   void dispose() {
     _explore?.dispose();
     _pager?.dispose();
+    _headerCollapsed.dispose();
     _scroll.dispose();
     _search.dispose();
     super.dispose();
@@ -80,6 +86,7 @@ class ExplorePageState extends State<ExplorePage> {
   Future<void> refresh() async {
     final scroll = _activeScroll;
     if (scroll != null && scroll.hasClients) scroll.jumpTo(0);
+    _headerCollapsed.value = false;
     await _explore?.refresh();
   }
 
@@ -102,6 +109,7 @@ class ExplorePageState extends State<ExplorePage> {
   void _selectTab(String id) {
     if (id != _explore!.tab.id) {
       _explore!.select(id);
+      _syncHeaderCollapsed();
       return;
     }
     final scroll = _activeScroll;
@@ -150,7 +158,10 @@ class ExplorePageState extends State<ExplorePage> {
       selected: explore.tab.id,
       grid: ChoiceGrid.categories,
     );
-    if (value != null) explore.select(value);
+    if (value != null) {
+      explore.select(value);
+      _syncHeaderCollapsed();
+    }
   }
 
   void _searchSubmitted(SourceSite source, String query) {
@@ -168,6 +179,75 @@ class ExplorePageState extends State<ExplorePage> {
     if (deferred && switched) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _toTop());
   }
+
+  /// 内容滚动驱动顶栏收缩。用阈值迟滞（>72 收、<12 放）而不是
+  /// 跟随 offset 连续变形：顶栏在 Column 里占位，连续变形会让
+  /// 内容区高度随滚动反复变化、底部附近来回抖。
+  bool _padScrolled(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final before = notification.metrics.extentBefore;
+    if (before > 72) {
+      _headerCollapsed.value = true;
+    } else if (before < 12) {
+      _headerCollapsed.value = false;
+    }
+    return false;
+  }
+
+  /// 切分类后按新分类页的滚动位置同步顶栏（新页在顶部则展开，
+  /// 回到之前滑过的分类则保持收缩）。
+  void _syncHeaderCollapsed() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scroll = _activeScroll;
+      final offset = scroll != null && scroll.hasClients ? scroll.offset : 0.0;
+      _headerCollapsed.value = offset > 36;
+    });
+  }
+
+  /// 平板顶栏：源名称行 80→52（字号 28→约 22，缩小一号，行中心
+  /// 上移），分类行随之上移 28 定格在顶栏下方。顶栏本身不随内容
+  /// 滚动（Column 占位），所以分类行始终 sticky 可点。
+  Widget _padHeader(Widget sourceBar, Widget tabs) =>
+      ValueListenableBuilder<bool>(
+        valueListenable: _headerCollapsed,
+        builder: (context, collapsed, _) => TweenAnimationBuilder<double>(
+          tween: Tween(end: collapsed ? 1.0 : 0.0),
+          duration: Motion.of(context, Motion.medium),
+          curve: Motion.standard,
+          builder: (context, factor, _) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final base = scaler.scale(14) / 14;
+            return ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    height: 80 - 28 * factor,
+                    child: ClipRect(
+                      child: OverflowBox(
+                        minHeight: 80,
+                        maxHeight: 80,
+                        alignment: Alignment.center,
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            textScaler: TextScaler.linear(
+                              base * (1 - 0.2 * factor),
+                            ),
+                          ),
+                          child: sourceBar,
+                        ),
+                      ),
+                    ),
+                  ),
+                  tabs,
+                ],
+              ),
+            );
+          },
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -307,13 +387,28 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         );
       }
+      final pad = form == FormFactor.pad;
+      // 当前分类无内容（状态页不可滚动）时顶栏必须展开，
+      // 否则会卡在上一个分类的收缩状态。
+      if (pad &&
+          (explore.feed?.items.isEmpty ?? false) &&
+          _headerCollapsed.value) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (explore.feed?.items.isEmpty ?? false)) {
+            _headerCollapsed.value = false;
+          }
+        });
+      }
       return Scaffold(
         body: SafeArea(
           bottom: false,
-          child: Column(
-            children: [
-              if (!television) sourceBar,
-              if (!television && !desktop) tabs,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: pad ? _padScrolled : (_) => false,
+            child: Column(
+              children: [
+                if (!television)
+                  pad ? _padHeader(sourceBar, tabs) : sourceBar,
+                if (!television && !desktop && !pad) tabs,
               if (television)
                 ListenableBuilder(
                   listenable: explore.feed!,
@@ -339,8 +434,9 @@ class ExplorePageState extends State<ExplorePage> {
                           _refreshKey,
                         ),
                       ),
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -394,17 +490,22 @@ class ExplorePageState extends State<ExplorePage> {
       pages: _pages,
       builder: (context, page) {
         final feed = explore.feedOf(tab);
-        return ListenableBuilder(
-          listenable: feed,
-          builder: (context, _) => _content(
-            explore,
-            tab,
-            feed,
-            inset,
-            false,
-            tabs,
-            page.scroll,
-            page.refresh,
+        // 相邻分类页预建时也会发滚动指标通知，不能让它驱动顶栏
+        // 收缩；只有当前分类页的滚动算数。
+        return NotificationListener<ScrollNotification>(
+          onNotification: (_) => tab.id != explore.tab.id,
+          child: ListenableBuilder(
+            listenable: feed,
+            builder: (context, _) => _content(
+              explore,
+              tab,
+              feed,
+              inset,
+              false,
+              tabs,
+              page.scroll,
+              page.refresh,
+            ),
           ),
         );
       },
@@ -450,6 +551,7 @@ class ExplorePageState extends State<ExplorePage> {
       final pages = explore.tabs;
       if (page != null && page >= 0 && page < pages.length) {
         explore.select(pages[page].id);
+        _syncHeaderCollapsed();
       }
     }
     return false;

@@ -375,6 +375,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
+  void _downloadCurrent() => unawaited(
+    downloadEpisodes(context, widget.store, _session.detail, [
+      _session.episode,
+    ]),
+  );
+
   void _openDownloads() => openPage<void>(
     context,
     (_) => DownloadPickerPage(store: widget.store, detail: _session.detail),
@@ -1131,6 +1137,13 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             tooltip: sleepTimerLabel(session),
           ),
         ),
+        if (_canDownload && !session.local)
+          IconButton(
+            onPressed: _downloadCurrent,
+            icon: const Icon(Icons.download_for_offline_rounded),
+            color: idle,
+            tooltip: tr('下载当前集'),
+          ),
         if (_canDownload)
           IconButton(
             onPressed: _openDownloads,

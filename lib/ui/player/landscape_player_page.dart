@@ -453,6 +453,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     unawaited(downloadEpisodes(context, widget.store, detail, episodes));
   }
 
+  void _downloadCurrent() => unawaited(
+    downloadEpisodes(context, widget.store, _session.detail, [
+      _session.episode,
+    ]),
+  );
+
   @override
   Widget build(BuildContext context) {
     final full = MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -759,6 +765,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
               const Spacer(),
+              if (_canDownload && !session.local)
+                _icon(
+                  Icons.download_rounded,
+                  tr('下载当前集'),
+                  _downloadCurrent,
+                ),
               if (widget.onMiniWindow case final onMiniWindow?)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,
@@ -927,6 +939,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   size: 40,
                 ),
               ],
+              if (_canDownload && !session.local)
+                _icon(
+                  Icons.download_rounded,
+                  tr('下载当前集'),
+                  _downloadCurrent,
+                ),
               if (widget.onMiniWindow case final onMiniWindow?)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,

@@ -31,8 +31,8 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// cmsBatchMaxSites 是一次订阅导入最多安装的 CMS 站点数，防超大
-// 订阅把模块列表刷爆；正常订阅远低于此。
+// cmsBatchMaxSites 是一次订阅导入最多安装的站点数（CMS/JS/PY
+// 合计），防超大订阅把模块列表刷爆；正常订阅远低于此。
 const cmsBatchMaxSites = 300
 
 const (
@@ -68,6 +68,28 @@ type convertedManifest struct {
 	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 }
 
+// convertedEntry 是一次转换里一个站点的结果，三选一：pkg 是已
+// 生成的模块 zip；remote 是订阅里的 JS/PY 站点，需联网下载源
+// 文件后再转换（prepareModule 负责下载，见 module_install.go）；
+// skipped 是无法转换的原因说明，确认弹窗逐条展示，不再隐藏。
+// entries 顺序与订阅 sites 顺序一致。
+type convertedEntry struct {
+	pkg     []byte
+	remote  *remoteConvertedSite
+	skipped string
+}
+
+// remoteConvertedSite 是订阅里待下载源文件的 JS/PY 站点。kind 为
+// "js"/"py"；api 无扩展名无法预判时为 "auto"，下载后按内容识别。
+// ext 是传给源 init/Spider.init 的参数（ext 文件本身被当作源文件
+// 下载时 ext 为空）。
+type remoteConvertedSite struct {
+	name    string
+	kind    string
+	address string
+	ext     string
+}
+
 // convertSourcePackage 把非 zip 输入转换成单个模块 zip（多站点
 // 订阅只取第一个，完整批量走 convertSourcePackages）。
 func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
@@ -81,14 +103,50 @@ func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
 // convertSourcePackages 把非 zip 输入转换成一个或多个模块 zip：
 // MacCMS 订阅/配置数组/多行接口文本里的每个 CMS 站点各生成一个
 // 模块，批量安装。origin 是本地文件路径或下载地址，仅用于名称
-// 提取与裸 CMS 接口识别。
+// 提取与裸 CMS 接口识别。订阅里的 JS/PY 站点需联网下载源文件，
+// 本函数不下载（只返回已生成的包）；完整流程走
+// convertSourcePackagesDetailed + prepareModule。
 func convertSourcePackages(raw []byte, origin string) ([][]byte, error) {
 	return convertSourcePackagesNamed(raw, origin, "")
 }
 
-// convertSourcePackagesNamed 同 convertSourcePackages，manualName 非空时
-// 作为手动添加 CMS 源的名称（覆盖接口域名兜底名）。
+// convertSourcePackagesNamed 同 convertSourcePackages，manualName
+// 非空时作为手动添加源（CMS/JS/PY）的名称。
 func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte, error) {
+	entries, err := convertSourcePackagesDetailed(raw, origin, manualName)
+	if err != nil {
+		return nil, err
+	}
+	packages := [][]byte{}
+	skipped := []string{}
+	remote := 0
+	for _, entry := range entries {
+		switch {
+		case entry.pkg != nil:
+			packages = append(packages, entry.pkg)
+		case entry.remote != nil:
+			remote++
+		case entry.skipped != "":
+			skipped = append(skipped, entry.skipped)
+		}
+	}
+	if len(packages) == 0 {
+		if remote > 0 {
+			return nil, fmt.Errorf("订阅里有 %d 个 JS/PY 站点，需联网下载源文件后转换，请通过模块导入安装", remote)
+		}
+		if len(skipped) > 0 {
+			return nil, fmt.Errorf("没有可转换的站点：%s", strings.Join(skipped, "；"))
+		}
+		return nil, errors.New("没有可转换的站点")
+	}
+	return packages, nil
+}
+
+// convertSourcePackagesDetailed 同 convertSourcePackagesNamed，但
+// 保留每个站点的完整结果（已生成包 / 待下载的 JS·PY 站点 /
+// 无法转换的原因），供 prepareModule 下载 JS/PY 源文件并在确认
+// 弹窗里逐条列出。
+func convertSourcePackagesDetailed(raw []byte, origin, manualName string) ([]convertedEntry, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 	if text == "" {
 		return nil, errors.New("文件为空，无法转换安装")
@@ -100,7 +158,7 @@ func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte
 		return nil, errors.New("源文件不是 UTF-8 编码，无法转换安装，请先转码为 UTF-8")
 	}
 	if isPythonSource(text, origin) {
-		manifest, code, ok, err := convertPythonSource(raw)
+		manifest, code, ok, err := convertPythonSourceNamedExt(raw, "", manualName)
 		if err != nil {
 			return nil, err
 		}
@@ -109,12 +167,12 @@ func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte
 			if err != nil {
 				return nil, err
 			}
-			return [][]byte{pkg}, nil
+			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		return nil, errors.New("Python 源识别失败：未找到 class Spider")
 	}
 	if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
-		if converted, err := convertJSONSource(text, origin, manualName); err == nil {
+		if converted, err := convertJSONSourceDetailed(text, origin, manualName); err == nil {
 			return converted, nil
 		} else if !looksLikeJSSource(text) {
 			return nil, err
@@ -123,10 +181,14 @@ func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte
 	if converted, err := convertBareCMSText(text); err == nil {
 		if manualName != "" && len(converted) == 1 {
 			if pkg, err := buildCMSModule(manualName, text, "手动添加的 CMS 源。", nil, nil); err == nil {
-				return [][]byte{pkg}, nil
+				return []convertedEntry{{pkg: pkg}}, nil
 			}
 		}
-		return converted, nil
+		entries := make([]convertedEntry, len(converted))
+		for index, pkg := range converted {
+			entries[index] = convertedEntry{pkg: pkg}
+		}
+		return entries, nil
 	}
 	if strings.HasPrefix(text, "<") {
 		if isHTTPOrigin(origin) {
@@ -134,16 +196,16 @@ func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte
 			if err != nil {
 				return nil, err
 			}
-			return [][]byte{pkg}, nil
+			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		return nil, errors.New("这是接口返回的 XML/HTML，不是源配置；请直接填 CMS 接口地址，或导入 .js 源 / CMS 配置 JSON")
 	}
 	if looksLikeJSSource(text) || hasSourceExtension(origin, ".js") {
-		pkg, err := convertJSSource(text, origin)
+		pkg, err := convertJSSourceNamed(text, origin, manualName, "")
 		if err != nil {
 			return nil, err
 		}
-		return [][]byte{pkg}, nil
+		return []convertedEntry{{pkg: pkg}}, nil
 	}
 	return nil, errors.New("无法识别的源格式：支持 .zip 模块包、JS 爬虫源（var spider）、DRpy 规则（var rule，js: 子集）、MacCMS 配置/接口、Python 源与 TVBox 订阅 JSON")
 }
@@ -336,6 +398,13 @@ var (
 )
 
 func convertJSSource(source, origin string) ([]byte, error) {
+	return convertJSSourceNamed(source, origin, "", "")
+}
+
+// convertJSSourceNamed 同 convertJSSource，name 非空时覆盖从源码
+// 提取的名称（订阅站点名/手动添加名优先），ext 是 TVBox 订阅给
+// 源的初始化参数，运行时传给 spider.init(ext)。
+func convertJSSourceNamed(source, origin, name, ext string) ([]byte, error) {
 	if esModulePattern.MatchString(source) {
 		return nil, errors.New("ES module 语法的 JS 源暂不支持转换安装，请改用 var spider / var rule / module.exports 形态")
 	}
@@ -365,11 +434,17 @@ func convertJSSource(source, origin string) ([]byte, error) {
 			return nil, err
 		}
 	}
-	name := extractJSName(source, origin, kind)
+	if cleanSourceName(name) == "" {
+		name = extractJSName(source, origin, kind)
+	}
 	baseURL := extractBaseURL(source)
 	seed := baseURL
 	if seed == "" {
 		seed = firstExtractedHost(source)
+	}
+	if ext != "" {
+		// 同一 JS 文件配不同 ext 是不同站点，模块 ID 须区分。
+		seed += "\x00ext\x00" + ext
 	}
 	search := searchFuncPattern.MatchString(source)
 	if kind == convertedKindRule && regexp.MustCompile(`searchable\s*:\s*0`).MatchString(source) {
@@ -382,6 +457,7 @@ func convertJSSource(source, origin string) ([]byte, error) {
 		Kind:        kind,
 		BaseURL:     baseURL,
 		Source:      source,
+		Ext:         ext,
 		StaticHosts: extractSourceHosts(source),
 	}
 	return buildConvertedModule(kind, name, description, seed, search, config)
@@ -775,7 +851,7 @@ func convertBareCMSText(text string) ([][]byte, error) {
 	return packages, nil
 }
 
-func convertJSONSource(text, origin, manualName string) ([][]byte, error) {
+func convertJSONSourceDetailed(text, origin, manualName string) ([]convertedEntry, error) {
 	var decoded any
 	if err := json.Unmarshal([]byte(cleanTolerantJSON(text)), &decoded); err != nil {
 		return nil, fmt.Errorf("JSON 配置无法解析：%w", err)
@@ -783,33 +859,40 @@ func convertJSONSource(text, origin, manualName string) ([][]byte, error) {
 	switch value := decoded.(type) {
 	case map[string]any:
 		if sites, ok := value["sites"].([]any); ok {
-			return convertTVBoxSites(sites)
+			return convertTVBoxSitesDetailed(sites, origin)
+		}
+		if isTVBoxSiteLike(value) {
+			// 单个 TVBox 站点对象（手动添加粘贴的 type 3 等）。
+			return convertTVBoxSitesDetailed([]any{value}, origin)
 		}
 		if api := firstStringField(value, "api", "apiUrl", "api_url", "url", "baseUrl", "base_url", "address"); api != "" {
 			name := firstStringField(value, "name", "title", "key")
+			if manualName != "" {
+				name = manualName
+			}
 			pkg, err := buildCMSModule(name, api, "", headerMapField(value), categoriesField(value))
 			if err != nil {
 				return nil, err
 			}
-			return [][]byte{pkg}, nil
+			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		if _, hasList := value["list"]; hasList && isHTTPOrigin(origin) {
 			pkg, err := buildCMSModule(manualName, origin, "由 CMS 接口地址转换安装。", nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			return [][]byte{pkg}, nil
+			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		if _, hasClass := value["class"]; hasClass && isHTTPOrigin(origin) {
 			pkg, err := buildCMSModule(manualName, origin, "由 CMS 接口地址转换安装。", nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			return [][]byte{pkg}, nil
+			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		return nil, errors.New("JSON 里没有 CMS 接口（api）或 TVBox sites，无法转换")
 	case []any:
-		packages := [][]byte{}
+		entries := []convertedEntry{}
 		seen := map[string]bool{}
 		for _, item := range value {
 			entry, ok := item.(map[string]any)
@@ -817,11 +900,19 @@ func convertJSONSource(text, origin, manualName string) ([][]byte, error) {
 				continue
 			}
 			if sites, ok := entry["sites"].([]any); ok {
-				converted, err := convertTVBoxSites(sites)
+				converted, err := convertTVBoxSitesDetailed(sites, origin)
 				if err != nil {
 					return nil, err
 				}
-				packages = append(packages, converted...)
+				entries = append(entries, converted...)
+				continue
+			}
+			if isTVBoxSiteLike(entry) {
+				converted, err := convertTVBoxSitesDetailed([]any{entry}, origin)
+				if err != nil {
+					return nil, err
+				}
+				entries = append(entries, converted...)
 				continue
 			}
 			api := firstStringField(entry, "api", "apiUrl", "url", "baseUrl")
@@ -844,87 +935,296 @@ func convertJSONSource(text, origin, manualName string) ([][]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			packages = append(packages, pkg)
+			entries = append(entries, convertedEntry{pkg: pkg})
 		}
-		if len(packages) == 0 {
+		if len(entries) == 0 {
 			return nil, errors.New("JSON 数组里没有 CMS 配置，无法转换")
 		}
-		if len(packages) > cmsBatchMaxSites {
-			return nil, fmt.Errorf("CMS 站点过多（%d 个，上限 %d），请拆分订阅后导入", len(packages), cmsBatchMaxSites)
+		if count := countConvertible(entries); count > cmsBatchMaxSites {
+			return nil, fmt.Errorf("站点过多（%d 个，上限 %d），请拆分订阅后导入", count, cmsBatchMaxSites)
 		}
-		return packages, nil
+		return entries, nil
 	default:
 		return nil, errors.New("无法识别的 JSON 源配置")
 	}
 }
 
-func convertTVBoxSites(sites []any) ([][]byte, error) {
-	type candidate struct {
+func countConvertible(entries []convertedEntry) int {
+	count := 0
+	for _, entry := range entries {
+		if entry.pkg != nil || entry.remote != nil {
+			count++
+		}
+	}
+	return count
+}
+
+// isTVBoxSiteLike 判断 JSON 对象是否像 TVBox 站点（带 type，或
+// api 指向 .js/.py 文件 / csp_ 爬虫类），区别于裸 CMS 配置。
+func isTVBoxSiteLike(entry map[string]any) bool {
+	if _, hasType := entry["type"]; hasType {
+		return true
+	}
+	api := firstStringField(entry, "api", "url")
+	return strings.HasPrefix(api, "csp_") || urlPathExtension(api) == ".js" || urlPathExtension(api) == ".py"
+}
+
+// tvBoxSitePlan 是单个站点的分类结果：cms 非空时生成 CMS 包，
+// 否则 entry 直接给出 remote/skipped。
+type tvBoxSitePlan struct {
+	entry convertedEntry
+	cms   *struct {
 		name       string
 		api        string
 		headers    map[string]string
 		categories []Category
 	}
-	candidates := []candidate{}
-	unsupported := 0
+}
+
+// convertTVBoxSitesDetailed 把 TVBox sites 逐个分类：CMS（type
+// 0/1）直接生成模块包，JS/PY 站点（type 3 的 .js/.py 文件、
+// drpy 引擎+ext 规则文件等）标为 remote 待下载源文件转换，
+// JAR 爬虫/T4/本地代理等无法转换的给出 skipped 原因。顺序与
+// sites 一致，重复站点（同接口/同文件同 ext）静默合并。
+func convertTVBoxSitesDetailed(sites []any, origin string) ([]convertedEntry, error) {
+	plans := []tvBoxSitePlan{}
+	seen := map[string]bool{}
+	convertible := 0
 	for _, item := range sites {
 		site, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		api := firstStringField(site, "api", "url")
-		siteType := siteTypeValue(site["type"])
-		isCMS := siteType == 0 || siteType == 1 ||
-			(site["type"] == nil && (strings.Contains(api, "provide/vod") || strings.Contains(api, "ac=")))
-		if !isCMS || !strings.Contains(api, "://") {
-			unsupported++
+		plan, identity := classifyTVBoxSite(site, origin)
+		if identity != "" {
+			if seen[identity] {
+				continue
+			}
+			seen[identity] = true
+		}
+		if plan.cms != nil || plan.entry.remote != nil {
+			convertible++
+		}
+		plans = append(plans, plan)
+	}
+	if convertible > cmsBatchMaxSites {
+		return nil, fmt.Errorf("站点过多（%d 个，上限 %d），请拆分订阅后导入", convertible, cmsBatchMaxSites)
+	}
+	note := ""
+	if len(sites) > 1 {
+		note = fmt.Sprintf("订阅共 %d 个站点，本次全部安装其中可转换的（CMS/JS/PY），无法转换的在确认页列明原因；", len(sites))
+	}
+	entries := make([]convertedEntry, 0, len(plans))
+	for _, plan := range plans {
+		if plan.cms == nil {
+			entries = append(entries, plan.entry)
 			continue
+		}
+		pkg, err := buildCMSModule(plan.cms.name, plan.cms.api, note, plan.cms.headers, plan.cms.categories)
+		if err != nil {
+			entries = append(entries, convertedEntry{skipped: siteSkipReason(plan.cms.name, "CMS", err.Error())})
+			continue
+		}
+		entries = append(entries, convertedEntry{pkg: pkg})
+	}
+	return entries, nil
+}
+
+// classifyTVBoxSite 分类单个站点，identity 是去重键（空表示不去重，
+// 如 skipped 条目各自保留原因）。
+func classifyTVBoxSite(site map[string]any, origin string) (tvBoxSitePlan, string) {
+	name := cleanSourceName(firstStringField(site, "name", "key"))
+	api := resolveSiteAddress(origin, firstStringField(site, "api", "url"))
+	siteType := siteTypeValue(site["type"])
+	extText, extAddress := siteExtValue(site, origin)
+	skip := func(kind, reason string) (tvBoxSitePlan, string) {
+		return tvBoxSitePlan{entry: convertedEntry{skipped: siteSkipReason(name, kind, reason)}}, ""
+	}
+	remote := func(kind, address, ext string) (tvBoxSitePlan, string) {
+		if isLocalOrPrivateAddress(address) {
+			return skip(strings.ToUpper(kind), "源文件指向本地或内网地址（TVBox 本地代理），无法转换")
+		}
+		siteName := name
+		if siteName == "" {
+			siteName = originFileName(address)
+		}
+		return tvBoxSitePlan{entry: convertedEntry{remote: &remoteConvertedSite{
+			name: siteName, kind: kind, address: address, ext: ext,
+		}}}, kind + "\x00" + address + "\x00" + ext
+	}
+
+	// drpy 形态：api 是引擎 .js（或 csp_ 类），真正的规则/源在
+	// ext 文件里。CMS 站点（type 0/1）的 ext 是分类/请求头，不走这里。
+	if siteType != 0 && siteType != 1 {
+		switch urlPathExtension(extAddress) {
+		case ".js":
+			return remote("js", extAddress, "")
+		case ".py":
+			return remote("py", extAddress, "")
+		}
+	}
+	// ext 是普通地址（配置直链）时把补全后的地址传给源 init。
+	extParam := extText
+	if extAddress != "" {
+		extParam = extAddress
+	}
+	switch urlPathExtension(api) {
+	case ".js":
+		return remote("js", api, extParam)
+	case ".py":
+		return remote("py", api, extParam)
+	}
+
+	isCMS := siteType == 0 || siteType == 1 ||
+		(site["type"] == nil && (strings.Contains(api, "provide/vod") || strings.Contains(api, "ac="))) ||
+		strings.Contains(api, "provide/vod")
+	if isCMS {
+		if !strings.Contains(api, "://") {
+			return skip("CMS", "api 不是 http(s) 接口地址")
+		}
+		if isLocalOrPrivateAddress(api) {
+			return skip("CMS", "api 指向本地或内网地址，无法转换")
+		}
+		normalized, _, _, err := normalizeCMSAPI(api)
+		if err != nil {
+			return skip("CMS", err.Error())
 		}
 		headers, categories := parseSiteExt(site)
 		if siteHeaders := headerMapField(site); len(siteHeaders) > 0 {
 			headers = siteHeaders
 		}
-		candidates = append(candidates, candidate{
-			name:       firstStringField(site, "name", "key"),
-			api:        api,
-			headers:    headers,
-			categories: categories,
-		})
+		if categories == nil {
+			categories = categoriesField(site)
+		}
+		plan := tvBoxSitePlan{}
+		plan.cms = &struct {
+			name       string
+			api        string
+			headers    map[string]string
+			categories []Category
+		}{name: name, api: api, headers: headers, categories: categories}
+		return plan, "cms\x00" + normalized
 	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("订阅里没有可转换的 CMS 站点（type 0/1）；%d 个 JS/PY 等站点暂不能从订阅批量转换，请单独导入 .js/.py 文件", unsupported)
+
+	switch {
+	case api == "":
+		return skip(siteKindLabel(siteType), "缺少 api 地址")
+	case strings.HasPrefix(api, "csp_"):
+		return skip("JAR", fmt.Sprintf("JAR 爬虫（%s）需要 TVBox spider jar，无法转换", Truncate(api, 48)))
+	case siteType == 4:
+		return skip("T4", "T4 远程爬虫接口不支持转换")
+	case isLocalOrPrivateAddress(api):
+		return skip(siteKindLabel(siteType), "api 指向本地或内网地址（TVBox 本地代理），无法转换")
+	case siteType == 3 && isHTTPOrigin(api):
+		// 无扩展名的 type 3 接口：可能是 JS/PY 文件直链，下载后
+		// 按内容识别，识别不了再在确认页标注原因。
+		return remote("auto", api, extParam)
+	case siteType == 3:
+		return skip("JAR", fmt.Sprintf("爬虫类名（%s）需要 TVBox spider jar，无法转换", Truncate(api, 48)))
+	case siteType >= 0:
+		return skip(siteKindLabel(siteType), fmt.Sprintf("不支持的站点类型 type=%d", siteType))
+	default:
+		return skip("未知", "无法识别站点类型（无 type 且 api 不是 CMS/JS/PY 地址）")
 	}
-	note := ""
-	if len(candidates) > 1 || unsupported > 0 {
-		note = fmt.Sprintf("订阅含 %d 个 CMS 站点，本次全部安装；", len(candidates))
-		if unsupported > 0 {
-			note += fmt.Sprintf("另有 %d 个 JS/PY 等站点未转换，需单独导入；", unsupported)
+}
+
+func siteKindLabel(siteType int) string {
+	switch siteType {
+	case 0, 1:
+		return "CMS"
+	case 3:
+		return "JS/PY"
+	case 4:
+		return "T4"
+	default:
+		return "未知"
+	}
+}
+
+func siteSkipReason(name, kind, reason string) string {
+	if name == "" {
+		name = "未命名站点"
+	}
+	return fmt.Sprintf("%s（%s）：%s", name, kind, reason)
+}
+
+// siteExtValue 取站点的 ext/extend：extText 是传给源 init 的参数
+// 文本（字符串原样，对象/数组序列化为 JSON），extAddress 是 ext
+// 本身为 http(s) 地址时的解析后地址（相对订阅地址补全）。
+func siteExtValue(site map[string]any, origin string) (extText, extAddress string) {
+	value, found := site["ext"]
+	if !found {
+		value = site["extend"]
+	}
+	switch typed := value.(type) {
+	case string:
+		extText = strings.TrimSpace(typed)
+	case map[string]any, []any:
+		if encoded, err := json.Marshal(typed); err == nil {
+			extText = string(encoded)
+		}
+	case float64, bool:
+		extText = fmt.Sprint(typed)
+	}
+	if extText != "" {
+		if resolved := resolveSiteAddress(origin, extText); isHTTPOrigin(resolved) && !strings.ContainsAny(extText, " \t\n") {
+			extAddress = resolved
 		}
 	}
-	packages := [][]byte{}
-	seen := map[string]bool{}
-	for _, candidate := range candidates {
-		normalized, _, _, err := normalizeCMSAPI(candidate.api)
-		if err != nil {
-			continue
-		}
-		if seen[normalized] {
-			continue
-		}
-		seen[normalized] = true
-		pkg, err := buildCMSModule(candidate.name, candidate.api, note, candidate.headers, candidate.categories)
-		if err != nil {
-			return nil, err
-		}
-		packages = append(packages, pkg)
+	return extText, extAddress
+}
+
+// resolveSiteAddress 把订阅里的相对 api/ext 按订阅地址补全；
+// origin 不是 http(s)（本地文件导入）时原样返回。只补全路径
+// 形态（./、../、/ 开头、含 / 或 .js/.py 结尾），csp_ 类名与
+// ext token 这类裸字符串不能误补成 URL。
+func resolveSiteAddress(origin, address string) string {
+	address = strings.TrimSpace(address)
+	if address == "" || isHTTPOrigin(address) || !isHTTPOrigin(origin) {
+		return address
 	}
-	if len(packages) == 0 {
-		return nil, errors.New("订阅里的 CMS 接口地址均无效，无法转换")
+	if !strings.HasPrefix(address, "./") && !strings.HasPrefix(address, "../") &&
+		!strings.HasPrefix(address, "/") && !strings.Contains(address, "/") &&
+		urlPathExtension(address) != ".js" && urlPathExtension(address) != ".py" {
+		return address
 	}
-	if len(packages) > cmsBatchMaxSites {
-		return nil, fmt.Errorf("CMS 站点过多（%d 个，上限 %d），请拆分订阅后导入", len(packages), cmsBatchMaxSites)
+	base, err := url.Parse(origin)
+	if err != nil {
+		return address
 	}
-	return packages, nil
+	relative, err := url.Parse(address)
+	if err != nil {
+		return address
+	}
+	return base.ResolveReference(relative).String()
+}
+
+// urlPathExtension 返回地址路径的扩展名（小写，含点），忽略查询串。
+func urlPathExtension(address string) string {
+	if parsed, err := url.Parse(strings.TrimSpace(address)); err == nil && parsed.Path != "" {
+		return strings.ToLower(path.Ext(parsed.Path))
+	}
+	return ""
+}
+
+// isLocalOrPrivateAddress 判断地址是否指向本地/内网（字面 IP 与
+// localhost 类主机名）。订阅里的这类站点依赖 TVBox 本地代理
+// 服务，本机没有对应服务，且下载源文件时不应打内网。
+func isLocalOrPrivateAddress(address string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".lan") ||
+		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".home") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+			ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+	}
+	return false
 }
 
 func siteTypeValue(value any) int {

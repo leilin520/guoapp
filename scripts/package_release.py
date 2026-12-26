@@ -520,7 +520,14 @@ if options.platform == 'android':
         with zipfile.ZipFile(source) as archive:
             names = set(archive.namelist())
             required = [f'lib/{abi}/{library}' for library in
-                        ['libduanju_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so']]
+                        ['libduanju_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so',
+                         # PY 源运行时（Chaquopy CPython 3.11）：解释器、
+                         # OpenSSL 依赖、常用扩展模块与标准库缺一不可，
+                         # 缺了真机 dlopen/import 才报错，CI 先拦。
+                         'libpython3.11.so', 'libssl_python.so', 'libcrypto_python.so',
+                         'libsqlite3_python.so', '_ssl.cpython-311.so',
+                         '_hashlib.cpython-311.so', '_socket.cpython-311.so']]
+            required.append('assets/python/stdlib.zip')
             missing = set(required) - names
             if missing:
                 raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))

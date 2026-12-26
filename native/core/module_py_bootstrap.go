@@ -1,10 +1,17 @@
 package core
 
+import (
+	"encoding/base64"
+	"strconv"
+	"strings"
+)
+
 // pyBootstrapCore 是各平台共用的 Python 引导代码：安装
 // requests / base.spider 垫片，exec 源代码并实例化 Spider，
 // _handle_json 按 JSON 请求分发并回 JSON。桌面子进程在 core
-// 后追加 stdin 按行协议（pyBootstrap），iOS 内嵌解释器直接
-// 调用 _handle_json（module_py_runtime_ios.go）。
+// 后追加 stdin 按行协议（pyBootstrap），iOS/Android 内嵌解释器
+// 直接调用 _handle_json（module_py_runtime_ios.go /
+// module_py_runtime_android.go）。
 //
 // 垫片语义参考映果插件（gnoix-guoapp-plugin）PythonSource.swift
 // 的引导代码，区别是网络直接用标准库 urllib（不经宿主 HTTP
@@ -374,3 +381,28 @@ for _line in sys.stdin:
     _proto.write(_handle_json(_line) + "\n")
     _proto.flush()
 `
+
+// pyEmbeddedBootstrapScript 把 pyBootstrapCore 以 base64 嵌入引导
+// 脚本执行，失败 traceback 写进 __yingguo_boot_error 供 C 层读出。
+// iOS/Android 内嵌解释器共用。
+func pyEmbeddedBootstrapScript() string {
+	encoded := base64.StdEncoding.EncodeToString([]byte(pyBootstrapCore))
+	var chunks strings.Builder
+	for len(encoded) > 0 {
+		part := encoded[:min(len(encoded), 120)]
+		encoded = encoded[len(part):]
+		chunks.WriteString(strconv.Quote(part))
+		chunks.WriteString("\n")
+	}
+	return "import base64 as __yingguo_b64, traceback as __yingguo_tb\n" +
+		"__yingguo_boot_error = \"\"\n" +
+		"__yingguo_request = \"\"\n" +
+		"__yingguo_response = \"\"\n" +
+		"try:\n" +
+		"    exec(compile(__yingguo_b64.b64decode(\n" +
+		chunks.String() +
+		"    ).decode(\"utf-8\"), \"<yingguo-py-bootstrap>\", \"exec\"), globals())\n" +
+		"except BaseException:\n" +
+		"    __yingguo_boot_error = __yingguo_tb.format_exc(limit=8)\n" +
+		"    raise\n"
+}

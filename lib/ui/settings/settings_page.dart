@@ -10,6 +10,7 @@ import '../../resource_settings_editor.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
 import '../shell/page_transition.dart';
+import '../theme/motion.dart';
 import '../../page_animation.dart';
 import '../users/users_view.dart';
 import '../widgets/bar_button.dart';
@@ -31,8 +32,8 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
   context,
   (context) => settingsSplit(context)
       ? SettingsPage(store: store, initialGroup: SettingsGroup.users)
-      : Scaffold(
-          appBar: AppBar(title: Text(SettingsGroup.users.label)),
+      : _SettingsSubScaffold(
+          title: SettingsGroup.users.label,
           body: ListView(
             dragStartBehavior: AppScope.dragStartOf(context),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -76,8 +77,8 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(SettingsGroup.network.label)),
+  Widget build(BuildContext context) => _SettingsSubScaffold(
+    title: SettingsGroup.network.label,
     body: ListView(
       dragStartBehavior: AppScope.dragStartOf(context),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -96,10 +97,7 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
 void _openFullPage(BuildContext context, String title, WidgetBuilder body) =>
     openPage<void>(
       context,
-      (context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: body(context),
-      ),
+      (context) => _SettingsSubScaffold(title: title, body: body(context)),
     );
 
 class SettingsPage extends StatefulWidget {
@@ -129,6 +127,11 @@ class _SettingsPageState extends State<SettingsPage> {
   late var _group = widget.initialGroup;
   _Subpage? _subpage;
   FocusNode? _opener;
+
+  /// 平板/横屏分屏下二级标题行收缩状态：内容上滑后标题缩小一号
+  /// 并上移定格，滑回顶部恢复（与发现页顶栏同一套阈值迟滞）。
+  final _headerCollapsed = ValueNotifier<bool>(false);
+  var _savedHeaderCollapsed = false;
   var _detailFocused = false;
 
   @override
@@ -148,6 +151,7 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final node in _groupFocus) {
       node.dispose();
     }
+    _headerCollapsed.dispose();
     super.dispose();
   }
 
@@ -201,6 +205,8 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     _opener = FocusManager.instance.primaryFocus;
+    _savedHeaderCollapsed = _headerCollapsed.value;
+    _headerCollapsed.value = false;
     setState(() => _subpage = (title: title, body: body));
     WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
   }
@@ -208,6 +214,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void _closeSubpage() {
     final opener = _opener;
     _opener = null;
+    _headerCollapsed.value = _savedHeaderCollapsed;
     setState(() => _subpage = null);
     if (!AppScope.of(context).television) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -217,6 +224,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _select(SettingsGroup group) {
     if (group == _group && _subpage == null) return;
+    _headerCollapsed.value = false;
     setState(() {
       _group = group;
       _subpage = null;
@@ -299,8 +307,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _openGroup(SettingsGroup group) => openPage<void>(
     context,
-    (context) => Scaffold(
-      appBar: AppBar(title: Text(group.label)),
+    (context) => _SettingsSubScaffold(
+      title: group.label,
       body: ListView(
         dragStartBehavior: AppScope.dragStartOf(context),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -505,14 +513,33 @@ class _SettingsPageState extends State<SettingsPage> {
     final subpage = _subpage;
     final top = television ? 27.0 : 20.0;
     final right = television ? televisionInset : 24.0;
-    Widget content(SettingsGroup group) => SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
-      child: _section(group),
-    );
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Offstage(
+    // 非当前分组/被二级页盖住的分组仍会发滚动指标通知，
+    // 不能让它驱动标题行收缩，只有当前可见内容的滚动算数。
+    Widget content(SettingsGroup group) =>
+        NotificationListener<ScrollNotification>(
+          onNotification: (_) => group != _group || subpage != null,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
+            child: _section(group),
+          ),
+        );
+    return NotificationListener<ScrollNotification>(
+      onNotification: television
+          ? (_) => false
+          : (notification) {
+              if (notification.metrics.axis != Axis.vertical) return false;
+              final before = notification.metrics.extentBefore;
+              if (before > 72) {
+                _headerCollapsed.value = true;
+              } else if (before < 12) {
+                _headerCollapsed.value = false;
+              }
+              return false;
+            },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
           offstage: subpage != null,
           child: ExcludeFocus(
             excluding: subpage != null,
@@ -535,6 +562,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           title: group.label,
                           top: top,
                           right: right,
+                          collapsed: television ? null : _headerCollapsed,
                         ),
                         Expanded(child: content(group)),
                       ],
@@ -554,6 +582,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 top: top,
                 right: right,
                 onBack: television ? null : _closeSubpage,
+                collapsed: television ? null : _headerCollapsed,
               ),
               Expanded(
                 child: Padding(
@@ -563,7 +592,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -627,17 +657,41 @@ class _DetailHeader extends StatelessWidget {
     required this.top,
     required this.right,
     this.onBack,
+    this.collapsed,
   });
   final String title;
   final double top;
   final double right;
   final VoidCallback? onBack;
 
+  /// 非空时标题行随内容滚动收缩：上边距收窄、行高 48→40、
+  /// 字号 22→18（缩小一号），标题行本身定格不随内容滚动。
+  final ValueNotifier<bool>? collapsed;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(onBack == null ? 24 : 16, top, right, 0),
+  Widget build(BuildContext context) {
+    final listenable = collapsed;
+    if (listenable == null) return _row(context, 0);
+    return ValueListenableBuilder<bool>(
+      valueListenable: listenable,
+      builder: (context, value, _) => TweenAnimationBuilder<double>(
+        tween: Tween(end: value ? 1.0 : 0.0),
+        duration: Motion.of(context, Motion.medium),
+        curve: Motion.standard,
+        builder: (context, factor, _) => _row(context, factor),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, double factor) => Padding(
+    padding: EdgeInsets.fromLTRB(
+      onBack == null ? 24 : 16,
+      top - 14 * factor,
+      right,
+      0,
+    ),
     child: SizedBox(
-      height: 48,
+      height: 48 - 8 * factor,
       child: Row(
         spacing: 4,
         children: [
@@ -655,7 +709,7 @@ class _DetailHeader extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontSize: 22,
+                  fontSize: 22 - 4 * factor,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -665,4 +719,97 @@ class _DetailHeader extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 设置二级页脚手架。平板/横屏（pad、window 或横屏）下标题行
+/// 随内容上滑收缩定格（行高 56→44、字号缩小一号），滑回顶部恢复；
+/// 手机竖屏保持原 AppBar 不变。分屏模式走 _DetailHeader，不经这里。
+class _SettingsSubScaffold extends StatefulWidget {
+  const _SettingsSubScaffold({required this.title, required this.body});
+  final String title;
+  final Widget body;
+
+  @override
+  State<_SettingsSubScaffold> createState() => _SettingsSubScaffoldState();
+}
+
+class _SettingsSubScaffoldState extends State<_SettingsSubScaffold> {
+  var _collapsed = false;
+
+  bool _scrolled(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final before = notification.metrics.extentBefore;
+    final next = before > 72
+        ? true
+        : before < 12
+        ? false
+        : _collapsed;
+    if (next != _collapsed) setState(() => _collapsed = next);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final form = AppScope.formFactorOf(context);
+    final size = MediaQuery.sizeOf(context);
+    final shrinking =
+        form == FormFactor.pad ||
+        form == FormFactor.window ||
+        size.width > size.height;
+    if (!shrinking) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.title)),
+        body: widget.body,
+      );
+    }
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: _collapsed ? 1.0 : 0.0),
+              duration: Motion.of(context, Motion.medium),
+              curve: Motion.standard,
+              builder: (context, factor, _) => SizedBox(
+                height: 56 - 12 * factor,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    spacing: 4,
+                    children: [
+                      BarButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: tr('返回'),
+                        onPressed: () => Navigator.maybePop(context),
+                      ),
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(fontSize: 18 - 2 * factor),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _scrolled,
+                child: widget.body,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

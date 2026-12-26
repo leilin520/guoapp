@@ -2,7 +2,8 @@ enum DockStyle { floating, classic }
 
 enum DockMaterial { solid, frosted, liquidGlass }
 
-const dockOpacityMin = 0.2;
+// 0 = 背景完全透明，只留边框（dock_glass 对 0 做专门渲染处理）。
+const dockOpacityMin = 0.0;
 const dockOpacityMax = 1.0;
 const dockDefaultSolidOpacity = 1.0;
 const dockDefaultFrostedOpacity = 0.72;

@@ -789,7 +789,7 @@ class _DockSectionState extends State<_DockSection> {
           value: prefs.opacity,
           min: dockOpacityMin,
           max: dockOpacityMax,
-          divisions: 80,
+          divisions: 100,
           label: (value) => '${(value * 100).round()}%',
           onPreview: (value) => setState(() => _draftOpacity = value),
           onChanged: (value) => _save(prefs.withOpacity(value)),

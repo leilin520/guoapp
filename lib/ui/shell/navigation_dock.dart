@@ -265,8 +265,14 @@ class _NavigationDockState extends State<NavigationDock>
         ? EdgeInsets.zero
         : media.padding.copyWith(top: 0, bottom: widget.bottomInset);
     final frosted = widget.preferences.material == DockMaterial.frosted;
+    // 不透明度 0 时背景完全透明、只留顶边框：不能再被非激活态的
+    // 实色兜底或磨砂模糊盖回去（高对比度除外）。
+    final transparent = widget.preferences.opacity <= 0 && !media.highContrast;
     final opacity =
-        media.highContrast || (frosted && !TickerMode.valuesOf(context).enabled)
+        media.highContrast ||
+            (!transparent &&
+                frosted &&
+                !TickerMode.valuesOf(context).enabled)
         ? 1.0
         : widget.preferences.opacity;
     final bar = Theme(
@@ -276,6 +282,9 @@ class _NavigationDockState extends State<NavigationDock>
         indicatorColor: Colors.transparent,
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         backgroundColor: colors.surfaceContainer.withValues(alpha: opacity),
+        surfaceTintColor: transparent ? Colors.transparent : null,
+        shadowColor: transparent ? Colors.transparent : null,
+        elevation: transparent ? 0 : null,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return theme.textTheme.labelMedium?.copyWith(
@@ -293,11 +302,22 @@ class _NavigationDockState extends State<NavigationDock>
     );
     return ClipRect(
       child: BackdropFilter(
-        enabled: frosted && opacity < .995,
+        enabled: frosted && opacity > 0 && opacity < .995,
         filter: DockGlass.frostedBlur,
-        child: MediaQuery(
-          data: media.copyWith(padding: padding),
-          child: bar,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: transparent
+                ? Border(
+                    top: BorderSide(
+                      color: colors.outline.withValues(alpha: .5),
+                    ),
+                  )
+                : null,
+          ),
+          child: MediaQuery(
+            data: media.copyWith(padding: padding),
+            child: bar,
+          ),
         ),
       ),
     );

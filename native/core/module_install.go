@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -153,11 +154,12 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		return nativeModuleInfo{}, err
 	}
 	packages := [][]byte{raw}
+	convertSkipped := []string{}
 	if _, err := unpackModule(raw); err != nil && indexed == "" && !bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
 		// 非 zip 输入尝试转换安装：JS 爬虫源、DRpy 规则、MacCMS
 		// 配置/接口、TVBox 订阅 JSON（见 source_convert.go）。
-		// MacCMS 订阅等多站点输入会转换出多个模块包，批量准备、
-		// 一次确认、逐个安装。
+		// 订阅里的 CMS 直接转换，JS/PY 站点联网下载源文件后转换，
+		// 无法转换的逐条列明原因；批量准备、一次确认、逐个安装。
 		origin := file
 		if address != "" {
 			origin = address
@@ -166,11 +168,24 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		if len(names) > 0 {
 			manualName = names[0]
 		}
-		converted, convertErr := convertSourcePackagesNamed(raw, origin, manualName)
+		entries, convertErr := convertSourcePackagesDetailed(raw, origin, manualName)
 		if convertErr != nil {
 			return nativeModuleInfo{}, convertErr
 		}
-		packages = converted
+		entries = engine.resolveRemoteConvertedSites(ctx, entries)
+		packages = packages[:0]
+		for _, entry := range entries {
+			switch {
+			case entry.pkg != nil:
+				packages = append(packages, entry.pkg)
+			case entry.skipped != "":
+				convertSkipped = append(convertSkipped, entry.skipped)
+			}
+		}
+		if len(convertSkipped) > 100 {
+			convertSkipped = append(convertSkipped[:100],
+				fmt.Sprintf("…另有 %d 个站点无法转换，原因同上类", len(convertSkipped)-100))
+		}
 	}
 	folder := filepath.Join(engine.cacheDirectory, modulePackageFolder)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -185,12 +200,12 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		}
 	}
 	infos := []nativeModuleInfo{}
-	skipped := []string{}
+	skipped := append([]string{}, convertSkipped...)
 	seen := map[string]bool{}
 	for _, pkg := range packages {
 		info, err := engine.stageModulePackage(folder, pkg, indexed)
 		if err != nil {
-			if len(packages) == 1 {
+			if len(packages) == 1 && len(convertSkipped) == 0 {
 				return nativeModuleInfo{}, err
 			}
 			skipped = append(skipped, err.Error())
@@ -213,6 +228,113 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		primary.BatchSkipped = skipped
 	}
 	return primary, nil
+}
+
+// resolveRemoteConvertedSites 下载订阅里 JS/PY 站点的源文件并
+// 转换（并发 8、单站 30 秒超时、大小上限同模块包），结果按原
+// 顺序回填 entries：成功变 pkg，失败变 skipped 并写明原因。
+// 单站失败不影响其他站点；ctx 取消时未完成的站点记为已取消。
+func (engine *nativeEngine) resolveRemoteConvertedSites(ctx context.Context, entries []convertedEntry) []convertedEntry {
+	remoteCount := 0
+	for _, entry := range entries {
+		if entry.remote != nil {
+			remoteCount++
+		}
+	}
+	if remoteCount == 0 {
+		return entries
+	}
+	semaphore := make(chan struct{}, 8)
+	var wait sync.WaitGroup
+	for index := range entries {
+		site := entries[index].remote
+		if site == nil {
+			continue
+		}
+		wait.Add(1)
+		go func(index int, site *remoteConvertedSite) {
+			defer wait.Done()
+			select {
+			case semaphore <- struct{}{}:
+				defer func() { <-semaphore }()
+			case <-ctx.Done():
+				entries[index] = convertedEntry{skipped: siteSkipReason(site.name, remoteSiteKindLabel(site.kind), "导入已取消")}
+				return
+			}
+			entries[index] = engine.convertRemoteSite(ctx, site)
+		}(index, site)
+	}
+	wait.Wait()
+	return entries
+}
+
+func remoteSiteKindLabel(kind string) string {
+	switch kind {
+	case "js":
+		return "JS"
+	case "py":
+		return "PY"
+	default:
+		return "JS/PY"
+	}
+}
+
+// convertRemoteSite 下载单个 JS/PY 源文件并转换成模块包。kind 与
+// 内容不符时按内容兜底识别（如 .js 地址实际返回 PY 源）。
+func (engine *nativeEngine) convertRemoteSite(ctx context.Context, site *remoteConvertedSite) convertedEntry {
+	label := remoteSiteKindLabel(site.kind)
+	skip := func(reason string) convertedEntry {
+		return convertedEntry{skipped: siteSkipReason(site.name, label, reason)}
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	raw, err := engine.fetchLimited(fetchCtx, site.address, modulePackageBytes)
+	if err != nil {
+		if ctx.Err() != nil {
+			return skip("导入已取消")
+		}
+		return skip("下载源文件失败：" + err.Error())
+	}
+	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
+	tryJS := func() ([]byte, error) {
+		return convertJSSourceNamed(text, site.address, site.name, site.ext)
+	}
+	tryPY := func() ([]byte, error) {
+		manifest, code, ok, err := convertPythonSourceNamedExt(raw, site.ext, site.name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errors.New("未找到 class Spider，不是 TVBox Python 源")
+		}
+		return zipModulePackage(manifest, code)
+	}
+	var pkg []byte
+	switch site.kind {
+	case "py":
+		pkg, err = tryPY()
+		if err != nil && looksLikeJSSource(text) {
+			pkg, err = tryJS()
+		}
+	case "js":
+		pkg, err = tryJS()
+		if err != nil && isPythonSource(text, site.address) {
+			pkg, err = tryPY()
+		}
+	default: // auto：按内容识别
+		switch {
+		case isPythonSource(text, site.address):
+			pkg, err = tryPY()
+		case looksLikeJSSource(text):
+			pkg, err = tryJS()
+		default:
+			return skip("下载到的内容不是 JS 爬虫/DRpy 规则/Python 源，无法转换")
+		}
+	}
+	if err != nil {
+		return skip(err.Error())
+	}
+	return convertedEntry{pkg: pkg}
 }
 
 // stageModulePackage 校验单个模块包并暂存到缓存目录，返回带
@@ -352,7 +474,11 @@ func (engine *nativeEngine) fetchLimited(ctx context.Context, address string, li
 	if err != nil {
 		return nil, err
 	}
-	response, err := engine.downloader.client.Do(request)
+	client := engine.downloader.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}

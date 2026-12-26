@@ -30,8 +30,10 @@ import (
 //   - iOS：module_py_runtime_ios.go 内嵌 BeeWare CPython 3.13
 //     （CI 打包进 Runner.app，dlopen + dlsym 调 C API，单解释器
 //     串行队列，多源靠 key 隔离 Spider 实例）。
-//   - Android：module_py_runtime_stub.go 直接返回
-//     「PY 运行时未内置」错误；内嵌接入步骤写在 docs/py-source.md。
+//   - Android：module_py_runtime_android.go 内嵌 Chaquopy 预编译
+//     CPython 3.11（三 ABI，CI 打包 libpython + 标准库 assets，
+//     首用解压标准库到数据目录，dlopen + dlsym 调 C API，单解释
+//     器串行队列，多源靠 key 隔离 Spider 实例）。
 //
 // host.pyCall 需要在 module_host.go 的 hostUtilities 里加一行接线
 // （本文件不改既有文件，接线片段见 docs/py-source.md）；未接线时
@@ -47,7 +49,15 @@ const (
 
 // pyRuntimeUnavailableMessage 是无 Python 运行时时给用户看的统一
 // 报错文案。生成的 JS 与移动端 stub 共用同一句式，方便识别。
-const pyRuntimeUnavailableMessage = "PY 运行时未内置：此源是 TVBox Python 源，当前平台尚未接入 Python 解释器，暂时无法打开。源代码已随模块保存，接入运行时后可直接使用；桌面版可用系统 Python 3、iOS 版已内嵌 CPython 运行。"
+const pyRuntimeUnavailableMessage = "PY 运行时未内置：此源是 TVBox Python 源，当前平台尚未接入 Python 解释器，暂时无法打开。源代码已随模块保存，接入运行时后可直接使用；桌面版可用系统 Python 3、iOS/Android 版已内嵌 CPython 运行。"
+
+// pyRuntimeDataDir 是应用数据目录，由 newNativeEngine 注入；
+// Android 内嵌运行时把标准库解压到其下的 python-runtime/。
+// 桌面/iOS 不用。引擎重建（换目录）时覆盖，解释器已初始化则
+// 不受影响（标准库路径在初始化时已固定）。
+var pyRuntimeDataDir string
+
+func setPyRuntimeDataDir(directory string) { pyRuntimeDataDir = directory }
 
 var (
 	// from base.spider import Spider / import base.spider 等。
@@ -81,6 +91,12 @@ func convertPythonSource(raw []byte) (manifest, code []byte, ok bool, err error)
 // ext/extend 参数（订阅配置里给源的初始化参数）一并嵌入模块，
 // 运行时传给 Spider.init(extend)。无 ext 时传空串。
 func convertPythonSourceExt(raw []byte, extend string) (manifest, code []byte, ok bool, err error) {
+	return convertPythonSourceNamedExt(raw, extend, "")
+}
+
+// convertPythonSourceNamedExt 同 convertPythonSourceExt，name 非空
+// 时覆盖从源码提取的名称（订阅站点名/手动添加名优先）。
+func convertPythonSourceNamedExt(raw []byte, extend, name string) (manifest, code []byte, ok bool, err error) {
 	source, isPY, detectErr := detectPythonSource(raw)
 	if !isPY {
 		return nil, nil, false, nil
@@ -95,7 +111,17 @@ func convertPythonSourceExt(raw []byte, extend string) (manifest, code []byte, o
 	sum := sha256.Sum256(source)
 	digest := hex.EncodeToString(sum[:])
 	id := "py" + digest[:12]
-	name := pythonSourceName(source, digest)
+	if extend != "" || cleanSourceName(name) != "" {
+		// 同一 PY 文件配不同 ext/站点名是不同站点，ID 须区分；
+		// 无 ext 无覆盖名时保持旧 ID，不影响已装模块。
+		variant := sha256.Sum256([]byte(digest + "\x00" + extend + "\x00" + cleanSourceName(name)))
+		id = "py" + hex.EncodeToString(variant[:])[:12]
+	}
+	if cleanSourceName(name) == "" {
+		name = pythonSourceName(source, digest)
+	} else {
+		name = cleanSourceName(name)
+	}
 
 	hosts := pythonSourceHosts(source)
 	adult := false
@@ -321,7 +347,7 @@ func pyFriendlyError(method, traceback string) string {
 		}
 	}
 	if strings.Contains(last, "ModuleNotFoundError") || strings.Contains(last, "ImportError") {
-		return fmt.Sprintf("PY 源缺少 Python 三方库（%s）：%s。桌面版可先用 pip 安装该库，iOS 版请换一个不依赖它的源", method, last)
+		return fmt.Sprintf("PY 源缺少 Python 三方库（%s）：%s。桌面版可先用 pip 安装该库，iOS/Android 版请换一个不依赖它的源", method, last)
 	}
 	if last == "" {
 		last = "未知错误"

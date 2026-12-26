@@ -449,13 +449,21 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     ),
   );
 
+  bool get _canDownload =>
+      AppScope.of(context).repository.supportsDownloads &&
+      widget.store.canDownload;
+
+  void _downloadCurrent() => unawaited(
+    downloadEpisodes(context, widget.store, _session.detail, [
+      _session.episode,
+    ]),
+  );
+
   Future<void> _openEpisodes() => _sheet(
     (_) => EpisodeSheet(
       session: _session,
       onSeasons: () => unawaited(_openSeasons()),
-      canDownload:
-          AppScope.of(context).repository.supportsDownloads &&
-          widget.store.canDownload,
+      canDownload: _canDownload,
       onDownload: (indexes) => unawaited(
         downloadEpisodes(context, widget.store, _session.detail, [
           for (final index in indexes) _session.detail.episodes[index],
@@ -969,6 +977,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
+        if (_canDownload && !session.local)
+          IconButton(
+            onPressed: _downloadCurrent,
+            icon: const Icon(Icons.download_rounded),
+            color: Colors.white,
+            tooltip: tr('下载当前集'),
+            style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          ),
         FollowIcon(
           store: widget.store,
           drama: session.detail.drama,

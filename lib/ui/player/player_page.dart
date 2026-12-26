@@ -255,6 +255,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
+  void _downloadCurrent() {
+    unawaited(
+      downloadEpisodes(context, widget.store, _playback.detail, [
+        _playback.episode,
+      ]),
+    );
+    _focus.requestFocus();
+  }
+
   void _say(String text) {
     _hintTimer?.cancel();
     _hint.value = text;
@@ -501,6 +510,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 radius: 10,
                 onToggled: _focus.requestFocus,
               ),
+              if (_canDownload && !_playback.local)
+                Semantics(
+                  label: tr('下载当前集'),
+                  button: true,
+                  excludeSemantics: true,
+                  child: IconButton(
+                    tooltip: tr('下载当前集'),
+                    onPressed: _downloadCurrent,
+                    icon: const Icon(Icons.download_for_offline_rounded),
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(44),
+                    ),
+                  ),
+                ),
               Semantics(
                 label: tr('下载选集'),
                 button: true,

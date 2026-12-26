@@ -55,10 +55,13 @@ type nativeStreamAsset struct {
 
 type nativeStreamSession struct {
 	origin          string
+	token           string
 	credentials     *MediaCredentials
 	source          string
 	mu              sync.Mutex
 	assets          map[string]nativeStreamAsset
+	cacheMu         sync.Mutex
+	cache           *streamSegmentCache
 	referer         string
 	key             []byte
 	ctx             context.Context
@@ -152,6 +155,7 @@ func newNativeStreamServer(d *Downloader) (*nativeStreamServer, error) {
 	if err := stream.startLoopback(); err != nil {
 		return nil, err
 	}
+	go stream.cleanupStreamCacheOrphans()
 	return stream, nil
 }
 
@@ -227,7 +231,7 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 	stream.listenerMu.Lock()
 	origin := stream.address
 	stream.listenerMu.Unlock()
-	session := &nativeStreamSession{origin: origin, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
+	session := &nativeStreamSession{origin: origin, token: token, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
 	stream.mu.Lock()
 	for id, old := range stream.sessions {
 		if time.Since(old.lastUsed) > 10*time.Minute {
@@ -268,6 +272,8 @@ func (stream *nativeStreamServer) nativeCancel(session *nativeStreamSession, rea
 		stream.nativeLog(nativeStreamDiagnostic{session: session.diagnosticID, source: session.source}, "session_cancel", "", "reason="+reason, 0, "")
 	}
 	session.cancel()
+	// 退出播放器/闲置过期/容量淘汰都走这里：删分片缓存目录释放空间。
+	session.closeCache()
 }
 
 func (stream *nativeStreamServer) nativeRelease(token string) {
@@ -409,6 +415,14 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 			}
 		}
 		session.mu.Unlock()
+		// 记录分片顺序并预取，让播放器前方始终有数片缓冲。
+		segmentIDs := make([]string, 0, len(staged))
+		for _, item := range staged {
+			if item.asset.kind == "segment" || item.asset.kind == "map" {
+				segmentIDs = append(segmentIDs, item.id)
+			}
+		}
+		session.notePlaylistOrder(stream, segmentIDs)
 	}
 	return strings.Join(output, "\n"), nil
 }
@@ -448,6 +462,9 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	writer.Header().Set("Cache-Control", "no-store")
+	if asset.kind == "segment" || asset.kind == "map" {
+		session.noteSegmentServed(stream, parts[1])
+	}
 	if len(session.cencKey) > 0 && asset.kind == "media" && (session.cencAuto || request.URL.Query().Get("decrypt") == "1") {
 		stream.nativeServeDecrypted(ctx, writer, request, session, asset)
 		return
@@ -493,6 +510,12 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 			http.ServeContent(writer, request, parts[1], time.Time{}, bytes.NewReader(asset.data))
 		}
 		return
+	}
+	if asset.kind == "segment" || asset.kind == "map" {
+		// 边播边缓存：落盘 + 向前预取；bypass 时回退下面的直连。
+		if stream.serveCachedSegment(ctx, writer, request, session, parts[1], asset) {
+			return
+		}
 	}
 	upstream, err := http.NewRequestWithContext(ctx, request.Method, asset.address, nil)
 	if err != nil {

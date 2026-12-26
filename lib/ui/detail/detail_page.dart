@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
+import 'dart:ui' as ui show ImageFilter, TileMode, lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -554,6 +554,14 @@ class _DetailPageState extends State<DetailPage> {
     final colors = Theme.of(context).colorScheme;
     return AppBar(
       toolbarHeight: height,
+      foregroundColor: WidgetStateColor.resolveWith(
+        (states) => states.contains(WidgetState.scrolledUnder)
+            ? colors.onSurface
+            : Colors.white,
+      ),
+      iconTheme: const IconThemeData(
+        shadows: [Shadow(color: Color(0x73000000), blurRadius: 8)],
+      ),
       backgroundColor: WidgetStateColor.resolveWith(
         (states) => states.contains(WidgetState.scrolledUnder)
             ? colors.surfaceContainer
@@ -570,30 +578,124 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _withBackdrop(Drama drama, double height, Widget child) {
+  /// 详情页全屏封面背景：模糊封面铺满整个屏幕打底，清晰海报按
+  /// 2:3 原比例完整呈现（不裁切，竖屏铺满宽度、横屏铺满高度，
+  /// 海报上的标题不会被裁掉）；[blurFrom]（简介上方）以下同一张
+  /// 海报换成模糊版并叠一层表面色渐变，简介及以下区域封面模糊。
+  /// 背景固定不动，内容在其上滚动；简介/按钮/选集另有毛玻璃气泡。
+  Widget _detailBackground(Drama drama, double blurFrom) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return Positioned.fill(
+      child: RepaintBoundary(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final posterWidth = math.min(box.maxWidth, box.maxHeight * 2 / 3);
+            Widget poster() => SizedBox(
+              width: posterWidth,
+              height: posterWidth * 1.5,
+              child: DramaCover(
+                drama: drama,
+                radius: 0,
+                details: false,
+                decodeWidth: 1200,
+              ),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                CoverBackdrop(
+                  drama: drama,
+                  sigma: 36,
+                  opacity: 1,
+                  overlay: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      surface.withValues(alpha: 0.08),
+                      surface.withValues(alpha: 0.38),
+                    ],
+                  ),
+                ),
+                Align(alignment: Alignment.topCenter, child: poster()),
+                ClipRect(
+                  clipper: _BlurBelowClipper(blurFrom),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: ImageFiltered(
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: 22,
+                            sigmaY: 22,
+                            tileMode: ui.TileMode.clamp,
+                          ),
+                          child: poster(),
+                        ),
+                      ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              surface.withValues(alpha: 0.10),
+                              surface.withValues(alpha: 0.48),
+                            ],
+                          ),
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// 胶囊气泡毛玻璃容器：BackdropFilter 模糊身后封面 + 半透明
+  /// 表面色 + 细边框。简介、按钮、选集都装在这种气泡里。
+  Widget _frostedBubble({
+    Key? key,
+    required Widget child,
+    EdgeInsetsGeometry margin = EdgeInsets.zero,
+    EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(18, 16, 18, 16),
+    double radius = 28,
+  }) {
     final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
-    return Stack(
-      children: [
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          height: height,
-          child: CoverBackdrop(
-            drama: drama,
-            sigma: 36,
-            opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-            overlay: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: const [0, 0.92],
-              colors: [surface.withValues(alpha: 0), surface],
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final contrast = MediaQuery.highContrastOf(context);
+    final shape = BorderRadius.circular(radius);
+    return Padding(
+      key: key,
+      padding: margin,
+      child: ClipRRect(
+        borderRadius: shape,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: 18,
+            sigmaY: 18,
+            tileMode: ui.TileMode.clamp,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surface.withValues(
+                alpha: contrast ? 0.94 : (dark ? 0.48 : 0.58),
+              ),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: dark ? 0.16 : 0.4),
+              ),
+              borderRadius: shape,
             ),
+            child: Padding(padding: padding, child: child),
           ),
         ),
-        child,
-      ],
+      ),
     );
   }
 
@@ -604,157 +706,151 @@ class _DetailPageState extends State<DetailPage> {
     child: child,
   );
 
-  /// 手机详情页按映果插件版：上方整幅封面，下方卡片里标题/信息，
-  /// 播放 · 收藏 · 下载一行按钮，再下面选集网格。
+  /// 手机详情页：封面铺满全屏作背景，简介上方（标题/信息区）
+  /// 封面完全清晰；简介+按钮、选集各装一个毛玻璃胶囊气泡，
+  /// 气泡以下背景封面模糊。播放/收藏/下载/选集功能不变。
   Widget _phonePage(DramaDetails details) {
     const m = _phone;
     final padding = MediaQuery.paddingOf(context);
     final left = padding.left;
     final right = padding.right;
     final drama = details.drama;
-    final colors = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final landscape = size.width > size.height;
+    // 清晰封面露出的高度：标题压在其下沿，简介气泡紧随其后。
+    final clearTop = size.height * (landscape ? 0.34 : 0.42);
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, kToolbarHeight),
-      body: PullRefresh(
-        edgeOffset: padding.top + kToolbarHeight,
-        onRefresh: _refresh,
-        child: CustomScrollView(
-          dragStartBehavior: AppScope.dragStartOf(context),
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: Stack(
-                children: [
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    height: 340,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        DramaCover(drama: drama, radius: 0),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.55, 1],
-                              colors: [
-                                Colors.transparent,
-                                colors.surface.withValues(alpha: 0.55),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 316),
-                    child: Container(
-                  margin: EdgeInsets.fromLTRB(12 + left, 0, 12 + right, 0),
-                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainer,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _detailBackground(drama, clearTop + 132),
+          PullRefresh(
+            edgeOffset: padding.top + kToolbarHeight,
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              dragStartBehavior: AppScope.dragStartOf(context),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _enter(0, _headline(details, m, spacing: 6)),
-                      if (_stats(drama, m) case final stats?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: _enter(1, stats),
-                        ),
-                      if (_tags(drama, m) case final tags?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: _enter(2, tags),
-                        ),
-                      if (drama.description.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _enter(3, _description(drama, m)),
-                        ),
-                      if (details.warning.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: _warning(details.warning, m),
-                        ),
+                      SizedBox(height: clearTop),
                       Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: Row(
-                          spacing: 10,
+                        padding: EdgeInsets.fromLTRB(20 + left, 0, 20 + right, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: _playButton(details, m)),
-                            ..._followActions(drama, m),
-                            if (_canDownload)
-                              FocusRing(
-                                radius: m.button / 2,
-                                child: IconButton.filledTonal(
-                                  tooltip: tr('下载选集'),
-                                  onPressed: _ready ? _download : null,
-                                  style: IconButton.styleFrom(
-                                    minimumSize: Size.square(m.button),
-                                  ),
-                                  icon: const Icon(Icons.download_rounded),
-                                ),
+                            _enter(
+                              0,
+                              _headline(details, m, spacing: 6, onCover: true),
+                            ),
+                            if (_stats(drama, m, onCover: true) case final stats?)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: _enter(1, stats),
                               ),
+                            if (_tags(drama, m) case final tags?)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: _enter(2, tags),
+                              ),
+                          ],
+                        ),
+                      ),
+                      _frostedBubble(
+                        margin: EdgeInsets.fromLTRB(12 + left, 14, 12 + right, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (drama.description.isNotEmpty)
+                              _enter(3, _description(drama, m)),
+                            if (details.warning.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: _warning(details.warning, m),
+                              ),
+                            Padding(
+                              padding: EdgeInsets.only(
+                                top: drama.description.isNotEmpty ? 16 : 0,
+                              ),
+                              child: Row(
+                                spacing: 10,
+                                children: [
+                                  Expanded(child: _playButton(details, m)),
+                                  ..._followActions(drama, m),
+                                  if (_canDownload)
+                                    FocusRing(
+                                      radius: m.button / 2,
+                                      child: IconButton.filledTonal(
+                                        tooltip: tr('下载选集'),
+                                        onPressed: _ready ? _download : null,
+                                        style: IconButton.styleFrom(
+                                          minimumSize: Size.square(m.button),
+                                        ),
+                                        icon: const Icon(Icons.download_rounded),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (details.seasons.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16 + left, 0, 16 + right, 4),
-                  child: _seasonRow(details, m),
                 ),
-              ),
-            if (details.episodes.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _episodeStatus(details),
-              )
-            else ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(20 + left, 8, 8 + right, 0),
-                  child: _episodeHeader(details, m),
-                ),
-              ),
-              if (details.groupCount > 1)
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: m.chip + 2,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.fromLTRB(20 + left, 2, 20 + right, 0),
-                      itemCount: details.groupCount,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, group) =>
-                          _groupChip(details, m, group),
+                  child: _frostedBubble(
+                    margin: EdgeInsets.fromLTRB(
+                      12 + left,
+                      12,
+                      12 + right,
+                      24 + padding.bottom,
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (details.seasons.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _seasonRow(details, m),
+                          ),
+                        if (details.episodes.isEmpty)
+                          SizedBox(height: 260, child: _episodeStatus(details))
+                        else ...[
+                          _episodeHeader(details, m),
+                          if (details.groupCount > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: SizedBox(
+                                height: m.chip + 2,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: details.groupCount,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, group) =>
+                                      _groupChip(details, m, group),
+                                ),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: _swipeGroups(details, m),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(left, 12, right, 24),
-                sliver: SliverToBoxAdapter(
-                  child: _swipeGroups(details, m, gutter: 20),
-                ),
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: DockedPlaybackBar(store: widget.store),
     );
@@ -787,6 +883,8 @@ class _DetailPageState extends State<DetailPage> {
     final drama = details.drama;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final clearTop = (size.height * 0.18).clamp(96.0, 180.0);
     final synopsis = drama.description.isEmpty
         ? null
         : Column(
@@ -800,90 +898,84 @@ class _DetailPageState extends State<DetailPage> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, 56),
-      body: LayoutBuilder(
-        builder: (context, box) {
-          final gutter = (box.maxWidth * .032).clamp(24.0, 64.0);
-          final cover = (box.maxWidth * .15).clamp(150.0, 236.0);
-          final separate = box.maxWidth >= 1180 && synopsis != null;
-          final info = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 12,
-            children: [
-              _headline(details, m, spacing: 6),
-              ?_stats(drama, m),
-              ?_tags(drama, m),
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: FilledButtonTheme(
-                  data: FilledButtonThemeData(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colors.surfaceContainerHighest,
-                      foregroundColor: colors.onSurface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _detailBackground(drama, clearTop + 170),
+          LayoutBuilder(
+            builder: (context, box) {
+              final gutter = (box.maxWidth * .032).clamp(24.0, 64.0);
+              final separate = box.maxWidth >= 1180 && synopsis != null;
+              final info = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 12,
+                children: [
+                  _headline(details, m, spacing: 6, onCover: true),
+                  ?_stats(drama, m, onCover: true),
+                  ?_tags(drama, m),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: FilledButtonTheme(
+                      data: FilledButtonThemeData(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: colors.surfaceContainerHighest
+                              .withValues(alpha: 0.88),
+                          foregroundColor: colors.onSurface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          SizedBox(width: 206, child: _playButton(details, m)),
+                          ..._followActions(drama, m),
+                          if (_canDownload) _downloadButton(m),
+                        ],
                       ),
                     ),
                   ),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                ],
+              );
+              return SafeArea(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(gutter, clearTop, gutter, 40),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 24,
                     children: [
-                      SizedBox(width: 206, child: _playButton(details, m)),
-                      ..._followActions(drama, m),
-                      if (_canDownload) _downloadButton(m),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          );
-          return _withBackdrop(
-            drama,
-            cover * 1.5 + 180,
-            SafeArea(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 24,
-                  children: [
-                    Row(
-                      spacing: gutter * .75,
-                      children: [
-                        _cover(drama, m, width: cover),
-                        Expanded(child: _enter(0, info)),
-                        if (separate)
-                          SizedBox(
-                            width: box.maxWidth * .28,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: colors.surfaceContainer.withValues(
-                                  alpha: .72,
-                                ),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Padding(
+                      Row(
+                        spacing: 24,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _enter(0, info)),
+                          if (separate)
+                            SizedBox(
+                              width: box.maxWidth * .28,
+                              child: _frostedBubble(
                                 padding: const EdgeInsets.all(22),
-                                child: synopsis,
+                                radius: 24,
+                                child: synopsis!,
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                    if (!separate && synopsis != null) synopsis,
-                    if (details.warning.isNotEmpty)
-                      _warning(details.warning, m),
-                    DecoratedBox(
-                      key: const ValueKey('desktop-episodes'),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainer,
-                        border: Border.all(color: colors.outlineVariant),
-                        borderRadius: BorderRadius.circular(22),
+                        ],
                       ),
-                      child: Padding(
+                      if (!separate && synopsis != null)
+                        _frostedBubble(
+                          padding: const EdgeInsets.all(22),
+                          radius: 24,
+                          child: synopsis,
+                        ),
+                      if (details.warning.isNotEmpty)
+                        _warning(details.warning, m),
+                      _frostedBubble(
+                        key: const ValueKey('desktop-episodes'),
                         padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                        radius: 24,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           spacing: 14,
@@ -902,13 +994,13 @@ class _DetailPageState extends State<DetailPage> {
                           ],
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -973,49 +1065,50 @@ class _DetailPageState extends State<DetailPage> {
     const gap = 32.0;
     const side = 380.0;
     final drama = details.drama;
+    final size = MediaQuery.sizeOf(context);
+    final split = size.width - left - right - inset * 2 >= side + gap + 480;
+    // 清晰封面露出高度：分屏时左栏较窄只露一截，单列时露四分之一屏。
+    final clearTop = split ? 120.0 : size.height * 0.26;
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 18,
-          children: [
-            _cover(drama, m),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: _enter(0, _followingHeadline(details, m, 4)),
-              ),
-            ),
-          ],
-        ),
-        if (_stats(drama, m) case final stats?)
+        _enter(0, _followingHeadline(details, m)),
+        if (_stats(drama, m, onCover: true) case final stats?)
           Padding(padding: EdgeInsets.only(top: 16), child: _enter(1, stats)),
         if (_tags(drama, m) case final tags?)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: EdgeInsets.only(top: 10),
             child: _enter(2, tags),
           ),
         Padding(
           padding: EdgeInsets.only(top: 20),
-          child: Row(
-            spacing: 12,
-            children: [
-              Expanded(child: _playButton(details, m)),
-              if (_canDownload) _downloadButton(m),
-            ],
+          child: _frostedBubble(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (drama.description.isNotEmpty)
+                  _enter(3, _description(drama, m)),
+                if (details.warning.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: _warning(details.warning, m),
+                  ),
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: drama.description.isNotEmpty ? 20 : 0,
+                  ),
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      Expanded(child: _playButton(details, m)),
+                      if (_canDownload) _downloadButton(m),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        if (drama.description.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.only(top: 20),
-            child: _enter(3, _description(drama, m)),
-          ),
-        if (details.warning.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: _warning(details.warning, m),
-          ),
       ],
     );
     final episodeList = details.episodes.isEmpty
@@ -1031,93 +1124,84 @@ class _DetailPageState extends State<DetailPage> {
               SizedBox(height: 48, child: _episodeHeader(details, m)),
               if (details.groupCount > 1)
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: EdgeInsets.only(top: 6),
                   child: _wideGroupBar(details, m),
                 ),
               Padding(
-                padding: const EdgeInsets.only(top: 14),
+                padding: EdgeInsets.only(top: 14),
                 child: _swipeGroups(details, m),
               ),
             ],
           );
-    final episodes = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (details.seasons.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _seasonRow(details, m),
-          ),
-        FadeSwitcher(alignment: Alignment.topCenter, child: episodeList),
-      ],
+    final episodes = _frostedBubble(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+      radius: 24,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (details.seasons.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: _seasonRow(details, m),
+            ),
+          FadeSwitcher(alignment: Alignment.topCenter, child: episodeList),
+        ],
+      ),
     );
     final body = Builder(
       builder: (context) {
         if (!_DetailSplitScope.of(context)) {
           return SingleChildScrollView(
-            child: _withBackdrop(
-              drama,
-              top + 336,
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  inset + left,
-                  top + 4,
-                  inset + right,
-                  40 + bottom,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: gap,
-                  children: [info, episodes],
-                ),
-              ),
+            padding: EdgeInsets.fromLTRB(
+              inset + left,
+              clearTop,
+              inset + right,
+              40 + bottom,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: gap,
+              children: [info, episodes],
             ),
           );
         }
-        return _withBackdrop(
-          drama,
-          top + 336,
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: side + inset + left,
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    inset + left,
-                    top + 4,
-                    0,
-                    40 + bottom,
-                  ),
-                  child: info,
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: side + inset + left,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  inset + left,
+                  top + clearTop,
+                  0,
+                  40 + bottom,
                 ),
+                child: info,
               ),
-              SizedBox(width: gap),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    0,
-                    top + 4,
-                    inset + right,
-                    40 + bottom,
-                  ),
-                  child: episodes,
-                ),
+            ),
+            SizedBox(width: gap),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(0, top + 4, inset + right, 40 + bottom),
+                child: episodes,
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, 64),
-      body: LayoutBuilder(
-        builder: (context, constraints) => _DetailSplitScope(
-          split:
-              constraints.maxWidth - left - right - inset * 2 >=
-              side + gap + 480,
-          child: body,
+      body: _DetailSplitScope(
+        split: split,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _detailBackground(drama, clearTop + (split ? 262 : 198)),
+            body,
+          ],
         ),
       ),
     );
@@ -1203,7 +1287,7 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _cover(Drama drama, _Metrics m, {double? width}) => DecoratedBox(
+  Widget _cover(Drama drama, _Metrics m) => DecoratedBox(
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(m.coverRadius),
       boxShadow: const [
@@ -1215,7 +1299,7 @@ class _DetailPageState extends State<DetailPage> {
       ],
     ),
     child: SizedBox.fromSize(
-      size: width == null ? m.cover : Size(width, width * 1.5),
+      size: m.cover,
       child: DramaCover(
         drama: drama,
         radius: m.coverRadius,
@@ -1229,12 +1313,19 @@ class _DetailPageState extends State<DetailPage> {
     _Metrics m, {
     double spacing = 8,
     List<Widget> trailing = const [],
+    bool onCover = false,
   }) {
     final drama = details.drama;
+    // 标题压在清晰封面上时用白字+阴影保证可读；标题不截断，
+    // 竖屏横屏都完整显示（长标题靠页面滚动）。
+    const coverShadow = [Shadow(color: Color(0x99000000), blurRadius: 12)];
     TextStyle sub(double size) => TextStyle(
       fontSize: size,
       height: 1.5,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      color: onCover
+          ? Colors.white.withValues(alpha: 0.78)
+          : Theme.of(context).colorScheme.onSurfaceVariant,
+      shadows: onCover ? coverShadow : null,
     );
     final hasStatus =
         drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown';
@@ -1253,10 +1344,10 @@ class _DetailPageState extends State<DetailPage> {
           children: [
             Text(
               drama.title,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: m.title,
+                color: onCover ? Colors.white : null,
+                shadows: onCover ? coverShadow : null,
                 fontWeight: FontWeight.w800,
                 height: 1.3,
               ),
@@ -1265,12 +1356,7 @@ class _DetailPageState extends State<DetailPage> {
               drama.title,
               builder: (translation) => Padding(
                 padding: EdgeInsets.only(top: spacing),
-                child: Text(
-                  translation,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: sub(m.meta),
-                ),
+                child: Text(translation, style: sub(m.meta)),
               ),
             ),
           ],
@@ -1332,28 +1418,25 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _followingHeadline(DramaDetails details, _Metrics m, double top) =>
-      ConstrainedBox(
-        constraints: BoxConstraints(minHeight: m.cover.height - top),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _headline(details, m, spacing: m == _phone ? 6 : 8),
-            Padding(
-              padding: EdgeInsets.only(top: m == _phone ? 8 : 12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [..._followActions(details.drama, m)],
-              ),
+  Widget _followingHeadline(DramaDetails details, _Metrics m) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _headline(details, m, spacing: m == _phone ? 6 : 8, onCover: true),
+          Padding(
+            padding: EdgeInsets.only(top: m == _phone ? 8 : 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [..._followActions(details.drama, m)],
             ),
-          ],
-        ),
+          ),
+        ],
       );
 
-  Widget? _stats(Drama drama, _Metrics m) {
+  Widget? _stats(Drama drama, _Metrics m, {bool onCover = false}) {
     final stats = [
       if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
       if (drama.views.isNotEmpty && drama.views != '0')
@@ -1364,7 +1447,12 @@ class _DetailPageState extends State<DetailPage> {
       stats.join(' · '),
       style: TextStyle(
         fontSize: m.note,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        color: onCover
+            ? Colors.white.withValues(alpha: 0.78)
+            : Theme.of(context).colorScheme.onSurfaceVariant,
+        shadows: onCover
+            ? const [Shadow(color: Color(0x99000000), blurRadius: 10)]
+            : null,
       ),
     );
   }
@@ -1379,7 +1467,7 @@ class _DetailPageState extends State<DetailPage> {
         for (final tag in drama.tags.take(12))
           DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.surfaceContainerHighest,
+              color: colors.surfaceContainerHighest.withValues(alpha: 0.88),
               borderRadius: BorderRadius.circular(6),
             ),
             child: Padding(
@@ -1774,7 +1862,7 @@ class _DetailPageState extends State<DetailPage> {
               final low = page.floor().clamp(0, last);
               final high = (low + 1).clamp(0, last);
               return SizedBox(
-                height: lerpDouble(heightOf(low), heightOf(high), page - low),
+                height: ui.lerpDouble(heightOf(low), heightOf(high), page - low),
                 child: child,
               );
             },
@@ -2082,9 +2170,10 @@ class _EpisodeCell extends StatelessWidget {
         child: Material(
           color: current
               ? colors.primaryContainer
-              : metrics == _desktop
-              ? colors.surfaceContainerHighest
-              : colors.surfaceContainer,
+              : (metrics == _desktop
+                        ? colors.surfaceContainerHighest
+                        : colors.surfaceContainer)
+                    .withValues(alpha: 0.8),
           borderRadius: radius,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -2418,4 +2507,17 @@ class _EpisodeColumnsScope extends InheritedWidget {
   @override
   bool updateShouldNotify(_EpisodeColumnsScope oldWidget) =>
       columns != oldWidget.columns;
+}
+
+/// 只保留 [top] 以下区域的裁剪器：详情背景简介以下换模糊封面。
+class _BlurBelowClipper extends CustomClipper<Rect> {
+  const _BlurBelowClipper(this.top);
+  final double top;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(0, top.clamp(0.0, size.height), size.width, size.height);
+
+  @override
+  bool shouldReclip(_BlurBelowClipper oldClipper) => oldClipper.top != top;
 }
