@@ -221,9 +221,13 @@ func TestFilterHLSAdsRemovesLongForeignPrerollAndFixesImplicitIV(t *testing.T) {
 	if strings.Contains(filtered, "ads.example") {
 		t.Fatalf("long foreign preroll ad was not stripped:\n%s", filtered)
 	}
-	// 首个保留段原序号 108，KEY 必须带显式 IV=0x6c。
+	// 首个保留段原序号 108，KEY 必须带显式 IV=0x6c；显式 IV
+	// 对后续段生效，第二段必须重发 IV=0x6d，不能沿用首段 IV。
 	if !strings.Contains(filtered, "IV=0x0000000000000000000000000000006c") {
 		t.Fatalf("implicit IV was not pinned to original sequence:\n%s", filtered)
+	}
+	if !strings.Contains(filtered, "IV=0x0000000000000000000000000000006d") {
+		t.Fatalf("second kept segment did not get its own implicit IV:\n%s", filtered)
 	}
 	if !strings.Contains(filtered, "#EXT-X-DISCONTINUITY-SEQUENCE:1") {
 		t.Fatalf("discontinuity sequence not corrected:\n%s", filtered)

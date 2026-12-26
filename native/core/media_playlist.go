@@ -415,11 +415,16 @@ func FilterHLSAds(body, base string) string {
 		}
 		for _, segment := range block.segments {
 			// 序号因删段前移时，隐式 IV 的 KEY 要补原序号的显式 IV；
-			// 前移量变化（又删了一段广告）时要重新发一次。
+			// 显式 IV 对后续所有段生效而原隐式 IV 逐段递增，所以
+			// 前移的隐式 IV 段每段都要重发带本段 IV 的 KEY。
 			shift := segment.index - keptIndex
 			shifted := shift != 0
+			implicitShifted := shifted && segment.effectiveKey != "" &&
+				hlsKeyWithImplicitIV(segment.effectiveKey,
+					mediaSequence+int64(segment.index)) != segment.effectiveKey
 			if !segment.hasKey &&
-				(segment.effectiveKey != emittedKey || shift != emittedShift) {
+				(segment.effectiveKey != emittedKey || shift != emittedShift ||
+					implicitShifted) {
 				if segment.effectiveKey != "" {
 					keyLine := segment.effectiveKey
 					if shifted {

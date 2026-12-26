@@ -154,9 +154,8 @@ func convertSourcePackagesDetailed(raw []byte, origin, manualName string) ([]con
 	if bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
 		return nil, errors.New("安装包不是有效的 zip 文件")
 	}
-	if !utf8.Valid(raw) {
-		return nil, errors.New("源文件不是 UTF-8 编码，无法转换安装，请先转码为 UTF-8")
-	}
+	// PY 源允许 GBK 等非 UTF-8 编码（detectPythonSource 保留
+	// 原始字节交 Python 侧解码），UTF-8 校验只拦其余源类型。
 	if isPythonSource(text, origin) {
 		manifest, code, ok, err := convertPythonSourceNamedExt(raw, "", manualName)
 		if err != nil {
@@ -170,6 +169,9 @@ func convertSourcePackagesDetailed(raw []byte, origin, manualName string) ([]con
 			return []convertedEntry{{pkg: pkg}}, nil
 		}
 		return nil, errors.New("Python 源识别失败：未找到 class Spider")
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("源文件不是 UTF-8 编码，无法转换安装，请先转码为 UTF-8")
 	}
 	if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
 		if converted, err := convertJSONSourceDetailed(text, origin, manualName); err == nil {

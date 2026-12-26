@@ -44,7 +44,9 @@ import (
 // 识别改写；源自己硬编码 9978 地址（草莓视频即如此）同样识别。
 
 const (
-	pyLocalProxyMaxSessions = 1024
+	// 上限须覆盖长 VOD 的全部分片（2 小时/2 秒一片约 3600 个），
+	// 否则改写列表时就会把靠前分片的 token 淘汰掉、播放 410。
+	pyLocalProxyMaxSessions = 16384
 	pyLocalProxyTTL         = 24 * time.Hour
 	// localProxy 单次返回上限（分片经代理时一片通常几 MB）。
 	pyLocalProxyMaxBody = 64 << 20
@@ -56,15 +58,41 @@ type pyLocalProxySession struct {
 	extend   string
 	params   map[string]string
 	created  time.Time
+	key      string
 }
 
 type pyLocalProxyServer struct {
 	mu       sync.Mutex
 	origin   string
 	sessions map[string]*pyLocalProxySession
+	byKey    map[string]string
 }
 
-var pyLocalProxy = &pyLocalProxyServer{sessions: map[string]*pyLocalProxySession{}}
+var pyLocalProxy = &pyLocalProxyServer{
+	sessions: map[string]*pyLocalProxySession{},
+	byKey:    map[string]string{},
+}
+
+// pyLocalProxySessionKey 同一源同一参数的重复登记（列表刷新
+// 会把同一批分片再登记一遍）复用已有 token，不加速淘汰。
+func pyLocalProxySessionKey(session *pyLocalProxySession) string {
+	keys := make([]string, 0, len(session.params))
+	for key := range session.params {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var builder strings.Builder
+	builder.WriteString(session.moduleID)
+	builder.WriteByte(0)
+	builder.WriteString(session.extend)
+	for _, key := range keys {
+		builder.WriteByte(0)
+		builder.WriteString(key)
+		builder.WriteByte('=')
+		builder.WriteString(session.params[key])
+	}
+	return builder.String()
+}
 
 // parsePyLocalProxyURL 判断播放地址是否为 TVBox localProxy 形态，
 // 是则返回要传给源 localProxy(params) 的参数表。
@@ -160,9 +188,20 @@ func (server *pyLocalProxyServer) register(session *pyLocalProxySession) (string
 		go func() { _ = httpServer.Serve(listener) }()
 	}
 	now := time.Now()
+	session.key = pyLocalProxySessionKey(session)
+	if token, found := server.byKey[session.key]; found {
+		if old := server.sessions[token]; old != nil &&
+			now.Sub(old.created) <= pyLocalProxyTTL {
+			old.created = now
+			return server.origin + "/pyproxy/" + token +
+				pyLocalProxyExtension(old.params), nil
+		}
+		delete(server.byKey, session.key)
+	}
 	for token, old := range server.sessions {
 		if now.Sub(old.created) > pyLocalProxyTTL {
 			delete(server.sessions, token)
+			delete(server.byKey, old.key)
 		}
 	}
 	if len(server.sessions) >= pyLocalProxyMaxSessions {
@@ -174,6 +213,7 @@ func (server *pyLocalProxyServer) register(session *pyLocalProxySession) (string
 			return server.sessions[tokens[i]].created.Before(server.sessions[tokens[j]].created)
 		})
 		for _, token := range tokens[:len(server.sessions)-pyLocalProxyMaxSessions+1] {
+			delete(server.byKey, server.sessions[token].key)
 			delete(server.sessions, token)
 		}
 	}
@@ -184,6 +224,7 @@ func (server *pyLocalProxyServer) register(session *pyLocalProxySession) (string
 	token := hex.EncodeToString(tokenBytes)
 	session.created = now
 	server.sessions[token] = session
+	server.byKey[session.key] = token
 	return server.origin + "/pyproxy/" + token + pyLocalProxyExtension(session.params), nil
 }
 
@@ -263,6 +304,9 @@ func (server *pyLocalProxyServer) serve(writer http.ResponseWriter, request *htt
 	token := strings.TrimSuffix(name, path.Ext(name))
 	server.mu.Lock()
 	session := server.sessions[token]
+	if session != nil {
+		session.created = time.Now()
+	}
 	server.mu.Unlock()
 	if session == nil {
 		http.Error(writer, "PY 本地代理会话已过期，请重新打开播放", http.StatusGone)

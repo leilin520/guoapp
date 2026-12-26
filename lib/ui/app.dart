@@ -353,7 +353,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       bottomSheetTheme: theme.bottomSheetTheme.copyWith(
         backgroundColor: glass(colors.surfaceContainerLow, 0.72, 0.72),
       ),
-      menuTheme: theme.menuTheme.copyWith(
+      // MenuThemeData 没有 copyWith，直接新建（只覆盖 style）。
+      menuTheme: MenuThemeData(
         style: theme.menuTheme.style?.copyWith(
           backgroundColor: WidgetStatePropertyAll(
             glass(colors.navBar, 0.78, 0.78),

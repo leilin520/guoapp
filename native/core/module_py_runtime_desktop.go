@@ -284,10 +284,12 @@ func (process *pyProcess) call(ctx context.Context, code []byte, request pyCallR
 		if err := json.Unmarshal(result.line, &response); err != nil {
 			return nil, process.deadError("响应不是有效 JSON")
 		}
-		process.loaded = true
 		if !response.OK {
+			// 加载失败时不置 loaded：下次调用重带 code 重试，
+			// 否则 bootstrap 里没有该源，后续永远报「尚未加载」。
 			return nil, &pySourceError{message: pyFriendlyError(request.Method, response.Error)}
 		}
+		process.loaded = true
 		if len(response.Result) == 0 {
 			response.Result = json.RawMessage("{}")
 		}
