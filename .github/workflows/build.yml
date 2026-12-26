@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: yingguo-build-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   GOPROXY: https://proxy.golang.org,direct
   GOSUMDB: sum.golang.org
@@ -116,12 +120,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   ios:
-    runs-on: xcode-27
-    timeout-minutes: 60
+    runs-on: macos-26
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yingguo
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/CocoaPods
+          key: ios-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_ios.py') }}
+          restore-keys: ios-
       - *setup-python
       - *setup-go
       - *setup-flutter
