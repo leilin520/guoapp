@@ -800,7 +800,6 @@ const englishTexts = <String, String>{
   '胶片齿孔': 'Film strip',
   '银幕弧光': 'Screen arc',
   '笔触几何': 'Brush geometry',
-  '当前：{0}': 'Current: {0}',
   '桌面图标切换失败：{0}': 'Could not switch app icon: {0}',
   'macOS 切换的是 Dock 图标，Finder 里仍是默认款':
       'On macOS this changes the Dock icon; Finder keeps the default',
