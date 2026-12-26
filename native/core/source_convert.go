@@ -114,7 +114,7 @@ func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte
 		return nil, errors.New("Python 源识别失败：未找到 class Spider")
 	}
 	if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
-		if converted, err := convertJSONSource(text, origin); err == nil {
+		if converted, err := convertJSONSource(text, origin, manualName); err == nil {
 			return converted, nil
 		} else if !looksLikeJSSource(text) {
 			return nil, err
@@ -775,7 +775,7 @@ func convertBareCMSText(text string) ([][]byte, error) {
 	return packages, nil
 }
 
-func convertJSONSource(text, origin string) ([][]byte, error) {
+func convertJSONSource(text, origin, manualName string) ([][]byte, error) {
 	var decoded any
 	if err := json.Unmarshal([]byte(cleanTolerantJSON(text)), &decoded); err != nil {
 		return nil, fmt.Errorf("JSON 配置无法解析：%w", err)
