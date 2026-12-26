@@ -68,6 +68,9 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 	bytesOf, bytesValue := instance.bytesOf, instance.bytesValue
 	return map[string]any{
 		"retries":  func() int { return p.host.Retries() },
+		"pyCall": func(request string) (string, error) {
+			return pyHostCall(instance.ctx, p.module.manifest.ID, request)
+		},
 		"maxPages": func() int { return p.host.MaxPages() },
 		"reserve": func(request jsReserveRequest) uint64 {
 			if _, err := p.allowedAddress(request.URL); err != nil {

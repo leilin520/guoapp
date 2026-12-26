@@ -134,6 +134,20 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		return nativeModuleInfo{}, err
 	}
 	module, err := unpackModule(raw)
+	if err != nil && indexed == "" && !bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
+		// 非 zip 输入尝试转换安装：JS 爬虫源、DRpy 规则、MacCMS
+		// 配置/接口、TVBox 订阅 JSON（见 source_convert.go）。
+		origin := file
+		if address != "" {
+			origin = address
+		}
+		converted, convertErr := convertSourcePackage(raw, origin)
+		if convertErr != nil {
+			return nativeModuleInfo{}, convertErr
+		}
+		raw = converted
+		module, err = unpackModule(raw)
+	}
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}

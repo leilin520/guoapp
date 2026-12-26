@@ -196,7 +196,9 @@ class AppearanceSettings extends StatelessWidget {
           onChanged: (value) =>
               saveSetting(context, () => store.setExploreBanner(value)),
         ),
-        if (AppScope.formFactorOf(context) == FormFactor.window)
+        // macOS 固定左侧竖栏，不再提供开关；其余桌面窗口保留选择。
+        if (AppScope.formFactorOf(context) == FormFactor.window &&
+            !macOSPlatform)
           SwitchTile(
             title: tr('窗口使用侧栏导航'),
             value: store.desktopSidebar,
@@ -221,10 +223,15 @@ class AppearanceSettings extends StatelessWidget {
           ),
       ],
     );
-    final dock = AppScope.formFactorOf(context) == FormFactor.phone
+    final form = AppScope.formFactorOf(context);
+    // 移动端（含平板）底部胶囊气泡可调材质/不透明度；桌面窄窗口的
+    // 手机模式同样有底栏。电视模式没有底栏。
+    final dock =
+        (mobilePlatform || (form == FormFactor.phone && !macOSPlatform)) &&
+            form != FormFactor.television
         ? _DockSection(store: store)
         : null;
-    final header = AppScope.formFactorOf(context) == FormFactor.phone
+    final header = form == FormFactor.phone
         ? _HeaderSection(store: store)
         : null;
     return LayoutBuilder(
@@ -412,6 +419,16 @@ class _DockSectionState extends State<_DockSection> {
     );
 
     const gap = 8.0;
+    // 移动端胶囊气泡只有毛玻璃材质：磨砂 / 液态玻璃，不提供纯色。
+    if (mobilePlatform) {
+      return Row(
+        children: [
+          Expanded(child: option(DockMaterial.frosted, tr('磨砂'))),
+          const SizedBox(width: gap),
+          Expanded(child: option(DockMaterial.liquidGlass, tr('液态玻璃'))),
+        ],
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) => TweenAnimationBuilder<double>(
         tween: Tween(end: floating ? 1.0 : 0.0),
@@ -451,7 +468,10 @@ class _DockSectionState extends State<_DockSection> {
 
   @override
   Widget build(BuildContext context) {
-    final prefs = widget.store.dockPreferences;
+    // 移动端预览与实际一致：固定悬浮毛玻璃胶囊，保存时顺带把存的
+    // 传统/纯色偏好迁移成胶囊形态。
+    final stored = widget.store.dockPreferences;
+    final prefs = mobilePlatform ? capsuleDockPreferences(stored) : stored;
     final previewPrefs = _draftOpacity == null
         ? prefs
         : prefs.withOpacity(_draftOpacity!);
@@ -492,30 +512,34 @@ class _DockSectionState extends State<_DockSection> {
             onSelected: (index) => setState(() => _previewIndex = index),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Row(
-            spacing: 10,
-            children: [
-              Expanded(
-                child: _Choice(
-                  label: tr('悬浮'),
-                  selected: prefs.style == DockStyle.floating,
-                  onTap: () => _save(prefs.copyWith(style: DockStyle.floating)),
-                  preview: const _DockStylePreview(DockStyle.floating),
+        // 移动端固定悬浮胶囊，不提供传统全宽底栏选择。
+        if (!mobilePlatform)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Row(
+              spacing: 10,
+              children: [
+                Expanded(
+                  child: _Choice(
+                    label: tr('悬浮'),
+                    selected: prefs.style == DockStyle.floating,
+                    onTap: () =>
+                        _save(prefs.copyWith(style: DockStyle.floating)),
+                    preview: const _DockStylePreview(DockStyle.floating),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: _Choice(
-                  label: tr('传统'),
-                  selected: prefs.style == DockStyle.classic,
-                  onTap: () => _save(prefs.copyWith(style: DockStyle.classic)),
-                  preview: const _DockStylePreview(DockStyle.classic),
+                Expanded(
+                  child: _Choice(
+                    label: tr('传统'),
+                    selected: prefs.style == DockStyle.classic,
+                    onTap: () =>
+                        _save(prefs.copyWith(style: DockStyle.classic)),
+                    preview: const _DockStylePreview(DockStyle.classic),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
           child: _materials(prefs),

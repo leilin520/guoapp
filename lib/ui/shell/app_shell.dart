@@ -51,8 +51,13 @@ enum AppTab {
 Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
     Navigator.of(
       context,
+      // macOS 左侧竖栏常驻，详情页开在右侧内容区；移动端底部胶囊气泡
+      // 不盖详情页，详情走根导航全屏打开（平板同理）。
       rootNavigator: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone || FormFactor.television => true,
+        FormFactor.television => true,
+        _ when macOSPlatform => false,
+        _ when mobilePlatform => true,
+        FormFactor.phone => true,
         FormFactor.pad || FormFactor.window => false,
       },
     ).push(MaterialPageRoute<T>(builder: builder));
@@ -432,6 +437,7 @@ class AppShellState extends State<AppShell>
     final foreground = ModalRoute.isCurrentOf(context) ?? true;
     final pages = ShellForeground(foreground: foreground, child: stack);
     final covered = _navigator?.canPop() ?? false;
+    final form = AppScope.formFactorOf(context);
     return PopScope(
       canPop:
           _exitWindow != null &&
@@ -441,42 +447,15 @@ class AppShellState extends State<AppShell>
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone => () {
-          final dockPrefs = widget.store.dockPreferences;
-          return ShellBars(
-            hidden: _bars,
-            child: Scaffold(
-              extendBody: true,
-              body: NotificationListener<ScrollNotification>(
-                onNotification: foreground && !covered ? _scrolled : null,
-                child: pages,
-              ),
-              bottomNavigationBar: _PhoneBottomBar(
-                foreground: foreground,
-                covered: covered,
-                store: widget.store,
-                preferences: dockPrefs,
-                dockBuilder: (bottomInset) => NavigationDock(
-                  translation: dockPrefs.autoHide ? _bars : null,
-                  preferences: dockPrefs,
-                  bottomInset: bottomInset,
-                  selectedIndex: tabs.indexOf(_tab),
-                  onSelected: (index) => _tap(tabs[index]),
-                  destinations: [
-                    for (final tab in tabs)
-                      NavigationDestination(
-                        key: ValueKey('nav-${tab.name}'),
-                        icon: _badged(tab, Icon(tab.icon)),
-                        selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
-                        label: tab.label,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }(),
+      // 导航形态先按平台定（电视模式除外）：macOS 左侧竖栏、移动端
+      // 底部胶囊气泡；其余平台（Windows/Linux）保持原有界面模式逻辑。
+      child: switch (form) {
+        _ when macOSPlatform && form != FormFactor.television =>
+          _wide(pages, forceExpanded: true),
+        _ when mobilePlatform && form != FormFactor.television =>
+          _phone(pages, foreground: foreground, covered: covered),
+        FormFactor.phone =>
+          _phone(pages, foreground: foreground, covered: covered),
         FormFactor.window when !widget.store.desktopSidebar => _desktop(pages),
         FormFactor.pad || FormFactor.window => _wide(pages),
         FormFactor.television => Scaffold(
@@ -520,6 +499,52 @@ class AppShellState extends State<AppShell>
           ),
         ),
       },
+    );
+  }
+
+  /// 底部导航：移动端（IPA/APK，含平板）固定浮动毛玻璃胶囊气泡；
+  /// 桌面窄窗口的手机模式仍按用户存的底栏偏好。extendBody 让内容
+  /// 滚到胶囊下方透出毛玻璃，Scaffold 注入的底部 padding 给各页
+  /// 列表留白，末尾内容不会被胶囊遮住。
+  Widget _phone(
+    Widget pages, {
+    required bool foreground,
+    required bool covered,
+  }) {
+    final tabs = _tabs;
+    final stored = widget.store.dockPreferences;
+    final dockPrefs = mobilePlatform ? capsuleDockPreferences(stored) : stored;
+    return ShellBars(
+      hidden: _bars,
+      child: Scaffold(
+        extendBody: true,
+        body: NotificationListener<ScrollNotification>(
+          onNotification: foreground && !covered ? _scrolled : null,
+          child: pages,
+        ),
+        bottomNavigationBar: _PhoneBottomBar(
+          foreground: foreground,
+          covered: covered,
+          store: widget.store,
+          preferences: dockPrefs,
+          dockBuilder: (bottomInset) => NavigationDock(
+            translation: dockPrefs.autoHide ? _bars : null,
+            preferences: dockPrefs,
+            bottomInset: bottomInset,
+            selectedIndex: tabs.indexOf(_tab),
+            onSelected: (index) => _tap(tabs[index]),
+            destinations: [
+              for (final tab in tabs)
+                NavigationDestination(
+                  key: ValueKey('nav-${tab.name}'),
+                  icon: _badged(tab, Icon(tab.icon)),
+                  selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
+                  label: tab.label,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -650,9 +675,12 @@ class AppShellState extends State<AppShell>
     );
   }
 
-  Widget _wide(Widget pages) {
+  /// 左侧竖排导航栏 + 右侧内容区。macOS（DMG）forceExpanded：侧栏
+  /// 始终展开显示图标+文字、不可收起成纯图标；平板/桌面窗口仍按
+  /// 原有展开偏好与宽度判断。
+  Widget _wide(Widget pages, {bool forceExpanded = false}) {
     final roomy = AppScope.roomyOf(context);
-    final expanded = roomy && widget.store.sideBarExpanded;
+    final expanded = forceExpanded || (roomy && widget.store.sideBarExpanded);
     final bodyContent = Column(
       children: [
         Expanded(child: pages),
@@ -661,7 +689,9 @@ class AppShellState extends State<AppShell>
     );
     final inset = MediaQuery.paddingOf(context).left;
     final animate =
-        roomy && PageAnimationScope.of(context) != PageAnimation.none;
+        !forceExpanded &&
+        roomy &&
+        PageAnimationScope.of(context) != PageAnimation.none;
     return Scaffold(
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -720,7 +750,7 @@ class AppShellState extends State<AppShell>
                       progress: progress,
                       badged: _badged,
                       onSelect: _tap,
-                      onToggle: roomy
+                      onToggle: roomy && !forceExpanded
                           ? () => widget.store.setSideBarExpanded(!expanded)
                           : null,
                     ),

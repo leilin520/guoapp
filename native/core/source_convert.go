@@ -1,0 +1,2452 @@
+package core
+
+// JS/CMS 源转换安装：把非 zip 的手动安装输入（JS 爬虫源、DRpy 规则、
+// MacCMS 配置/接口、TVBox 订阅 JSON）转换成标准 guo 模块 zip，
+// 再走原有 prepare/install 流程（确认弹窗、动态域名警告、覆盖安装）。
+//
+// 安全边界：转换模块一律 api 2 + dynamicHosts script 模式（最多 8 个、
+// 含子域名、允许 HTTP），运行时请求前由 wrapper 注册域名，宿主仍做
+// 公网域名校验与公网 IP 直连校验；源码里提取的静态 hosts 会排除
+// 私网/回环/保留后缀，安装确认弹窗会展示静态域名与动态域名警告。
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/dop251/goja"
+	"golang.org/x/net/publicsuffix"
+)
+
+const (
+	convertedKindSpider = "spider"
+	convertedKindRule   = "rule"
+	convertedKindCMS    = "cms"
+	convertedKindNative = "native"
+)
+
+type convertedSourceConfig struct {
+	Kind        string            `json:"kind"`
+	Name        string            `json:"name"`
+	API         string            `json:"api,omitempty"`
+	BaseURL     string            `json:"baseURL,omitempty"`
+	Source      string            `json:"source,omitempty"`
+	Ext         string            `json:"ext,omitempty"`
+	StaticHosts []string          `json:"staticHosts"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Categories  []Category        `json:"categories,omitempty"`
+}
+
+type convertedManifest struct {
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Version           string              `json:"version"`
+	Description       string              `json:"description"`
+	Runtime           string              `json:"runtime"`
+	API               int                 `json:"api"`
+	Adult             bool                `json:"adult"`
+	Hosts             []string            `json:"hosts"`
+	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities      []string            `json:"capabilities"`
+	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
+}
+
+// convertSourcePackage 把非 zip 输入转换成模块 zip。origin 是本地文件路径
+// 或下载地址，仅用于名称提取与裸 CMS 接口识别。
+func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
+	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
+	if text == "" {
+		return nil, errors.New("文件为空，无法转换安装")
+	}
+	if bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
+		return nil, errors.New("安装包不是有效的 zip 文件")
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("源文件不是 UTF-8 编码，无法转换安装，请先转码为 UTF-8")
+	}
+	if isPythonSource(text, origin) {
+		manifest, code, ok, err := convertPythonSource(raw)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return zipModulePackage(manifest, code)
+		}
+		return nil, errors.New("Python 源识别失败：未找到 class Spider")
+	}
+	if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
+		if converted, err := convertJSONSource(text, origin); err == nil {
+			return converted, nil
+		} else if !looksLikeJSSource(text) {
+			return nil, err
+		}
+	}
+	if converted, err := convertBareCMSText(text); err == nil {
+		return converted, nil
+	}
+	if strings.HasPrefix(text, "<") {
+		if isHTTPOrigin(origin) {
+			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+		}
+		return nil, errors.New("这是接口返回的 XML/HTML，不是源配置；请直接填 CMS 接口地址，或导入 .js 源 / CMS 配置 JSON")
+	}
+	if looksLikeJSSource(text) || hasSourceExtension(origin, ".js") {
+		return convertJSSource(text, origin)
+	}
+	return nil, errors.New("无法识别的源格式：支持 .zip 模块包、JS 爬虫源（var spider）、DRpy 规则（var rule，js: 子集）、MacCMS 配置/接口、Python 源与 TVBox 订阅 JSON")
+}
+
+func isHTTPOrigin(origin string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(origin))
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
+func hasSourceExtension(origin, extension string) bool {
+	name := origin
+	if parsed, err := url.Parse(origin); err == nil && parsed.Path != "" {
+		name = parsed.Path
+	}
+	return strings.HasSuffix(strings.ToLower(name), extension)
+}
+
+var pythonSourcePattern = regexp.MustCompile(`(?m)^\s*(from\s+base\.spider\s+import|class\s+Spider\b|def\s+(homeContent|categoryContent|detailContent|playerContent|searchContent)\s*\()`)
+
+func isPythonSource(text, origin string) bool {
+	return hasSourceExtension(origin, ".py") || pythonSourcePattern.MatchString(text)
+}
+
+var jsSourcePattern = regexp.MustCompile(`(?m)(var\s+spider\s*=|var\s+rule\s*=|module\.exports\s*=|exports\.(home|category|detail|search|play)\s*=|function\s+(homeContent|categoryContent)\s*\()`)
+
+func looksLikeJSSource(text string) bool {
+	return jsSourcePattern.MatchString(text)
+}
+
+// ---- 模块包生成 ----
+
+func buildConvertedModule(kind, name, description, seed string, search bool, config convertedSourceConfig) ([]byte, error) {
+	name = cleanSourceName(name)
+	if name == "" {
+		name = "转换源"
+	}
+	config.Name = name
+	if config.StaticHosts == nil {
+		config.StaticHosts = []string{}
+	}
+	configJSON, err := json.Marshal(config)
+	if err != nil {
+		return nil, err
+	}
+	code := strings.Replace(convertedSourceWrapper, "__CONFIG_JSON__", string(configJSON), 1)
+	if len(code) > moduleEntryBytes {
+		return nil, fmt.Errorf("转换后的 %s 超过 %d MB，源文件过大", moduleEntry, moduleEntryBytes>>20)
+	}
+	httpsOnly := false
+	capabilities := []string{}
+	if search {
+		capabilities = append(capabilities, "search")
+	}
+	manifest := convertedManifest{
+		ID:                convertedModuleID(kind, name, seed),
+		Name:              name,
+		Version:           "1.0.0",
+		Description:       description,
+		Runtime:           moduleRuntimeJS,
+		API:               2,
+		Adult:             looksAdultName(name),
+		Hosts:             config.StaticHosts,
+		DynamicHosts:      &ModuleDynamicHosts{Mode: dynamicHostModeScript, Max: dynamicHostsMaxLimit, HTTPSOnly: &httpsOnly, IncludeSubdomains: true},
+		Capabilities:      capabilities,
+		AllowEmptyCatalog: true,
+	}
+	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := parseModule(manifestJSON, []byte(code)); err != nil {
+		return nil, fmt.Errorf("转换生成的模块无效：%w", err)
+	}
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{moduleManifest, manifestJSON},
+		{moduleEntry, []byte(code)},
+	} {
+		writer, err := archive.Create(file.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := writer.Write(file.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := archive.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+func zipModulePackage(manifest, code []byte) ([]byte, error) {
+	if _, err := parseModule(manifest, code); err != nil {
+		return nil, fmt.Errorf("转换生成的模块无效：%w", err)
+	}
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{moduleManifest, manifest}, {moduleEntry, code}} {
+		writer, err := archive.Create(file.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := writer.Write(file.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := archive.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+func convertedModuleID(kind, name, seed string) string {
+	prefix := "js-"
+	switch kind {
+	case convertedKindRule:
+		prefix = "rule-"
+	case convertedKindCMS:
+		prefix = "cms-"
+	}
+	sum := sha256.Sum256([]byte(kind + "\n" + name + "\n" + seed))
+	hash := hex.EncodeToString(sum[:])[:10]
+	slug := asciiSlug(name)
+	if slug != "" {
+		return prefix + slug + "-" + hash
+	}
+	return prefix + hash
+}
+
+func asciiSlug(name string) string {
+	var builder strings.Builder
+	lastDash := true
+	for _, char := range strings.ToLower(name) {
+		if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') {
+			builder.WriteRune(char)
+			lastDash = false
+		} else if !lastDash {
+			builder.WriteByte('-')
+			lastDash = true
+		}
+		if builder.Len() >= 12 {
+			break
+		}
+	}
+	return strings.Trim(builder.String(), "-")
+}
+
+func looksAdultName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, keyword := range []string{"成人", "福利", "伦理", "情色", "18禁", "adult", "porn"} {
+		if strings.Contains(lower, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanSourceName(name string) string {
+	name = strings.TrimSpace(name)
+	name = strings.TrimLeftFunc(name, func(char rune) bool {
+		return !unicode.IsLetter(char) && !unicode.IsDigit(char)
+	})
+	name = strings.Join(strings.Fields(name), " ")
+	runes := []rune(name)
+	if len(runes) > 40 {
+		name = strings.TrimSpace(string(runes[:40]))
+	}
+	return name
+}
+
+// ---- JS 爬虫 / DRpy 规则转换 ----
+
+var (
+	ruleVarPattern     = regexp.MustCompile(`(?m)(var|let|const)\s+rule\s*=`)
+	spiderVarPattern   = regexp.MustCompile(`(?m)(var|let|const)?\s*spider\s*=\s*\{`)
+	exportsFuncPattern = regexp.MustCompile(`(?m)((home|category|detail)\s*[:=]\s*(function|\()|^\s*(async\s+)?(home|category|detail)\s*\([^)]*\)\s*\{)`)
+	nativeFuncPattern  = regexp.MustCompile(`(?m)((categories|catalogPage)\s*[:=]\s*(function|\()|^\s*(categories|catalogPage)\s*\([^)]*\)\s*\{)`)
+	ruleFieldPattern   = regexp.MustCompile(`(?m)(host|searchUrl|一级|二级)\s*:`)
+	searchFuncPattern  = regexp.MustCompile(`(?m)(search\s*[:=]\s*(function|\()|^\s*(async\s+)?search\s*\([^)]*\)\s*\{|searchable\s*:\s*[12])`)
+	esModulePattern    = regexp.MustCompile(`(?m)^\s*(import\s+[\w{'"]|export\s+(default|const|let|var|function|class|\{))`)
+	baseURLPattern     = regexp.MustCompile(`(?i)(?:HOST|host|baseUrl|baseURL|apiUrl|API)\s*[:=]\s*['"](https?://[^'"]+)['"]`)
+)
+
+func convertJSSource(source, origin string) ([]byte, error) {
+	if esModulePattern.MatchString(source) {
+		return nil, errors.New("ES module 语法的 JS 源暂不支持转换安装，请改用 var spider / var rule / module.exports 形态")
+	}
+	if _, err := goja.Compile("converted-source", "(function(module, exports) {\n"+source+"\n})", true); err != nil {
+		return nil, fmt.Errorf("JS 源语法无法解析：%w", err)
+	}
+	hasRuleVar := ruleVarPattern.MatchString(source)
+	hasSpiderVar := spiderVarPattern.MatchString(source)
+	hasRuleFields := ruleFieldPattern.MatchString(source)
+	hasExportsFuncs := exportsFuncPattern.MatchString(source)
+	kind := convertedKindSpider
+	description := "由 JS 爬虫源转换安装（原源码内嵌，request/pdfa/CryptoJS 子集桥接）；运行时可通过动态域名访问发现的公网域名。"
+	switch {
+	case nativeFuncPattern.MatchString(source) && !hasSpiderVar && !hasRuleVar:
+		kind = convertedKindNative
+		description = "由 guo 模块 main.js 转换安装（原源码内嵌）；运行时可通过动态域名访问发现的公网域名。"
+	case hasRuleVar && hasRuleFields && !hasSpiderVar:
+		kind = convertedKindRule
+	case !hasSpiderVar && !hasExportsFuncs && hasRuleFields:
+		kind = convertedKindRule
+	case !hasSpiderVar && !hasExportsFuncs && !hasRuleFields:
+		return nil, errors.New("未识别到 spider / rule / module.exports 源结构，无法转换")
+	}
+	if kind == convertedKindRule {
+		description = "由 DRpy 规则转换安装（支持 js: 代码与函数式子集，经典选择器规则不支持）；运行时可通过动态域名访问发现的公网域名。"
+		if err := validateRuleStages(source); err != nil {
+			return nil, err
+		}
+	}
+	name := extractJSName(source, origin, kind)
+	baseURL := extractBaseURL(source)
+	seed := baseURL
+	if seed == "" {
+		seed = firstExtractedHost(source)
+	}
+	search := searchFuncPattern.MatchString(source)
+	if kind == convertedKindRule && regexp.MustCompile(`searchable\s*:\s*0`).MatchString(source) {
+		search = false
+	}
+	if kind == convertedKindRule && !strings.Contains(source, "searchUrl") {
+		search = false
+	}
+	config := convertedSourceConfig{
+		Kind:        kind,
+		BaseURL:     baseURL,
+		Source:      source,
+		StaticHosts: extractSourceHosts(source),
+	}
+	return buildConvertedModule(kind, name, description, seed, search, config)
+}
+
+// validateRuleStages 在转换时拒绝纯经典选择器规则；混合规则（部分 js:、
+// 部分选择器）放行，运行时在对应阶段给出明确报错。
+func validateRuleStages(source string) error {
+	stages := []string{"一级", "二级", "搜索", "推荐", "lazy"}
+	present := 0
+	supported := 0
+	for _, stage := range stages {
+		switch ruleStageKind(source, stage) {
+		case "missing":
+		case "js", "function", "star":
+			present++
+			supported++
+		default:
+			present++
+		}
+	}
+	if present == 0 {
+		return errors.New("DRpy 规则缺少一级/二级等字段，无法转换")
+	}
+	if supported == 0 {
+		return errors.New("经典 DRpy 选择器规则暂不支持：只支持一级/二级/搜索/lazy 为 js: 代码或函数的规则")
+	}
+	return nil
+}
+
+func ruleStageKind(source, stage string) string {
+	pattern := regexp.MustCompile(`(?m)(?:^|[,{\n])\s*['"]?` + regexp.QuoteMeta(stage) + `['"]?\s*:\s*`)
+	location := pattern.FindStringIndex(source)
+	if location == nil {
+		return "missing"
+	}
+	rest := strings.TrimSpace(source[location[1]:])
+	switch {
+	case strings.HasPrefix(rest, "function"), strings.HasPrefix(rest, "("):
+		return "function"
+	case strings.HasPrefix(rest, "{"):
+		return "object"
+	case strings.HasPrefix(rest, "'"), strings.HasPrefix(rest, `"`), strings.HasPrefix(rest, "`"):
+		value := strings.TrimSpace(rest[1:])
+		if strings.HasPrefix(value, "js:") {
+			return "js"
+		}
+		if strings.HasPrefix(value, "*") {
+			return "star"
+		}
+		if value == "" || strings.HasPrefix(value, "'") || strings.HasPrefix(value, `"`) {
+			return "missing"
+		}
+		return "classic"
+	default:
+		return "classic"
+	}
+}
+
+func extractBaseURL(source string) string {
+	match := baseURLPattern.FindStringSubmatch(source)
+	if match == nil {
+		return ""
+	}
+	parsed, err := url.Parse(match[1])
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func firstExtractedHost(source string) string {
+	hosts := extractSourceHosts(source)
+	if len(hosts) == 0 {
+		return ""
+	}
+	return hosts[0]
+}
+
+var (
+	sourceURLPattern  = regexp.MustCompile(`(?i)https?://([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?(?:[/?#"'\\\s<>]|$)`)
+	protocolRelative  = regexp.MustCompile(`["']//([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?:[/?#"'\\]|$)`)
+	reservedHostTLDs  = map[string]bool{"localhost": true, "local": true, "internal": true, "intranet": true, "corp": true, "home": true, "lan": true, "arpa": true, "invalid": true, "test": true, "example": true}
+	filteredHostNames = map[string]bool{"example.com": true, "example.net": true, "example.org": true, "www.w3.org": true, "w3.org": true}
+)
+
+func extractSourceHosts(source string) []string {
+	normalized := strings.ReplaceAll(source, `\/`, "/")
+	counts := map[string]int{}
+	for _, pattern := range []*regexp.Regexp{sourceURLPattern, protocolRelative} {
+		for _, match := range pattern.FindAllStringSubmatch(normalized, -1) {
+			host := strings.ToLower(strings.TrimSuffix(match[1], "."))
+			if validStaticHost(host) {
+				counts[host]++
+			}
+		}
+	}
+	hosts := make([]string, 0, len(counts))
+	for host := range counts {
+		hosts = append(hosts, host)
+	}
+	sort.Slice(hosts, func(i, j int) bool {
+		if counts[hosts[i]] != counts[hosts[j]] {
+			return counts[hosts[i]] > counts[hosts[j]]
+		}
+		return hosts[i] < hosts[j]
+	})
+	if len(hosts) > 24 {
+		hosts = hosts[:24]
+	}
+	// 同一注册域名下出现多个子域名时补 *.域名，覆盖线路轮换；精确域名保留。
+	subdomains := map[string]map[string]bool{}
+	for _, host := range hosts {
+		if _, err := netip.ParseAddr(host); err == nil {
+			continue
+		}
+		etld1, err := publicsuffix.EffectiveTLDPlusOne(host)
+		if err != nil || etld1 == host {
+			continue
+		}
+		if subdomains[etld1] == nil {
+			subdomains[etld1] = map[string]bool{}
+		}
+		subdomains[etld1][host] = true
+	}
+	result := append([]string{}, hosts...)
+	for etld1, set := range subdomains {
+		if len(set) >= 2 && len(result) < 32 {
+			result = append(result, "*."+etld1)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
+
+func validStaticHost(host string) bool {
+	if host == "" || len(host) > 253 || filteredHostNames[host] {
+		return false
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		return !address.IsPrivate() && !address.IsLoopback() && !address.IsLinkLocalUnicast() &&
+			!address.IsLinkLocalMulticast() && !address.IsUnspecified() && !address.IsMulticast()
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 || reservedHostTLDs[tld] {
+		return false
+	}
+	for _, char := range tld {
+		if char < 'a' || char > 'z' {
+			return false
+		}
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, char := range label {
+			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ---- JS 源名称提取 ----
+
+var (
+	ruleTitlePattern = regexp.MustCompile(`(?m)(?:^|[,{\n])\s*['"]?title['"]?\s*:\s*['"]([^'"]{1,40})['"]`)
+	atNamePattern    = regexp.MustCompile(`(?m)@name\s+([^\n*]{1,40})`)
+)
+
+func extractJSName(source, origin, kind string) string {
+	if kind == convertedKindRule {
+		if match := ruleTitlePattern.FindStringSubmatch(source); match != nil {
+			if name := cleanSourceName(match[1]); name != "" {
+				return name
+			}
+		}
+	}
+	if match := atNamePattern.FindStringSubmatch(source); match != nil {
+		if name := cleanSourceName(match[1]); name != "" {
+			return name
+		}
+	}
+	if name := extractCommentName(source); name != "" {
+		return name
+	}
+	if name := originFileName(origin); name != "" {
+		return name
+	}
+	sum := sha256.Sum256([]byte(source))
+	return "JS源-" + strings.ToUpper(hex.EncodeToString(sum[:])[:4])
+}
+
+func extractCommentName(source string) string {
+	lines := strings.Split(source, "\n")
+	if len(lines) > 40 {
+		lines = lines[:40]
+	}
+	skipWords := []string{"copyright", "license", "http://", "https://", "版本", "站点", "作者", "导入", "说明", "实测", "注意", "依据", "工作原理", "更新", "官网", "备用"}
+	for _, line := range lines {
+		text := strings.TrimSpace(line)
+		if !strings.HasPrefix(text, "//") && !strings.HasPrefix(text, "/*") && !strings.HasPrefix(text, "*") {
+			continue
+		}
+		text = strings.TrimPrefix(text, "//")
+		text = strings.TrimPrefix(text, "/*")
+		text = strings.TrimPrefix(text, "/*!")
+		text = strings.TrimSpace(strings.TrimPrefix(text, "*"))
+		if text == "" || strings.HasPrefix(text, "=") || strings.HasPrefix(text, "-") {
+			continue
+		}
+		lower := strings.ToLower(text)
+		skipped := false
+		for _, word := range skipWords {
+			if strings.Contains(lower, word) {
+				skipped = true
+				break
+			}
+		}
+		if skipped {
+			continue
+		}
+		for _, separator := range []string{"——", "—", " - ", "：", ":", "【", "|"} {
+			if index := strings.Index(text, separator); index > 0 {
+				text = text[:index]
+				break
+			}
+		}
+		text = strings.TrimSpace(text)
+		for _, suffix := range []string{"视频源", "爬虫源", "影视源", "JS源", "js源"} {
+			text = strings.TrimSuffix(text, suffix)
+		}
+		if index := strings.IndexAny(text, "（("); index > 0 {
+			text = text[:index]
+		}
+		name := cleanSourceName(text)
+		runes := []rune(name)
+		if len(runes) >= 2 && len(runes) <= 24 && !isGenericSourceName(name) && containsLetter(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func containsLetter(text string) bool {
+	for _, char := range text {
+		if unicode.IsLetter(char) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGenericSourceName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "源", "视频源", "爬虫源", "影视", "视频", "main", "index", "source", "spider", "rule", "module", "converted", "module-picked", "js", "cms":
+		return true
+	}
+	return false
+}
+
+func originFileName(origin string) string {
+	name := strings.TrimSpace(origin)
+	if parsed, err := url.Parse(name); err == nil && parsed.Path != "" {
+		name = parsed.Path
+	}
+	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	if unescaped, err := url.PathUnescape(name); err == nil {
+		name = unescaped
+	}
+	name = strings.TrimSuffix(name, path.Ext(name))
+	name = cleanSourceName(name)
+	if isGenericSourceName(name) || len([]rune(name)) < 2 {
+		return ""
+	}
+	return name
+}
+
+// ---- MacCMS / TVBox 订阅转换 ----
+
+func buildCMSModule(name, api, note string, headers map[string]string, categories []Category) ([]byte, error) {
+	normalizedAPI, baseURL, host, err := normalizeCMSAPI(api)
+	if err != nil {
+		return nil, err
+	}
+	if cleanSourceName(name) == "" {
+		name = host
+	}
+	description := "由 MacCMS 采集接口转换安装（ac=list/videolist/detail 标准接口）；播放与封面域名运行时通过动态域名访问。"
+	if note != "" {
+		description = note + description
+	}
+	config := convertedSourceConfig{
+		Kind:        convertedKindCMS,
+		API:         normalizedAPI,
+		BaseURL:     baseURL,
+		StaticHosts: []string{host},
+		Headers:     headers,
+		Categories:  categories,
+	}
+	return buildConvertedModule(convertedKindCMS, name, description, normalizedAPI, true, config)
+}
+
+func normalizeCMSAPI(api string) (normalized, baseURL, host string, err error) {
+	api = strings.TrimSpace(api)
+	if api == "" {
+		return "", "", "", errors.New("CMS 配置缺少 api 接口地址")
+	}
+	if strings.HasSuffix(strings.ToLower(api), ".js") || strings.HasSuffix(strings.ToLower(api), ".py") {
+		return "", "", "", errors.New("这是 JS/PY 站点地址，不是 CMS 接口；请单独导入该 .js 文件")
+	}
+	if !strings.Contains(api, "://") {
+		api = "https://" + api
+	}
+	parsed, parseErr := url.Parse(api)
+	if parseErr != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", "", "", fmt.Errorf("CMS 接口地址无效：%s", api)
+	}
+	if parsed.Path == "" || parsed.Path == "/" {
+		parsed.Path = "/api.php/provide/vod/"
+	}
+	// 去掉 ac 等一次性查询参数，保留接口自身的固定参数。
+	query := parsed.Query()
+	for _, key := range []string{"ac", "t", "pg", "wd", "ids"} {
+		query.Del(key)
+	}
+	parsed.RawQuery = query.Encode()
+	parsed.Fragment = ""
+	return parsed.String(), parsed.Scheme + "://" + parsed.Host, strings.ToLower(parsed.Hostname()), nil
+}
+
+func convertBareCMSText(text string) ([]byte, error) {
+	lines := []string{}
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 || len(lines) > 200 {
+		return nil, errors.New("not bare cms text")
+	}
+	type entry struct{ name, api string }
+	entries := []entry{}
+	for _, line := range lines {
+		name, api := "", line
+		for _, separator := range []string{",", "，", "$", "|", "\t"} {
+			if index := strings.Index(line, separator); index > 0 {
+				candidate := strings.TrimSpace(line[index+len(separator):])
+				if strings.Contains(candidate, "://") || strings.Contains(candidate, "/api") {
+					name = strings.TrimSpace(line[:index])
+					api = candidate
+				}
+				break
+			}
+		}
+		if !strings.Contains(api, "://") && !strings.Contains(api, "/api.php") {
+			return nil, errors.New("not bare cms text")
+		}
+		if strings.ContainsAny(api, " \t") {
+			return nil, errors.New("not bare cms text")
+		}
+		entries = append(entries, entry{name: name, api: api})
+	}
+	note := ""
+	if len(entries) > 1 {
+		note = fmt.Sprintf("共 %d 个 CMS 接口，本次只安装第一个；", len(entries))
+	}
+	return buildCMSModule(entries[0].name, entries[0].api, note, nil, nil)
+}
+
+func convertJSONSource(text, origin string) ([]byte, error) {
+	var decoded any
+	if err := json.Unmarshal([]byte(cleanTolerantJSON(text)), &decoded); err != nil {
+		return nil, fmt.Errorf("JSON 配置无法解析：%w", err)
+	}
+	switch value := decoded.(type) {
+	case map[string]any:
+		if sites, ok := value["sites"].([]any); ok {
+			return convertTVBoxSites(sites)
+		}
+		if api := firstStringField(value, "api", "apiUrl", "api_url", "url", "baseUrl", "base_url", "address"); api != "" {
+			name := firstStringField(value, "name", "title", "key")
+			return buildCMSModule(name, api, "", headerMapField(value), categoriesField(value))
+		}
+		if _, hasList := value["list"]; hasList && isHTTPOrigin(origin) {
+			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+		}
+		if _, hasClass := value["class"]; hasClass && isHTTPOrigin(origin) {
+			return buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+		}
+		return nil, errors.New("JSON 里没有 CMS 接口（api）或 TVBox sites，无法转换")
+	case []any:
+		for _, item := range value {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if sites, ok := entry["sites"].([]any); ok {
+				return convertTVBoxSites(sites)
+			}
+			if api := firstStringField(entry, "api", "apiUrl", "url", "baseUrl"); api != "" {
+				note := ""
+				if len(value) > 1 {
+					note = fmt.Sprintf("共 %d 个 CMS 配置，本次只安装第一个；", len(value))
+				}
+				return buildCMSModule(firstStringField(entry, "name", "title", "key"), api, note, headerMapField(entry), categoriesField(entry))
+			}
+		}
+		return nil, errors.New("JSON 数组里没有 CMS 配置，无法转换")
+	default:
+		return nil, errors.New("无法识别的 JSON 源配置")
+	}
+}
+
+func convertTVBoxSites(sites []any) ([]byte, error) {
+	type candidate struct {
+		name       string
+		api        string
+		headers    map[string]string
+		categories []Category
+	}
+	candidates := []candidate{}
+	unsupported := 0
+	for _, item := range sites {
+		site, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		api := firstStringField(site, "api", "url")
+		siteType := siteTypeValue(site["type"])
+		isCMS := siteType == 0 || siteType == 1 ||
+			(site["type"] == nil && (strings.Contains(api, "provide/vod") || strings.Contains(api, "ac=")))
+		if !isCMS || !strings.Contains(api, "://") {
+			unsupported++
+			continue
+		}
+		headers, categories := parseSiteExt(site)
+		if siteHeaders := headerMapField(site); len(siteHeaders) > 0 {
+			headers = siteHeaders
+		}
+		candidates = append(candidates, candidate{
+			name:       firstStringField(site, "name", "key"),
+			api:        api,
+			headers:    headers,
+			categories: categories,
+		})
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("订阅里没有可转换的 CMS 站点（type 0/1）；%d 个 JS/PY 等站点暂不能从订阅批量转换，请单独导入 .js 文件", unsupported)
+	}
+	note := ""
+	if len(candidates) > 1 || unsupported > 0 {
+		note = fmt.Sprintf("订阅含 %d 个 CMS 站点，本次只安装第一个（%s），其余未安装；", len(candidates), cleanSourceName(candidates[0].name))
+	}
+	first := candidates[0]
+	return buildCMSModule(first.name, first.api, note, first.headers, first.categories)
+}
+
+func siteTypeValue(value any) int {
+	switch typed := value.(type) {
+	case float64:
+		return int(typed)
+	case string:
+		number, _ := strconv.Atoi(strings.TrimSpace(typed))
+		return number
+	default:
+		return -1
+	}
+}
+
+func firstStringField(entry map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := entry[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func headerMapField(entry map[string]any) map[string]string {
+	for _, key := range []string{"headers", "header"} {
+		switch value := entry[key].(type) {
+		case map[string]any:
+			headers := map[string]string{}
+			for name, item := range value {
+				if text, ok := item.(string); ok && text != "" {
+					headers[name] = text
+				}
+			}
+			if len(headers) > 0 {
+				return headers
+			}
+		case string:
+			var headers map[string]string
+			if json.Unmarshal([]byte(value), &headers) == nil && len(headers) > 0 {
+				return headers
+			}
+		}
+	}
+	return nil
+}
+
+func categoriesField(entry map[string]any) []Category {
+	if text := firstStringField(entry, "categories", "category", "class"); text != "" {
+		return parseCategoryPairs(text)
+	}
+	return nil
+}
+
+// parseSiteExt 解析 TVBox CMS 站点的 ext：分类串「电影$1#剧集$2」或 JSON。
+func parseSiteExt(site map[string]any) (map[string]string, []Category) {
+	switch ext := site["ext"].(type) {
+	case string:
+		trimmed := strings.TrimSpace(ext)
+		if strings.HasPrefix(trimmed, "{") {
+			var decoded map[string]any
+			if json.Unmarshal([]byte(cleanTolerantJSON(trimmed)), &decoded) == nil {
+				return headerMapField(decoded), categoriesField(decoded)
+			}
+			return nil, nil
+		}
+		return nil, parseCategoryPairs(trimmed)
+	case map[string]any:
+		return headerMapField(ext), categoriesField(ext)
+	default:
+		return nil, nil
+	}
+}
+
+func parseCategoryPairs(text string) []Category {
+	categories := []Category{}
+	for _, pair := range strings.Split(text, "#") {
+		name, id, found := strings.Cut(strings.TrimSpace(pair), "$")
+		if !found || strings.TrimSpace(name) == "" {
+			continue
+		}
+		categories = append(categories, Category{ID: strings.TrimSpace(id), Name: strings.TrimSpace(name)})
+	}
+	if len(categories) == 0 {
+		return nil
+	}
+	return categories
+}
+
+// cleanTolerantJSON 去掉 TVBox 订阅常见的注释与尾随逗号（字符串内不处理）。
+func cleanTolerantJSON(text string) string {
+	var builder strings.Builder
+	inString := false
+	escaped := false
+	for index := 0; index < len(text); index++ {
+		char := text[index]
+		if inString {
+			builder.WriteByte(char)
+			if escaped {
+				escaped = false
+			} else if char == '\\' {
+				escaped = true
+			} else if char == '"' {
+				inString = false
+			}
+			continue
+		}
+		if char == '"' {
+			inString = true
+			builder.WriteByte(char)
+			continue
+		}
+		if char == '/' && index+1 < len(text) && text[index+1] == '/' {
+			for index < len(text) && text[index] != '\n' {
+				index++
+			}
+			if index < len(text) {
+				builder.WriteByte('\n')
+			}
+			continue
+		}
+		if char == '/' && index+1 < len(text) && text[index+1] == '*' {
+			index += 2
+			for index+1 < len(text) && !(text[index] == '*' && text[index+1] == '/') {
+				index++
+			}
+			index++
+			continue
+		}
+		if char == ',' {
+			rest := strings.TrimSpace(text[index+1:])
+			if strings.HasPrefix(rest, "}") || strings.HasPrefix(rest, "]") {
+				continue
+			}
+		}
+		builder.WriteByte(char)
+	}
+	return builder.String()
+}
+
+// convertedSourceWrapper 是转换模块的 main.js 模板，__CONFIG_JSON__
+// 在转换时替换为内嵌配置（kind/name/api/原源码/静态域名）。
+const convertedSourceWrapper = `// 由映果转换安装生成：把 JS 爬虫 / DRpy 规则 / MacCMS 源适配成 guo 模块。
+// 原源码内嵌在 __config.source 里，运行时以桥接全局（request/pdfa/CryptoJS 等）执行。
+var __config = __CONFIG_JSON__;
+var __global = this || {};
+var __PC_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+var __MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+function __str(value) {
+  if (value === undefined || value === null) return "";
+  return String(value);
+}
+function __trim(value) { return __str(value).replace(/^\s+|\s+$/g, ""); }
+function __isObject(value) { return !!value && typeof value === "object" && !Array.isArray(value); }
+function __parseMaybeJSON(value) {
+  if (typeof value !== "string") return value;
+  var text = __trim(value);
+  if (!text) return value;
+  if (text.charAt(0) === "{" || text.charAt(0) === "[") {
+    try { return JSON.parse(text); } catch (e) { return value; }
+  }
+  return value;
+}
+function __stripHTML(text) {
+  return __str(text)
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\s+|\s+$/g, "");
+}
+function __absURL(base, ref) {
+  ref = __trim(ref);
+  if (!ref) return "";
+  if (/^https?:\/\//i.test(ref) || /^data:/i.test(ref)) return ref;
+  if (ref.indexOf("//") === 0) return "https:" + ref;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) return ref;
+  if (base) {
+    try { return host.resolveUrl(base, ref); } catch (e) { return ref; }
+  }
+  return ref;
+}
+function __hostname(rawURL) {
+  try { return __str(host.parseUrl(__str(rawURL)).hostname).toLowerCase(); }
+  catch (e) { return ""; }
+}
+function __staticAllowed(hostname) {
+  var hosts = __config.staticHosts || [];
+  for (var i = 0; i < hosts.length; i++) {
+    var pattern = __str(hosts[i]).toLowerCase();
+    if (pattern === hostname) return true;
+    if (pattern.indexOf("*.") === 0) {
+      var suffix = pattern.slice(1);
+      if (hostname.length > suffix.length && hostname.slice(hostname.length - suffix.length) === suffix) return true;
+    }
+  }
+  return false;
+}
+// 动态域名兜底：静态清单没覆盖的公网域名，请求前用 script 模式注册。
+// 注册本身由宿主校验（公网域名、非 IP、非保留后缀、数量上限、公网 IP 直连校验）。
+function __ensureHost(rawURL) {
+  var hostname = __hostname(rawURL);
+  if (!hostname || __staticAllowed(hostname)) return;
+  if (typeof host.setDynamicHosts !== "function") return;
+  try {
+    var current = host.dynamicHosts() || [];
+    for (var i = 0; i < current.length; i++) {
+      if (current[i] === hostname) return;
+      // includeSubdomains 已开启：已注册域名的子域名不用重复注册
+      if (hostname.length > current[i].length &&
+          hostname.slice(hostname.length - current[i].length - 1) === "." + current[i]) return;
+    }
+    var next = current.slice();
+    next.push(hostname);
+    while (next.length > 8) next.shift();
+    host.setDynamicHosts(next);
+  } catch (e) {
+    // 注册失败（IP、保留后缀、已被其他站源静态声明等）时不吞掉请求：
+    // 继续走 host.fetch，由宿主给出明确的白名单错误。
+  }
+}
+
+var __defaultHeaders = {};
+function __mergeHeaders(target, source) {
+  if (!source) return target;
+  if (typeof source === "string") source = __parseMaybeJSON(source);
+  if (!__isObject(source)) return target;
+  for (var key in source) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined && source[key] !== null) {
+      target[key] = __str(source[key]);
+    }
+  }
+  return target;
+}
+function __headerValue(headers, name) {
+  var lower = name.toLowerCase();
+  for (var key in headers) {
+    if (key.toLowerCase() === lower) return headers[key];
+  }
+  return "";
+}
+function __flattenHeaders(raw) {
+  var out = {};
+  if (!raw) return out;
+  for (var key in raw) {
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
+    var value = raw[key];
+    out[key] = Array.isArray(value) ? value.join(", ") : __str(value);
+    out[key.toLowerCase()] = out[key];
+  }
+  return out;
+}
+
+// request(url, options)：Gnoix spider 与 DRpy 共用的同步请求桥。
+// 返回可当字符串用的响应对象（toString/valueOf 为正文），带 text/body/content/status/headers/url。
+// options.withHeaders 时按 DRpy 约定返回 JSON 字符串 {content, headers}。
+function __request(rawURL, options) {
+  options = options || {};
+  var url = __trim(rawURL);
+  var method = __str(options.method || "GET").toUpperCase();
+  var headers = {};
+  __mergeHeaders(headers, __defaultHeaders);
+  __mergeHeaders(headers, options.headers || options.header);
+  var payload = options.body !== undefined && options.body !== null && options.body !== ""
+    ? options.body : options.data;
+  var body = undefined;
+  if (payload !== undefined && payload !== null && payload !== "") {
+    if (typeof payload === "object") {
+      var contentType = __headerValue(headers, "content-type").toLowerCase();
+      if (contentType.indexOf("application/x-www-form-urlencoded") >= 0) {
+        var pairs = [];
+        for (var key in payload) {
+          if (Object.prototype.hasOwnProperty.call(payload, key)) {
+            pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(__str(payload[key])));
+          }
+        }
+        body = pairs.join("&");
+      } else {
+        body = JSON.stringify(payload);
+        if (!contentType) headers["Content-Type"] = "application/json";
+      }
+    } else {
+      body = __str(payload);
+    }
+  }
+  if (options.params && __isObject(options.params)) {
+    var query = [];
+    for (var pkey in options.params) {
+      if (Object.prototype.hasOwnProperty.call(options.params, pkey)) {
+        query.push(encodeURIComponent(pkey) + "=" + encodeURIComponent(__str(options.params[pkey])));
+      }
+    }
+    if (query.length) url += (url.indexOf("?") >= 0 ? "&" : "?") + query.join("&");
+  }
+  var timeoutMs = 30000;
+  if (options.timeout) {
+    var timeout = Number(options.timeout);
+    if (timeout > 0) timeoutMs = timeout <= 180 ? timeout * 1000 : timeout;
+    if (timeoutMs > 55000) timeoutMs = 55000;
+  }
+  var currentURL = url;
+  var currentMethod = method;
+  var currentBody = body;
+  var cookieJar = "";
+  var response = null;
+  for (var hop = 0; hop <= 5; hop++) {
+    __ensureHost(currentURL);
+    var hopHeaders = {};
+    __mergeHeaders(hopHeaders, headers);
+    if (cookieJar && !__headerValue(hopHeaders, "cookie")) hopHeaders["Cookie"] = cookieJar;
+    try {
+      response = host.fetch({
+        method: currentMethod,
+        url: currentURL,
+        headers: hopHeaders,
+        body: currentBody,
+        binary: true,
+        timeoutMs: timeoutMs,
+        followRedirects: false,
+        noRedirect: true,
+        anyStatus: true
+      });
+    } catch (e) {
+      response = { status: 0, headers: {}, body: "", url: currentURL, error: __str(e && e.message || e) };
+      break;
+    }
+    var status = Number(response.status || 0);
+    var respHeaders = __flattenHeaders(response.headers);
+    var setCookie = respHeaders["set-cookie"] || "";
+    if (setCookie) {
+      var first = setCookie.split(";")[0];
+      if (first.indexOf("=") > 0) cookieJar = first;
+    }
+    if (status >= 300 && status < 400 && respHeaders["location"] && hop < 5 &&
+        options.redirect !== false && options.followRedirects !== false) {
+      var nextURL = __absURL(currentURL, respHeaders["location"]);
+      if (__hostname(nextURL) !== __hostname(currentURL)) {
+        // 跨域名重定向剥离敏感头（与宿主行为一致）
+        for (var hkey in headers) {
+          var lower = hkey.toLowerCase();
+          if (lower === "authorization" || lower === "cookie" || lower === "proxy-authorization") delete headers[hkey];
+        }
+        cookieJar = "";
+      }
+      if (status !== 307 && status !== 308) {
+        currentMethod = "GET";
+        currentBody = undefined;
+      }
+      currentURL = nextURL;
+      continue;
+    }
+    response = {
+      status: status,
+      headers: respHeaders,
+      body: response.body,
+      url: __str(response.url || currentURL),
+      error: ""
+    };
+    break;
+  }
+  var text = "";
+  if (response && response.body !== undefined && response.body !== null) {
+    text = typeof response.body === "string" ? response.body : host.utf8Decode(response.body);
+  }
+  var result = {
+    text: text,
+    body: text,
+    content: text,
+    status: response ? Number(response.status || 0) : 0,
+    code: response ? Number(response.status || 0) : 0,
+    statusCode: response ? Number(response.status || 0) : 0,
+    headers: response ? __flattenHeaders(response.headers) : {},
+    url: response ? __str(response.url || url) : url,
+    error: response ? __str(response.error) : "",
+    json: function () { return JSON.parse(this.text); },
+    toString: function () { return this.text; },
+    valueOf: function () { return this.text; }
+  };
+  if (options.withHeaders) {
+    return JSON.stringify({ content: text, headers: result.headers, statusCode: result.status });
+  }
+  return result;
+}
+function __fetchText(rawURL, options) {
+  var response = __request(rawURL, options || {});
+  if (typeof response === "string") return response;
+  return response.text;
+}
+
+// ---- pdfa/pdfh/pd：基于 host.parseHtml 节点树的 CSS 选择器子集 ----
+// 支持 tag、*、.class、#id、[attr]、[attr=/*=/^=/$=/~=]、后代、子代 >、
+// 逗号分组、:eq(n)、:first、:last、:nth-child(n)、:contains(文本)，
+// 以及 DRpy 的 && 分级与 &&Text/Html/属性 结尾。
+function __nodeText(node) {
+  if (!node) return "";
+  if (node.text !== undefined && !node.tag) return __str(node.text);
+  var out = "";
+  var children = node.children || [];
+  for (var i = 0; i < children.length; i++) out += __nodeText(children[i]);
+  return out;
+}
+function __escapeAttr(value) {
+  return __str(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+var __voidTags = { area: 1, base: 1, br: 1, col: 1, embed: 1, hr: 1, img: 1, input: 1, link: 1, meta: 1, param: 1, source: 1, track: 1, wbr: 1 };
+function __outerHTML(node) {
+  if (!node) return "";
+  if (!node.tag) return __str(node.text);
+  var out = "<" + node.tag;
+  var attrs = node.attrs || {};
+  for (var key in attrs) {
+    if (Object.prototype.hasOwnProperty.call(attrs, key)) out += " " + key + '="' + __escapeAttr(attrs[key]) + '"';
+  }
+  out += ">";
+  if (__voidTags[node.tag]) return out;
+  var children = node.children || [];
+  for (var i = 0; i < children.length; i++) out += __outerHTML(children[i]);
+  return out + "</" + node.tag + ">";
+}
+function __innerHTML(node) {
+  var out = "";
+  var children = (node && node.children) || [];
+  for (var i = 0; i < children.length; i++) out += __outerHTML(children[i]);
+  return out;
+}
+function __flattenNodes(roots) {
+  var out = [];
+  function walk(node, parent) {
+    if (!node || !node.tag) return;
+    var entry = { node: node, parent: parent };
+    out.push(entry);
+    var children = node.children || [];
+    for (var i = 0; i < children.length; i++) walk(children[i], entry);
+  }
+  for (var i = 0; i < roots.length; i++) walk(roots[i], null);
+  return out;
+}
+function __parseCompound(text) {
+  var compound = { tag: "", id: "", classes: [], attrs: [], eq: null, first: false, last: false, nthChild: null, contains: null };
+  var rest = text;
+  var tagMatch = rest.match(/^(\*|[a-zA-Z][a-zA-Z0-9_-]*)/);
+  if (tagMatch) {
+    compound.tag = tagMatch[1].toLowerCase();
+    rest = rest.slice(tagMatch[1].length);
+  }
+  while (rest.length) {
+    var m;
+    if ((m = rest.match(/^\.([a-zA-Z0-9_-]+)/))) {
+      compound.classes.push(m[1]);
+    } else if ((m = rest.match(/^#([a-zA-Z0-9_-]+)/))) {
+      compound.id = m[1];
+    } else if ((m = rest.match(/^\[\s*([a-zA-Z0-9_:-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]/))) {
+      compound.attrs.push({ name: m[1].toLowerCase(), op: m[2] || "", value: m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : __trim(m[5] || "")) });
+    } else if ((m = rest.match(/^:eq\(\s*(-?\d+)\s*\)/))) {
+      compound.eq = parseInt(m[1], 10);
+    } else if ((m = rest.match(/^:nth-child\(\s*(\d+)\s*\)/))) {
+      compound.nthChild = parseInt(m[1], 10);
+    } else if ((m = rest.match(/^:contains\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/))) {
+      compound.contains = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : __trim(m[3] || ""));
+    } else if (rest.indexOf(":first") === 0) {
+      compound.first = true;
+      m = [":first"];
+    } else if (rest.indexOf(":last") === 0) {
+      compound.last = true;
+      m = [":last"];
+    } else {
+      return null;
+    }
+    rest = rest.slice(m[0].length);
+  }
+  return compound;
+}
+function __matchCompound(entry, compound) {
+  var node = entry.node;
+  if (compound.tag && compound.tag !== "*" && __str(node.tag).toLowerCase() !== compound.tag) return false;
+  var attrs = node.attrs || {};
+  if (compound.id && __str(attrs.id) !== compound.id) return false;
+  if (compound.classes.length) {
+    var classes = __str(attrs["class"]).split(/\s+/);
+    for (var i = 0; i < compound.classes.length; i++) {
+      if (classes.indexOf(compound.classes[i]) < 0) return false;
+    }
+  }
+  for (var a = 0; a < compound.attrs.length; a++) {
+    var rule = compound.attrs[a];
+    var value = attrs[rule.name];
+    if (value === undefined) return false;
+    value = __str(value);
+    if (rule.op === "=" && value !== rule.value) return false;
+    if (rule.op === "*=" && value.indexOf(rule.value) < 0) return false;
+    if (rule.op === "^=" && value.indexOf(rule.value) !== 0) return false;
+    if (rule.op === "$=" && value.slice(value.length - rule.value.length) !== rule.value) return false;
+    if (rule.op === "~=" && value.split(/\s+/).indexOf(rule.value) < 0) return false;
+    if (rule.op === "|=" && value !== rule.value && value.indexOf(rule.value + "-") !== 0) return false;
+  }
+  if (compound.contains !== null && __nodeText(node).indexOf(compound.contains) < 0) return false;
+  if (compound.nthChild !== null) {
+    if (!entry.parent) return false;
+    var siblings = (entry.parent.node.children || []).filter(function (child) { return !!child.tag; });
+    if (siblings[compound.nthChild - 1] !== node) return false;
+  }
+  return true;
+}
+function __selectWithin(roots, selector) {
+  selector = __trim(selector);
+  if (!selector) return roots.slice();
+  var groups = selector.split(",");
+  var matched = [];
+  var seen = [];
+  for (var g = 0; g < groups.length; g++) {
+    var steps = [];
+    var tokens = __trim(groups[g]).replace(/\s*>\s*/g, " > ").split(/\s+/);
+    var combinator = " ";
+    for (var t = 0; t < tokens.length; t++) {
+      if (tokens[t] === ">") { combinator = ">"; continue; }
+      if (!tokens[t]) continue;
+      steps.push({ combinator: combinator, compound: __parseCompound(tokens[t]) });
+      combinator = " ";
+    }
+    if (!steps.length || steps.some(function (step) { return !step.compound; })) continue;
+    var entries = __flattenNodes(roots);
+    var current = entries;
+    for (var s = 0; s < steps.length; s++) {
+      var step = steps[s];
+      var pool;
+      if (s === 0) {
+        pool = current;
+      } else if (step.combinator === ">") {
+        pool = entries.filter(function (entry) { return entry.parent && current.indexOf(entry.parent) >= 0; });
+      } else {
+        pool = entries.filter(function (entry) {
+          var parent = entry.parent;
+          while (parent) {
+            if (current.indexOf(parent) >= 0) return true;
+            parent = parent.parent;
+          }
+          return false;
+        });
+      }
+      var found = pool.filter(function (entry) { return __matchCompound(entry, step.compound); });
+      if (step.compound.eq !== null) {
+        var index = step.compound.eq < 0 ? found.length + step.compound.eq : step.compound.eq;
+        found = index >= 0 && index < found.length ? [found[index]] : [];
+      }
+      if (step.compound.first) found = found.slice(0, 1);
+      if (step.compound.last) found = found.slice(-1);
+      current = found;
+      if (!current.length) break;
+    }
+    for (var c = 0; c < current.length; c++) {
+      if (seen.indexOf(current[c].node) < 0) {
+        seen.push(current[c].node);
+        matched.push(current[c].node);
+      }
+    }
+  }
+  return matched;
+}
+function __selectHTML(html, selector) {
+  var root = host.parseHtml(__str(html));
+  var parts = __str(selector).split("&&").map(function (part) { return __trim(part); }).filter(function (part) { return part !== ""; });
+  if (!parts.length) return [root];
+  var roots = [root];
+  for (var i = 0; i < parts.length; i++) {
+    roots = __selectWithin(roots, parts[i]);
+    if (!roots.length) break;
+  }
+  return roots;
+}
+var __attrTail = { href: 1, src: 1, title: 1, alt: 1, value: 1, content: 1, poster: 1, action: 1, "data-original": 1, "data-src": 1, "data-url": 1, "data-id": 1 };
+function __splitAttrTail(selector) {
+  var parts = __str(selector).split("&&");
+  if (parts.length > 1) {
+    var tail = __trim(parts[parts.length - 1]);
+    if (tail === "Text" || tail === "text" || tail === "Html" || tail === "html" || __attrTail[tail.toLowerCase()]) {
+      return { selector: parts.slice(0, -1).join("&&"), attr: tail };
+    }
+  }
+  return { selector: __str(selector), attr: "Text" };
+}
+function __pdfa(html, selector) {
+  var split = __splitAttrTail(selector);
+  var nodes = __selectHTML(html, split.selector);
+  if (split.attr !== "Text" || __str(selector).indexOf("&&Text") >= 0) {
+    return nodes.map(function (node) { return __nodeValue(node, split.attr); });
+  }
+  return nodes.map(function (node) { return __outerHTML(node); });
+}
+function __nodeValue(node, attr) {
+  if (!node) return "";
+  if (attr === "Text" || attr === "text") return __trim(__nodeText(node).replace(/\s+/g, " "));
+  if (attr === "Html" || attr === "html") return __innerHTML(node);
+  var attrs = node.attrs || {};
+  if (attrs[attr] !== undefined) return __str(attrs[attr]);
+  return __str(attrs[attr.toLowerCase()]);
+}
+function __pdfh(html, selector) {
+  var split = __splitAttrTail(selector);
+  var nodes = __selectHTML(html, split.selector);
+  return nodes.length ? __nodeValue(nodes[0], split.attr) : "";
+}
+function __pd(html, selector, base) {
+  var value = __trim(__pdfh(html, selector));
+  if (!value || /^javascript:/i.test(value)) return "";
+  return __absURL(base || __config.baseURL || "", value);
+}
+
+// ---- CryptoJS 常用子集（MD5/SHA1/SHA256/SHA512/HMAC/AES-CBC/ECB + enc）----
+function __bytesToWords(bytes) {
+  var words = [];
+  for (var i = 0; i < bytes.length; i++) {
+    words[i >>> 2] = (words[i >>> 2] || 0) | (bytes[i] << (24 - (i % 4) * 8));
+  }
+  return { words: words, sigBytes: bytes.length };
+}
+function __wordsToBytes(wordArray) {
+  var bytes = [];
+  var sigBytes = wordArray && wordArray.sigBytes !== undefined ? wordArray.sigBytes : 0;
+  for (var i = 0; i < sigBytes; i++) {
+    bytes.push(((wordArray.words[i >>> 2] || 0) >>> (24 - (i % 4) * 8)) & 0xff);
+  }
+  return bytes;
+}
+function __toBytes(value) {
+  if (value === undefined || value === null) return [];
+  if (typeof value === "string") return Array.prototype.slice.call(host.utf8Encode(value));
+  if (Array.isArray(value)) return value.slice();
+  if (value.words) return __wordsToBytes(value);
+  if (value.ciphertext && value.ciphertext.words) return __wordsToBytes(value.ciphertext);
+  if (typeof value.length === "number") return Array.prototype.slice.call(value);
+  return [];
+}
+function __wordArray(bytes) {
+  var converted = __bytesToWords(bytes);
+  converted.toString = function (encoder) {
+    return (encoder || __CryptoJS.enc.Hex).stringify(this);
+  };
+  converted.concat = function (other) {
+    var merged = __wordsToBytes(this).concat(__toBytes(other));
+    var next = __wordArray(merged);
+    this.words = next.words;
+    this.sigBytes = next.sigBytes;
+    return this;
+  };
+  converted.clamp = function () { return this; };
+  return converted;
+}
+function __sha1Bytes(bytes) {
+  function rotl(x, n) { return (x << n) | (x >>> (32 - n)); }
+  var data = bytes.slice();
+  var bitLen = data.length * 8;
+  data.push(0x80);
+  while (data.length % 64 !== 56) data.push(0);
+  for (var k = 7; k >= 0; k--) data.push(Math.floor(bitLen / Math.pow(2, k * 8)) & 0xff);
+  var h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+  for (var off = 0; off < data.length; off += 64) {
+    var w = new Array(80);
+    for (var t = 0; t < 16; t++) {
+      w[t] = (data[off + t * 4] << 24) | (data[off + t * 4 + 1] << 16) | (data[off + t * 4 + 2] << 8) | data[off + t * 4 + 3];
+    }
+    for (t = 16; t < 80; t++) w[t] = rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+    var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (t = 0; t < 80; t++) {
+      var f, kk;
+      if (t < 20) { f = (b & c) | ((~b) & d); kk = 0x5a827999; }
+      else if (t < 40) { f = b ^ c ^ d; kk = 0x6ed9eba1; }
+      else if (t < 60) { f = (b & c) | (b & d) | (c & d); kk = 0x8f1bbcdc; }
+      else { f = b ^ c ^ d; kk = 0xca62c1d6; }
+      var tmp = (rotl(a, 5) + f + e + kk + w[t]) | 0;
+      e = d; d = c; c = rotl(b, 30); b = a; a = tmp;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0; h[4] = (h[4] + e) | 0;
+  }
+  var out = [];
+  for (var i = 0; i < h.length; i++) {
+    out.push((h[i] >>> 24) & 0xff, (h[i] >>> 16) & 0xff, (h[i] >>> 8) & 0xff, h[i] & 0xff);
+  }
+  return out;
+}
+function __hmac(hashBytes, blockSize, message, key) {
+  var keyBytes = __toBytes(key);
+  if (keyBytes.length > blockSize) keyBytes = hashBytes(keyBytes);
+  while (keyBytes.length < blockSize) keyBytes.push(0);
+  var inner = keyBytes.map(function (byte) { return byte ^ 0x36; }).concat(__toBytes(message));
+  var outer = keyBytes.map(function (byte) { return byte ^ 0x5c; }).concat(hashBytes(inner));
+  return hashBytes(outer);
+}
+function __pkcs7Pad(bytes, blockSize) {
+  var pad = blockSize - (bytes.length % blockSize);
+  var out = bytes.slice();
+  for (var i = 0; i < pad; i++) out.push(pad);
+  return out;
+}
+function __pkcs7Unpad(bytes) {
+  if (!bytes.length) return bytes;
+  var pad = bytes[bytes.length - 1];
+  if (pad < 1 || pad > 16 || pad > bytes.length) return bytes;
+  for (var i = bytes.length - pad; i < bytes.length; i++) {
+    if (bytes[i] !== pad) return bytes;
+  }
+  return bytes.slice(0, bytes.length - pad);
+}
+var __CryptoJS = (function () {
+  var enc = {
+    Utf8: {
+      parse: function (text) { return __wordArray(__toBytes(__str(text))); },
+      stringify: function (wordArray) { return host.utf8Decode(new Uint8Array(__wordsToBytes(wordArray))); }
+    },
+    Latin1: {
+      parse: function (text) {
+        var bytes = [];
+        text = __str(text);
+        for (var i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i) & 0xff);
+        return __wordArray(bytes);
+      },
+      stringify: function (wordArray) {
+        return __wordsToBytes(wordArray).map(function (byte) { return String.fromCharCode(byte); }).join("");
+      }
+    },
+    Hex: {
+      parse: function (text) { return __wordArray(Array.prototype.slice.call(host.hexDecode(__trim(text)))); },
+      stringify: function (wordArray) { return host.hexEncode(new Uint8Array(__wordsToBytes(wordArray))); }
+    },
+    Base64: {
+      parse: function (text) { return __wordArray(Array.prototype.slice.call(host.base64Decode(__trim(text)))); },
+      stringify: function (wordArray) { return host.base64Encode(new Uint8Array(__wordsToBytes(wordArray))); }
+    }
+  };
+  enc.Base64url = enc.Base64;
+  function hashWordArray(bytes) { return __wordArray(bytes); }
+  var modeCBC = { __mode: "CBC" };
+  var modeECB = { __mode: "ECB" };
+  var padPkcs7 = { __pad: "Pkcs7" };
+  var padNone = { __pad: "NoPadding" };
+  function aesCrypt(encrypt, data, key, options) {
+    options = options || {};
+    var keyBytes = __toBytes(key);
+    var isECB = options.mode === modeECB || (options.mode && options.mode.__mode === "ECB");
+    var noPad = options.pad === padNone || (options.pad && options.pad.__pad === "NoPadding");
+    var ivBytes = options.iv !== undefined ? __toBytes(options.iv) : keyBytes.slice(0, 16);
+    var input = encrypt ? __toBytes(data) : (typeof data === "string" ? Array.prototype.slice.call(host.base64Decode(__trim(data))) : __toBytes(data));
+    if (encrypt && !noPad) input = __pkcs7Pad(input, 16);
+    if (input.length % 16 !== 0) throw new Error("CryptoJS.AES 数据长度不是 16 的倍数");
+    var output = [];
+    var previous = ivBytes.slice(0, 16);
+    for (var off = 0; off < input.length; off += 16) {
+      var block = input.slice(off, off + 16);
+      if (isECB) {
+        var ecbOut = encrypt
+          ? host.aesCbcEncrypt(new Uint8Array(keyBytes), new Uint8Array(16), new Uint8Array(block))
+          : host.aesCbcDecrypt(new Uint8Array(keyBytes), new Uint8Array(16), new Uint8Array(block));
+        output = output.concat(Array.prototype.slice.call(ecbOut));
+      } else if (encrypt) {
+        var xored = block.map(function (byte, index) { return byte ^ (previous[index] || 0); });
+        var cipherBlock = Array.prototype.slice.call(host.aesCbcEncrypt(new Uint8Array(keyBytes), new Uint8Array(16), new Uint8Array(xored)));
+        output = output.concat(cipherBlock);
+        previous = cipherBlock;
+      } else {
+        var plainBlock = Array.prototype.slice.call(host.aesCbcDecrypt(new Uint8Array(keyBytes), new Uint8Array(16), new Uint8Array(block)));
+        output = output.concat(plainBlock.map(function (byte, index) { return byte ^ (previous[index] || 0); }));
+        previous = block;
+      }
+    }
+    if (!encrypt && !noPad) output = __pkcs7Unpad(output);
+    return output;
+  }
+  return {
+    enc: enc,
+    lib: {
+      WordArray: {
+        create: function (words, sigBytes) {
+          var wordArray = __wordArray(__wordsToBytes({ words: words || [], sigBytes: sigBytes === undefined ? (words || []).length * 4 : sigBytes }));
+          return wordArray;
+        },
+        random: function (count) { return __wordArray(Array.prototype.slice.call(host.randomBytes(count))); }
+      },
+      CipherParams: { create: function (params) { return params; } }
+    },
+    MD5: function (message) { return hashWordArray(Array.prototype.slice.call(host.md5(new Uint8Array(__toBytes(message))))); },
+    SHA1: function (message) { return hashWordArray(__sha1Bytes(__toBytes(message))); },
+    SHA256: function (message) { return hashWordArray(Array.prototype.slice.call(host.sha256(new Uint8Array(__toBytes(message))))); },
+    SHA512: function (message) { return hashWordArray(Array.prototype.slice.call(host.sha512(new Uint8Array(__toBytes(message))))); },
+    HmacMD5: function (message, key) {
+      return hashWordArray(__hmac(function (bytes) { return Array.prototype.slice.call(host.md5(new Uint8Array(bytes))); }, 64, message, key));
+    },
+    HmacSHA1: function (message, key) { return hashWordArray(__hmac(__sha1Bytes, 64, message, key)); },
+    HmacSHA256: function (message, key) {
+      return hashWordArray(__hmac(function (bytes) { return Array.prototype.slice.call(host.sha256(new Uint8Array(bytes))); }, 64, message, key));
+    },
+    AES: {
+      encrypt: function (data, key, options) {
+        var cipherBytes = aesCrypt(true, data, key, options);
+        var result = {
+          ciphertext: __wordArray(cipherBytes),
+          key: key,
+          iv: options && options.iv,
+          toString: function (encoder) {
+            if (encoder) return encoder.stringify(this.ciphertext);
+            return enc.Base64.stringify(this.ciphertext);
+          }
+        };
+        return result;
+      },
+      decrypt: function (data, key, options) {
+        return __wordArray(aesCrypt(false, data, key, options));
+      }
+    },
+    DES: { encrypt: function () { throw new Error("CryptoJS.DES 暂不支持"); }, decrypt: function () { throw new Error("CryptoJS.DES 暂不支持"); } },
+    TripleDES: { encrypt: function () { throw new Error("CryptoJS.TripleDES 暂不支持"); }, decrypt: function () { throw new Error("CryptoJS.TripleDES 暂不支持"); } },
+    RC4: { encrypt: function () { throw new Error("CryptoJS.RC4 暂不支持"); }, decrypt: function () { throw new Error("CryptoJS.RC4 暂不支持"); } },
+    mode: { CBC: modeCBC, ECB: modeECB, CFB: { __mode: "CFB" }, OFB: { __mode: "OFB" }, CTR: { __mode: "CTR" } },
+    pad: { Pkcs7: padPkcs7, NoPadding: padNone, ZeroPadding: { __pad: "ZeroPadding" } },
+    format: { OpenSSL: {}, Hex: {} }
+  };
+})();
+
+// ---- 其他桥接全局 ----
+function __md5Hex(text) { return host.hexEncode(host.md5(__str(text))); }
+function __base64Encode(text) { return host.base64Encode(__str(text)); }
+function __base64Decode(text) {
+  try { return host.utf8Decode(host.base64Decode(__trim(text))); } catch (e) { return ""; }
+}
+function __aesDecryptBase64(cipher, key, iv) {
+  try {
+    var keyBytes = __toBytes(__str(key));
+    var ivBytes = __toBytes(__str(iv || key));
+    var data = Array.prototype.slice.call(host.base64Decode(__trim(cipher)));
+    var plain = __CryptoJS.AES.decrypt({ ciphertext: __wordArray(data) }, __wordArray(keyBytes), { iv: __wordArray(ivBytes) });
+    return __CryptoJS.enc.Utf8.stringify(plain);
+  } catch (e) { return ""; }
+}
+function __atob(input) {
+  var bytes = host.base64Decode(__str(input).replace(/\s/g, ""));
+  var out = "";
+  for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+function __btoa(input) {
+  input = __str(input);
+  var bytes = [];
+  for (var i = 0; i < input.length; i++) {
+    var code = input.charCodeAt(i);
+    if (code > 255) throw new Error("btoa 输入含非 Latin1 字符");
+    bytes.push(code);
+  }
+  return host.base64Encode(new Uint8Array(bytes));
+}
+var __storagePrefix = "converted:";
+function __getItem(key) {
+  var value = host.cacheGet(__storagePrefix + __str(key));
+  return value === null || value === undefined ? "" : __str(value);
+}
+function __setItem(key, value) {
+  host.cacheSet(__storagePrefix + __str(key), __str(value), 0);
+}
+var __local = {
+  get: function (key) { return __getItem(key); },
+  set: function (key, value) { __setItem(key, value); },
+  delete: function (key) { host.cacheSet(__storagePrefix + __str(key), null, 0); }
+};
+function __cheerioLoad(html) {
+  var root = host.parseHtml(__str(html));
+  function wrap(nodes) {
+    var result = { length: nodes.length, __nodes: nodes };
+    result.each = function (callback) {
+      for (var i = 0; i < nodes.length; i++) {
+        if (callback.call(wrap([nodes[i]]), i, nodes[i]) === false) break;
+      }
+      return result;
+    };
+    result.text = function () { return nodes.map(function (node) { return __nodeValue(node, "Text"); }).join(""); };
+    result.html = function () { return nodes.length ? __innerHTML(nodes[0]) : ""; };
+    result.attr = function (name) { return nodes.length ? __nodeValue(nodes[0], name) : ""; };
+    result.find = function (selector) {
+      var found = [];
+      nodes.forEach(function (node) {
+        __selectWithin([node], selector).forEach(function (child) {
+          if (child !== node && found.indexOf(child) < 0) found.push(child);
+        });
+      });
+      return wrap(found);
+    };
+    result.eq = function (index) {
+      var actual = index < 0 ? nodes.length + index : index;
+      return wrap(actual >= 0 && actual < nodes.length ? [nodes[actual]] : []);
+    };
+    result.first = function () { return result.eq(0); };
+    result.last = function () { return result.eq(-1); };
+    result.map = function (callback) {
+      return nodes.map(function (node, index) { return callback.call(wrap([node]), index, node); });
+    };
+    result.toArray = function () { return nodes.slice(); };
+    result.get = function (index) { return nodes[index]; };
+    return result;
+  }
+  return function (selector) {
+    if (typeof selector !== "string") return wrap(selector && selector.tag ? [selector] : []);
+    var parts = selector.split("&&").map(function (part) { return __trim(part); }).filter(Boolean);
+    var roots = [root];
+    parts.forEach(function (part) { roots = __selectWithin(roots, part); });
+    return wrap(roots);
+  };
+}
+function __require(name) {
+  var key = __str(name).toLowerCase();
+  if (key.indexOf("crypto-js") >= 0 || key.indexOf("cryptojs") >= 0) return __CryptoJS;
+  if (key.indexOf("cheerio") >= 0) return { load: __cheerioLoad };
+  if (key.indexOf("dayjs") >= 0 || key.indexOf("moment") >= 0) {
+    throw new Error("转换源暂不支持 require 外部库 " + name);
+  }
+  throw new Error("转换源暂不支持 require 外部库 " + name);
+}
+var __console = {
+  log: function () { try { host.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {} },
+  info: function () { __console.log.apply(null, arguments); },
+  warn: function () { __console.log.apply(null, arguments); },
+  error: function () { __console.log.apply(null, arguments); }
+};
+
+// ---- 源加载与候选识别 ----
+var __loaded = null;
+function __loadSource() {
+  if (__loaded) return __loaded;
+  if (__config.kind === "cms") {
+    __loaded = { kind: "cms", candidate: null, origin: "cms" };
+    return __loaded;
+  }
+  var fakeModule = { exports: {} };
+  var factory;
+  try {
+    factory = new Function(
+      "module", "exports", "host", "request", "fetch", "post", "req",
+      "pdfa", "pdfh", "pd", "CryptoJS", "PC_UA", "MOBILE_UA", "IOS_UA",
+      "md5", "base64Encode", "base64Decode", "aesDecrypt", "console", "print", "log",
+      "atob", "btoa", "setItem", "getItem", "local", "require", "sleep",
+      "urljoin", "joinUrl", "fetchCode",
+      __str(__config.source) +
+      "\n;return { spider: typeof spider !== 'undefined' ? spider : undefined," +
+      " rule: typeof rule !== 'undefined' ? rule : undefined," +
+      " exports: module.exports };"
+    );
+  } catch (e) {
+    throw new Error("转换源脚本无法解析：" + __str(e && e.message || e));
+  }
+  var captured;
+  try {
+    captured = factory(
+      fakeModule, fakeModule.exports, host, __request, __fetchText,
+      function (url, options) {
+        var opts = {};
+        if (options) for (var key in options) opts[key] = options[key];
+        opts.method = "POST";
+        return __request(url, opts);
+      },
+      __request, __pdfa, __pdfh, __pd, __CryptoJS, __PC_UA, __MOBILE_UA, __MOBILE_UA,
+      __md5Hex, __base64Encode, __base64Decode, __aesDecryptBase64, __console,
+      function () { __console.log.apply(null, arguments); },
+      function () { __console.log.apply(null, arguments); },
+      __atob, __btoa, __setItem, __getItem, __local, __require,
+      function (ms) { host.sleep(Math.min(Number(ms) || 0, 10000)); },
+      __absURL, __absURL,
+      function (url, options) { return __request(url, options || {}).status; }
+    );
+  } catch (e) {
+    throw new Error("转换源脚本执行失败：" + __str(e && e.message || e));
+  }
+  if (!captured || typeof captured !== "object") captured = { exports: fakeModule.exports };
+  if (!captured.exports || !Object.keys(captured.exports).length) captured.exports = fakeModule.exports;
+  var candidates = [];
+  if (captured.spider && typeof captured.spider === "object") candidates.push({ value: captured.spider, origin: "spider" });
+  if (captured.rule && typeof captured.rule === "object") candidates.push({ value: captured.rule, origin: "rule" });
+  if (captured.exports && typeof captured.exports === "object" && Object.keys(captured.exports).length) {
+    candidates.push({ value: captured.exports, origin: "exports" });
+  }
+  for (var i = 0; i < candidates.length; i++) {
+    var value = candidates[i].value;
+    if (typeof value.categories === "function" && typeof value.catalogPage === "function") {
+      __loaded = { kind: "native", candidate: value, origin: candidates[i].origin };
+      return __loaded;
+    }
+  }
+  for (var j = 0; j < candidates.length; j++) {
+    var item = candidates[j].value;
+    if (typeof item.home === "function" || typeof item.category === "function" || typeof item.detail === "function") {
+      __loaded = { kind: "spider", candidate: item, origin: candidates[j].origin };
+      return __loaded;
+    }
+  }
+  for (var k = 0; k < candidates.length; k++) {
+    var rule = candidates[k].value;
+    if (rule.host !== undefined || rule.url !== undefined || rule.searchUrl !== undefined ||
+        rule["一级"] !== undefined || rule["二级"] !== undefined) {
+      __loaded = { kind: "rule", candidate: rule, origin: candidates[k].origin };
+      __applyRuleDefaults(rule);
+      return __loaded;
+    }
+  }
+  throw new Error("未识别到 spider / rule / module.exports 源结构，无法转换");
+}
+function __applyRuleDefaults(rule) {
+  if (rule.headers) __mergeHeaders(__defaultHeaders, rule.headers);
+  if (rule.header) __mergeHeaders(__defaultHeaders, rule.header);
+}
+var __initialized = false;
+function __ensureInit() {
+  var loaded = __loadSource();
+  if (!__initialized) {
+    __initialized = true;
+    if (loaded.candidate && typeof loaded.candidate.init === "function") {
+      try { loaded.candidate.init(__str(__config.ext)); } catch (e) {
+        throw new Error("转换源 init 失败：" + __str(e && e.message || e));
+      }
+    }
+    if (loaded.kind === "rule") __runRulePreprocess(loaded.candidate);
+  }
+  return loaded;
+}
+
+// ---- 通用数据映射 ----
+function __dramaFromVod(vod, baseURL) {
+  vod = __isObject(vod) ? vod : {};
+  var sourceId = __str(vod.vod_id !== undefined ? vod.vod_id : (vod.id !== undefined ? vod.id : vod.url));
+  var title = __trim(vod.vod_name || vod.name || vod.title || "未命名");
+  var cover = __absURL(baseURL || __config.baseURL || "", __str(vod.vod_pic || vod.pic || vod.cover || vod.img || vod.image || ""));
+  var desc = __stripHTML(vod.vod_content || vod.desc || vod.intro || "");
+  var extras = [];
+  if (vod.vod_director) extras.push("导演：" + __stripHTML(vod.vod_director));
+  if (vod.vod_actor) extras.push("主演：" + __stripHTML(vod.vod_actor));
+  if (extras.length) desc = desc ? desc + "\n" + extras.join("\n") : extras.join("\n");
+  var tags = [];
+  if (vod.vod_year) tags.push(__str(vod.vod_year));
+  if (vod.vod_area) tags.push(__str(vod.vod_area));
+  if (vod.vod_class) tags.push(__str(vod.vod_class));
+  var remark = __trim(vod.vod_remarks || vod.remark || vod.remarks || "");
+  return {
+    id: host.dramaId(sourceId),
+    source: host.source,
+    sourceId: sourceId,
+    title: title,
+    name: title,
+    desc: desc,
+    intro: desc,
+    cover: cover,
+    coverUrl: cover,
+    remark: remark,
+    badge: remark,
+    score: __str(vod.vod_score || vod.score || ""),
+    category: __str(vod.type_name || vod.category || ""),
+    categoryName: __str(vod.type_name || vod.category || ""),
+    releaseStatus: remark,
+    tags: tags
+  };
+}
+function __vodList(result) {
+  result = __parseMaybeJSON(result);
+  if (Array.isArray(result)) return result;
+  if (__isObject(result)) {
+    if (Array.isArray(result.list)) return result.list;
+    if (Array.isArray(result.data)) return result.data;
+    if (Array.isArray(result.items)) return result.items;
+  }
+  return [];
+}
+function __pageResult(result, page, baseURL) {
+  result = __parseMaybeJSON(result);
+  var items = __vodList(result).map(function (vod) { return __dramaFromVod(vod, baseURL); })
+    .filter(function (drama) { return drama.sourceId !== ""; });
+  var pageCount = __isObject(result) ? Number(result.pagecount || result.pageCount || result.totalPage || 0) : 0;
+  var hasMore = pageCount > 0 ? page < pageCount : items.length >= 20;
+  var warning = __isObject(result) ? __str(result.warning || result.msg || "") : "";
+  var out = { items: items, hasMore: hasMore };
+  if (warning && items.length) out.warning = warning;
+  return out;
+}
+function __parsePlayLines(vod) {
+  var fromText = __str(vod.vod_play_from || vod.play_from || "");
+  var urlText = __str(vod.vod_play_url || vod.play_url || "");
+  if (!urlText && Array.isArray(vod.episodes)) {
+    return [{
+      name: "默认线路",
+      episodes: vod.episodes.map(function (episode, index) {
+        if (typeof episode === "string") return { title: "第" + (index + 1) + "集", id: episode };
+        return {
+          title: __str(episode.title || episode.name || ("第" + (index + 1) + "集")),
+          id: __str(episode.url || episode.id || episode.playUrl || "")
+        };
+      }).filter(function (episode) { return episode.id !== ""; })
+    }];
+  }
+  var groups = urlText.split("$$$");
+  var names = fromText.split("$$$");
+  if (names.length === 1 && groups.length > 1 && fromText.indexOf(",") >= 0) names = fromText.split(",");
+  var lines = [];
+  groups.forEach(function (group, groupIndex) {
+    var episodes = [];
+    __trim(group).split("#").forEach(function (part) {
+      part = __trim(part);
+      if (!part) return;
+      var dollar = part.indexOf("$");
+      var title = dollar >= 0 ? __trim(part.slice(0, dollar)) : "";
+      var id = dollar >= 0 ? __trim(part.slice(dollar + 1)) : part;
+      if (!id) return;
+      episodes.push({ title: title || ("第" + (episodes.length + 1) + "集"), id: id });
+    });
+    if (episodes.length) {
+      lines.push({ name: __trim(names[groupIndex]) || ("播放源" + (groupIndex + 1)), episodes: episodes });
+    }
+  });
+  return lines;
+}
+function __detailFromVod(vod, sourceId, baseURL) {
+  vod = __parseMaybeJSON(vod);
+  if (__isObject(vod) && Array.isArray(vod.list) && vod.list.length &&
+      !vod.vod_play_url && !vod.vod_name) {
+    vod = vod.list[0];
+  }
+  if (!__isObject(vod)) throw new Error("转换源详情为空");
+  if (vod.vod_id === undefined && vod.id === undefined) vod.vod_id = sourceId;
+  var drama = __dramaFromVod(vod, baseURL);
+  var lines = __parsePlayLines(vod);
+  var chapters = [];
+  if (lines.length) {
+    var primary = lines[0];
+    primary.episodes.forEach(function (episode, index) {
+      var alt = [];
+      for (var i = 1; i < lines.length && alt.length < 3; i++) {
+        if (lines[i].episodes[index]) alt.push({ f: lines[i].name, u: lines[i].episodes[index].id });
+      }
+      var key = encodeURIComponent(JSON.stringify({ f: primary.name, u: episode.id, alt: alt }));
+      var chapter = {
+        id: host.chapterId(sourceId, key),
+        source: host.source,
+        title: episode.title,
+        currentEpisode: index + 1
+      };
+      if (/^https?:\/\//i.test(episode.id) && /\.(m3u8|mp4|flv|mkv|ts|mov)(\?|#|$)/i.test(episode.id)) {
+        chapter.videoUrl = episode.id;
+      }
+      chapters.push(chapter);
+    });
+  }
+  drama.totalEpisode = chapters.length;
+  return { drama: drama, chapters: chapters };
+}
+function __chapterPayload(task) {
+  var chapter = (task && task.chapter) || {};
+  var id = __str(chapter.id);
+  var marker = id.lastIndexOf(":%7B");
+  if (marker >= 0) {
+    try {
+      var payload = JSON.parse(decodeURIComponent(id.slice(marker + 1)));
+      if (payload && payload.u !== undefined) return payload;
+    } catch (e) {}
+  }
+  return { f: "", u: __str(chapter.videoUrl || ""), alt: [] };
+}
+function __mediaFromPlay(result, playId) {
+  result = __parseMaybeJSON(result);
+  if (typeof result === "string" && __trim(result)) result = { url: __trim(result) };
+  if (!__isObject(result)) throw new Error("play() 未返回播放地址");
+  var url = result.url;
+  var variants = [];
+  if (Array.isArray(url)) {
+    // TVBox 形态：[名称, 地址, 名称, 地址...] 或 [地址...]
+    var urls = [];
+    for (var i = 0; i < url.length; i++) {
+      if (/^https?:\/\//i.test(__str(url[i]))) urls.push(__str(url[i]));
+    }
+    url = urls[0] || "";
+    variants = urls.slice(1, 4).map(function (item) { return { url: item }; });
+  }
+  url = __trim(url);
+  if (!url) throw new Error("play() 未返回播放地址");
+  var headers = {};
+  __mergeHeaders(headers, result.header);
+  __mergeHeaders(headers, result.headers);
+  var media = { url: url };
+  var referer = __headerValue(headers, "referer") || __headerValue(headers, "referrer");
+  if (referer) media.referer = referer;
+  var credentials = {};
+  if (__headerValue(headers, "user-agent")) credentials.userAgent = __headerValue(headers, "user-agent");
+  if (__headerValue(headers, "cookie")) credentials.cookie = __headerValue(headers, "cookie");
+  if (__headerValue(headers, "origin")) credentials.origin = __headerValue(headers, "origin");
+  if (referer) credentials.referer = referer;
+  if (Object.keys(credentials).length) media.credentials = credentials;
+  if (variants.length) media.variants = variants;
+  var parse = result.parse === 1 || result.parse === "1" || result.jx === 1 || result.jx === "1";
+  if (parse && !/\.(m3u8|mp4|flv|mkv|ts|mov)(\?|#|$)/i.test(url)) {
+    var sniffed = __sniffMediaURL(url, headers);
+    if (sniffed) media.url = sniffed;
+  }
+  return media;
+}
+function __sniffMediaURL(pageURL, headers) {
+  try {
+    var response = __request(pageURL, { headers: headers || {} });
+    var text = typeof response === "string" ? response : response.text;
+    var match = text.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i) ||
+      text.match(/https?:\/\/[^\s"'<>\\]+\.mp4[^\s"'<>\\]*/i);
+    return match ? match[0].replace(/\\u0026/g, "&").replace(/\\\//g, "/") : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// ---- spider / 函数式 module.exports 适配 ----
+var __homeCache = null;
+function __spiderHome(loaded) {
+  if (__homeCache) return __homeCache;
+  var cached = host.cacheGet("converted-home");
+  if (cached) {
+    try {
+      __homeCache = JSON.parse(cached);
+      return __homeCache;
+    } catch (e) {}
+  }
+  var candidate = loaded.candidate;
+  var result = {};
+  if (typeof candidate.home === "function") {
+    result = __parseMaybeJSON(candidate.home(false));
+    if (Array.isArray(result)) result = { list: result };
+    if (!__isObject(result)) result = {};
+  }
+  if ((!result.list || !result.list.length) && typeof candidate.homeVod === "function") {
+    var homeVod = __parseMaybeJSON(candidate.homeVod());
+    var list = __vodList(homeVod);
+    if (list.length) result.list = list;
+  }
+  if ((!result["class"] || !result["class"].length) && candidate.class_name && candidate.class_url) {
+    var names = __str(candidate.class_name).split("&");
+    var urls = __str(candidate.class_url).split("&");
+    result["class"] = names.map(function (name, index) {
+      return { type_id: __trim(urls[index]), type_name: __trim(name) };
+    });
+  }
+  __homeCache = result;
+  try { host.cacheSet("converted-home", JSON.stringify(result), 10 * 60 * 1000); } catch (e) {}
+  return result;
+}
+function __categoriesFromClass(classList) {
+  var categories = [];
+  (classList || []).forEach(function (item) {
+    if (!__isObject(item)) return;
+    var id = __str(item.type_id !== undefined ? item.type_id : item.id);
+    var name = __trim(item.type_name || item.name || "");
+    if (name) categories.push({ id: id, name: name });
+  });
+  return categories;
+}
+function __spiderCategories(loaded) {
+  var categories = __categoriesFromClass(__spiderHome(loaded)["class"]);
+  return categories.length ? categories : [{ id: "", name: "全部" }];
+}
+function __spiderCatalog(loaded, page, category) {
+  var candidate = loaded.candidate;
+  if (!category && page === 1) {
+    var home = __spiderHome(loaded);
+    if (home.list && home.list.length) return __pageResult({ list: home.list, pagecount: 1 }, page, __config.baseURL);
+  }
+  if (typeof candidate.category !== "function") {
+    if (page === 1) return __pageResult(__spiderHome(loaded), page, __config.baseURL);
+    return { items: [], hasMore: false };
+  }
+  var tid = category;
+  if (!tid) {
+    var categories = __spiderCategories(loaded);
+    tid = categories.length ? categories[0].id : "";
+  }
+  return __pageResult(candidate.category(tid, page, false, {}), page, __config.baseURL);
+}
+function __spiderDetail(loaded, sourceId) {
+  var candidate = loaded.candidate;
+  if (typeof candidate.detail !== "function") throw new Error("转换源不支持详情");
+  var result = null;
+  var firstError = null;
+  try { result = __parseMaybeJSON(candidate.detail(sourceId)); } catch (e) { firstError = e; }
+  function empty(value) {
+    if (!value) return true;
+    if (Array.isArray(value)) return !value.length;
+    if (__isObject(value)) return !value.vod_play_url && !value.vod_name && !(value.list && value.list.length);
+    return true;
+  }
+  if (empty(result)) {
+    try {
+      var retry = __parseMaybeJSON(candidate.detail([sourceId]));
+      if (!empty(retry)) result = retry;
+    } catch (e) {
+      if (!result && firstError) throw firstError;
+    }
+  }
+  if (empty(result) && firstError) throw firstError;
+  return __detailFromVod(result, sourceId, __config.baseURL);
+}
+function __spiderPlay(loaded, flag, playId) {
+  var candidate = loaded.candidate;
+  if (typeof candidate.play !== "function") {
+    return __mediaFromPlay({ parse: 0, url: playId }, playId);
+  }
+  var result;
+  if (loaded.origin === "spider") {
+    result = candidate.play(playId, flag);
+  } else {
+    result = candidate.play(flag || "", playId, []);
+  }
+  return __mediaFromPlay(result, playId);
+}
+function __spiderSearch(loaded, page, query) {
+  var candidate = loaded.candidate;
+  if (typeof candidate.search !== "function") return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  var result = candidate.search.length >= 3
+    ? candidate.search(query, false, page)
+    : candidate.search(query, page);
+  return __pageResult(result, page, __config.baseURL);
+}
+
+// ---- DRpy 规则适配（js: / 函数式子集；经典选择器规则明确报错）----
+function __ruleHost(rule) {
+  var hostValue = rule.host;
+  if (typeof hostValue === "function") hostValue = hostValue();
+  hostValue = __trim(hostValue);
+  if (hostValue.indexOf("js:") === 0) {
+    var evaluated = __runRuleJS(hostValue.slice(3), { input: "", rule: rule });
+    hostValue = __trim(evaluated.input || evaluated.result || "");
+  }
+  return hostValue.replace(/\/+$/, "");
+}
+function __runRulePreprocess(rule) {
+  var code = rule["预处理"];
+  if (typeof code === "string" && __trim(code).indexOf("js:") === 0) {
+    __runRuleJS(__trim(code).slice(3), { input: __ruleHost(rule), rule: rule });
+    __applyRuleDefaults(rule);
+  }
+}
+function __runRuleJS(code, vars) {
+  vars = vars || {};
+  var capturedResult;
+  var hasResult = false;
+  __global.VODS = undefined;
+  __global.VOD = undefined;
+  __global.classes = undefined;
+  try { (0, eval)("VODS=undefined;VOD=undefined;classes=undefined;"); } catch (e) {}
+  var factory = new Function(
+    "input", "MY_URL", "HOST", "KEY", "flag", "rule",
+    "pdfa", "pdfh", "pd", "request", "fetch", "post", "setResult",
+    "CryptoJS", "md5", "base64Encode", "base64Decode", "log", "print", "setItem", "getItem", "local",
+    __str(code) +
+    "\n;return { input: input," +
+    " VODS: typeof VODS !== 'undefined' ? VODS : undefined," +
+    " VOD: typeof VOD !== 'undefined' ? VOD : undefined," +
+    " classes: typeof classes !== 'undefined' ? classes : undefined };"
+  );
+  var rule = vars.rule || {};
+  var hostValue = "";
+  try { hostValue = __ruleHost(rule); } catch (e) {}
+  var output = factory(
+    __str(vars.input), __str(vars.input), hostValue, __str(vars.key), __str(vars.flag), rule,
+    __pdfa, __pdfh,
+    function (html, selector, base) { return __pd(html, selector, base || hostValue); },
+    __request, __fetchText,
+    function (url, options) {
+      var opts = {};
+      if (options) for (var key in options) opts[key] = options[key];
+      opts.method = "POST";
+      return __request(url, opts);
+    },
+    function (value) { capturedResult = value; hasResult = true; },
+    __CryptoJS, __md5Hex, __base64Encode, __base64Decode,
+    function () { __console.log.apply(null, arguments); },
+    function () { __console.log.apply(null, arguments); },
+    __setItem, __getItem, __local
+  );
+  output = output || {};
+  output.result = hasResult ? capturedResult : undefined;
+  return output;
+}
+function __classicError(stage) {
+  return new Error("经典 DRpy 选择器规则暂不支持（" + stage + " 为选择器字符串），只支持 js: 代码或函数式规则");
+}
+function __ruleStageList(rule, stage, inputURL, key) {
+  var stageValue = rule[stage];
+  if (stageValue === "*" && stage !== "一级") stageValue = rule["一级"];
+  if (typeof stageValue === "function") {
+    return __vodList(stageValue(inputURL, key));
+  }
+  if (typeof stageValue === "string") {
+    var text = __trim(stageValue);
+    if (text.indexOf("js:") === 0) {
+      var output = __runRuleJS(text.slice(3), { input: inputURL, key: key, rule: rule });
+      if (Array.isArray(output.VODS)) return output.VODS;
+      if (output.result !== undefined) return __vodList(output.result);
+      if (Array.isArray(output.input)) return output.input;
+      return [];
+    }
+    if (text) throw __classicError(stage);
+  }
+  if (stageValue !== undefined && stageValue !== null && stageValue !== "") throw __classicError(stage);
+  throw new Error("DRpy 规则缺少" + stage + "，无法转换");
+}
+function __ruleCategories(rule) {
+  if (rule.class_name && rule.class_url) {
+    var names = __str(rule.class_name).split("&");
+    var urls = __str(rule.class_url).split("&");
+    var categories = names.map(function (name, index) {
+      return { id: __trim(urls[index]), name: __trim(name) };
+    }).filter(function (item) { return item.name; });
+    if (categories.length) return categories;
+  }
+  var classParse = rule.class_parse;
+  if (typeof classParse === "string" && __trim(classParse).indexOf("js:") === 0) {
+    var output = __runRuleJS(__trim(classParse).slice(3), { input: __ruleHost(rule), rule: rule });
+    var classes = output.classes || output.result || output.VODS || [];
+    var parsed = __categoriesFromClass(classes);
+    if (parsed.length) return parsed;
+  }
+  if (typeof classParse === "function") {
+    var fromFunction = __categoriesFromClass(classParse(__ruleHost(rule)));
+    if (fromFunction.length) return fromFunction;
+  }
+  return [{ id: "", name: "全部" }];
+}
+function __ruleURL(rule, template, category, page, key) {
+  var hostValue = __ruleHost(rule);
+  var url = __str(template || "");
+  url = url.replace(/fyclass/g, encodeURIComponent(__str(category)));
+  url = url.replace(/fypage/g, __str(page));
+  url = url.replace(/fyfilter/g, "");
+  if (key !== undefined) url = url.replace(/\*\*/g, encodeURIComponent(__str(key)));
+  return __absURL(hostValue + "/", url);
+}
+function __ruleCatalog(rule, page, category) {
+  if (!category && page === 1 && rule["推荐"] !== undefined && rule["推荐"] !== "") {
+    try {
+      var recommended = __ruleStageList(rule, "推荐", __ruleHost(rule), "");
+      if (recommended.length) {
+        return __pageResult({ list: recommended, pagecount: 1 }, page, __ruleHost(rule));
+      }
+    } catch (e) {
+      if (__str(e && e.message).indexOf("经典 DRpy") < 0) throw e;
+    }
+  }
+  var tid = category;
+  if (!tid) {
+    var categories = __ruleCategories(rule);
+    tid = categories.length ? categories[0].id : "";
+  }
+  var inputURL = __ruleURL(rule, rule.url, tid, page);
+  var list = __ruleStageList(rule, "一级", inputURL, "");
+  var result = __pageResult({ list: list }, page, __ruleHost(rule));
+  result.hasMore = list.length >= 10;
+  return result;
+}
+function __ruleSearch(rule, page, query) {
+  if (rule.searchable === 0 || rule.searchable === "0") {
+    return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  }
+  if (!rule.searchUrl) return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  var inputURL = __ruleURL(rule, rule.searchUrl, "", page, query);
+  var list = __ruleStageList(rule, "搜索", inputURL, query);
+  var result = __pageResult({ list: list }, page, __ruleHost(rule));
+  result.hasMore = list.length >= 10;
+  return result;
+}
+function __ruleDetail(rule, sourceId) {
+  var hostValue = __ruleHost(rule);
+  var stageValue = rule["二级"];
+  if (stageValue === "*") {
+    return __detailFromVod({
+      vod_id: sourceId,
+      vod_name: sourceId,
+      vod_play_from: "默认线路",
+      vod_play_url: "播放$" + sourceId
+    }, sourceId, hostValue);
+  }
+  var inputURL = __absURL(hostValue + "/", sourceId);
+  var vod = null;
+  if (typeof stageValue === "function") {
+    vod = __parseMaybeJSON(stageValue(inputURL));
+  } else if (typeof stageValue === "string" && __trim(stageValue).indexOf("js:") === 0) {
+    var output = __runRuleJS(__trim(stageValue).slice(3), { input: inputURL, rule: rule });
+    vod = output.VOD || output.result || output.input;
+  } else if (stageValue !== undefined && stageValue !== null && stageValue !== "") {
+    throw __classicError("二级");
+  } else {
+    throw new Error("DRpy 规则缺少二级，无法转换");
+  }
+  return __detailFromVod(vod, sourceId, hostValue);
+}
+function __rulePlay(rule, flag, playId) {
+  var lazy = rule.lazy;
+  var inputURL = __absURL(__ruleHost(rule) + "/", playId);
+  if (typeof lazy === "function") {
+    return __mediaFromPlay(lazy(inputURL, flag), playId);
+  }
+  if (typeof lazy === "string" && __trim(lazy).indexOf("js:") === 0) {
+    var output = __runRuleJS(__trim(lazy).slice(3), { input: inputURL, flag: flag, rule: rule });
+    var result = output.result !== undefined ? output.result : output.input;
+    return __mediaFromPlay(result, playId);
+  }
+  if (typeof lazy === "string" && __trim(lazy)) throw __classicError("lazy");
+  return __mediaFromPlay({ parse: rule.play_parse ? 1 : 0, url: inputURL }, playId);
+}
+
+// ---- MacCMS 适配 ----
+function __cmsFetch(query) {
+  var api = __str(__config.api);
+  var separator = api.indexOf("?") >= 0 ? (api.slice(-1) === "?" || api.slice(-1) === "&" ? "" : "&") : "?";
+  var response = __request(api + separator + query, { headers: __config.headers || {} });
+  var text = typeof response === "string" ? response : response.text;
+  var status = typeof response === "string" ? 200 : response.status;
+  if (!text) throw new Error("采集接口无响应（HTTP " + status + "）");
+  var data;
+  try { data = JSON.parse(text); } catch (e) {
+    throw new Error("采集接口返回不是 JSON，请检查接口地址");
+  }
+  return data;
+}
+function __cmsCategories() {
+  if (__config.categories && __config.categories.length) return __config.categories;
+  var data = __cmsFetch("ac=list");
+  var categories = __categoriesFromClass(data["class"] || []);
+  if (!categories.length) {
+    data = __cmsFetch("ac=videolist&pg=1");
+    categories = __categoriesFromClass(data["class"] || []);
+  }
+  return categories.length ? categories : [{ id: "", name: "全部" }];
+}
+function __cmsPage(query, fallbackQuery, page) {
+  var data = __cmsFetch(query);
+  if ((!data.list || !data.list.length) && page === 1 && fallbackQuery) {
+    try {
+      var fallback = __cmsFetch(fallbackQuery);
+      if (fallback.list && fallback.list.length) data = fallback;
+    } catch (e) {}
+  }
+  return __pageResult(data, page, __config.baseURL);
+}
+function __cmsCatalog(page, category) {
+  var tid = category ? "&t=" + encodeURIComponent(category) : "";
+  return __cmsPage(
+    "ac=videolist" + tid + "&pg=" + page,
+    "ac=detail" + tid + "&pg=" + page,
+    page
+  );
+}
+function __cmsSearch(page, query) {
+  var wd = "&wd=" + encodeURIComponent(query);
+  return __cmsPage("ac=videolist" + wd + "&pg=" + page, "ac=detail" + wd + "&pg=" + page, page);
+}
+function __cmsDetail(sourceId) {
+  var data = __cmsFetch("ac=detail&ids=" + encodeURIComponent(sourceId));
+  if (!data.list || !data.list.length) throw new Error("采集接口详情为空");
+  return __detailFromVod(data.list[0], sourceId, __config.baseURL);
+}
+
+// ---- guo 模块导出 ----
+var __knownCategories = null;
+module.exports = {
+  validCategory: function (category) {
+    if (!category) return true;
+    if (!__knownCategories) return true;
+    return __knownCategories.some(function (item) { return item.id === category; });
+  },
+  categories: function () {
+    var loaded = __ensureInit();
+    var categories;
+    if (loaded.kind === "native") return loaded.candidate.categories();
+    if (loaded.kind === "cms") categories = __cmsCategories();
+    else if (loaded.kind === "rule") categories = __ruleCategories(loaded.candidate);
+    else categories = __spiderCategories(loaded);
+    __knownCategories = categories;
+    return categories;
+  },
+  catalogPage: function (page, category) {
+    var loaded = __ensureInit();
+    page = Number(page) || 1;
+    if (loaded.kind === "native") return loaded.candidate.catalogPage(page, category);
+    if (loaded.kind === "cms") return __cmsCatalog(page, category);
+    if (loaded.kind === "rule") return __ruleCatalog(loaded.candidate, page, category);
+    return __spiderCatalog(loaded, page, category);
+  },
+  search: function (page, query) {
+    var loaded = __ensureInit();
+    page = Number(page) || 1;
+    if (loaded.kind === "native") {
+      if (typeof loaded.candidate.search !== "function") return { items: [], hasMore: false, warning: "该源不支持搜索" };
+      return loaded.candidate.search(page, query);
+    }
+    if (loaded.kind === "cms") return __cmsSearch(page, query);
+    if (loaded.kind === "rule") return __ruleSearch(loaded.candidate, page, query);
+    return __spiderSearch(loaded, page, query);
+  },
+  detail: function (sourceId) {
+    var loaded = __ensureInit();
+    if (loaded.kind === "native") return loaded.candidate.detail(sourceId);
+    if (loaded.kind === "cms") return __cmsDetail(sourceId);
+    if (loaded.kind === "rule") return __ruleDetail(loaded.candidate, sourceId);
+    return __spiderDetail(loaded, sourceId);
+  },
+  resolveMedia: function (task) {
+    var loaded = __ensureInit();
+    if (loaded.kind === "native") return loaded.candidate.resolveMedia(task);
+    var payload = __chapterPayload(task);
+    if (!payload.u) throw new Error("分集缺少播放标识，请刷新详情后重试");
+    function playOne(flag, playId) {
+      if (loaded.kind === "cms") {
+        var url = __absURL(__config.baseURL || "", playId);
+        var parse = /\.(html?|php)(\?|#|$)/i.test(url) && !/\.(m3u8|mp4|flv|mkv)(\?|#|$)/i.test(url) ? 1 : 0;
+        return __mediaFromPlay({ parse: parse, url: url }, playId);
+      }
+      if (loaded.kind === "rule") return __rulePlay(loaded.candidate, flag, playId);
+      return __spiderPlay(loaded, flag, playId);
+    }
+    var attempts = [{ f: payload.f, u: payload.u }].concat(payload.alt || []);
+    var media = null;
+    var variants = [];
+    var lastError = null;
+    for (var i = 0; i < attempts.length; i++) {
+      try {
+        var resolved = playOne(attempts[i].f, attempts[i].u);
+        if (!media) {
+          media = resolved;
+          if (resolved.variants) variants = variants.concat(resolved.variants);
+        } else {
+          variants.push({ url: resolved.url, referer: resolved.referer, credentials: resolved.credentials });
+        }
+      } catch (e) {
+        lastError = e;
+        if (!media && i === attempts.length - 1) throw e;
+      }
+      if (media && variants.length >= 3) break;
+    }
+    if (!media) throw lastError || new Error("播放解析失败");
+    delete media.variants;
+    if (variants.length) media.variants = variants.slice(0, 3);
+    return media;
+  }
+};
+`

@@ -1,0 +1,163 @@
+# PY 源（TVBox Python / base.spider）支持
+
+首版状态：**识别 + 转换 + 桌面真跑；Android/iOS 明确报错，未内嵌解释器。**
+
+## 方案评估
+
+| 方案 | 结论 |
+| --- | --- |
+| A. 转成 guo JS 模块，在 JS 里实现 Python 子集解释器 | 不现实。真实 PY 源用类、装饰器、生成器、正则、hashlib、threading、第三方库，子集解释器维护成本远超内嵌 CPython，且必然在长尾源上静默出错。 |
+| B. Go 核心 cgo 内嵌 CPython（三端打包 BeeWare/Chaquopy） | 正道，但工作量大：每端一套打包、签名、体积与 CI 改动，且 Go↔CPython 桥（GIL、线程、回调）要单独验证。接入步骤见下文，作为第二阶段。 |
+| C. 安装时识别并生成模块，运行时执行 | **首版采用。** 生成普通 guo JS 模块（原始 PY 代码 base64 随模块保存，JS 只做字段映射），执行经 `host.pyCall` 交给宿主运行时：桌面用系统 Python 3 子进程真跑；移动端暂无运行时，入口抛「PY 运行时未内置」明确错误，模块可安装/列出/卸载，代码不丢。 |
+
+## 首版已实现
+
+代码都在 `native/core/` 新增文件，未改既有文件：
+
+- `module_py_source.go`
+  - 转换入口（供 `module_install.go` 调用）：
+    ```go
+    func convertPythonSource(raw []byte) (manifest, code []byte, ok bool, err error)
+    func convertPythonSourceExt(raw []byte, extend string) (manifest, code []byte, ok bool, err error)
+    ```
+    `ok=false` = 不是 PY 源，继续原有 zip/JS/CMS 路径；`ok=true, err!=nil`
+    = 确认是 PY 源但转换失败（如超 2.5MB、import 了 `base.spider`
+    却没有 `class Spider`），把 `err` 直接报给用户。`ok=true, err=nil`
+    时 `manifest/code` 可直接走 `parseModule` + `writeModuleLocked`。
+    `extend` 是 TVBox 订阅配置给源的初始化参数，运行时传给
+    `Spider.init(extend)`；没有就用无 Ext 版本。
+  - 识别：`class Spider(...)` + TVBox 方法（homeContent /
+    categoryContent / detailContent / searchContent / playerContent
+    等），或 import `base.spider`。JSON/JS/zip/普通文本不误判。
+  - 元数据静态提取（安装预览不执行源代码）：名称取 `getName()`
+    字面量返回，其次 `name = "..."`，都没有用摘要占位名；
+    id 为 `py` + 代码 SHA256 前 12 位（同代码重装覆盖同一模块）；
+    `hosts` 静态提取代码里的 http(s) 主机名（上限 32）；
+    manifest 另带 `convertedFrom: "tvbox-python"` 与 `pySha256`。
+  - 生成的 `main.js` 实现 `validCategory/categories/catalogPage/
+    search/detail/resolveMedia`，把 TVBox dict 映射成 guo 接口：
+    `class[]→分类`、`list[]→{items,hasMore}`（pagecount 判翻页）、
+    `vod_play_from/vod_play_url`（`$$$`/`#`/`$`）→剧集；
+    分类 `type_id` 含 `|`/`/` 时编码透传（guo 分类 id 不允许
+    这些字符，真源如五平台的 `tx|movie`）；
+    剧集标识里编码 `[flag, episodeId]`，`playerContent` 的
+    `header` 提取 Referer/User-Agent/Cookie/Origin。
+    `parse=1/jx=1` 且非直链时报「不支持 WebView 解析」。
+- `module_py_bootstrap.go`：子进程内 Python 引导。`requests`
+  垫片（urllib 实现 Session/cookies/重定向/multipart/异常类）+
+  `base.spider` 垫片（fetch/post/getProxyUrl/log 等），语义参考
+  映果插件 `PythonSource.swift`。每源独立命名空间 exec、Spider
+  实例常驻；方法参数按签名裁剪（兼容 searchContent 少参等变体）；
+  源的 `print` 重定向 stderr，不污染协议。
+- `module_py_runtime_desktop.go`（darwin/linux/windows）：系统
+  Python 3 子进程运行时。每源一个常驻进程（上限 8，空闲 10 分钟
+  回收），stdin 按行 JSON 串行调用，单次超时 55 秒（模块调用
+  上限 60 秒），超时/崩溃淘汰进程重建，源自身异常不杀进程。
+  Python 查找：`YINGGUO_PYTHON` 环境变量优先；macOS 依次
+  Homebrew、`/usr/local`、系统 python3（无 Xcode CLT 时
+  `/usr/bin/python3` 是弹安装框的占位程序，确认 `xcode-select`
+  可用才用）；Windows 依次 `py` 启动器、`python`、`python3`
+  （Store 占位程序靠 `--version` 探测排除）；Linux 用 PATH 的
+  `python3`。要求 ≥3.8，找不到时报明确错误并给安装指引。
+- `module_py_runtime_stub.go`（android/ios 等）：直接返回
+  「PY 运行时未内置」错误。
+
+### 还差的接线（不在本批文件内）
+
+`host.pyCall` 需要在 `module_host.go` 的 `hostUtilities` 里加
+一行（生成 JS 已按此协议写好，未接线时自动降级为占位报错）：
+
+```go
+"pyCall": func(request string) (string, error) {
+    return pyHostCall(instance.ctx, p.module.manifest.ID, request)
+},
+```
+
+`module_install.go` 在拿到原始文件字节后、按 zip 解析之前调用
+`convertPythonSource`（订阅导入若带 ext 用 `convertPythonSourceExt`），
+`ok` 时走与 zip 模块相同的 parse/落盘/注册路径即可。安装确认
+界面应提示：**PY 源是代码，以当前用户权限运行，只加可信来源**
+（桌面子进程无沙箱；移动端内嵌后同理）。
+
+### 首版限制（如实）
+
+- Android/iOS 不能跑（见下阶段）。
+- `localProxy` 未接：`getProxyUrl()` 返回空串，依赖本地代理
+  解密 m3u8 的源播放会失败。接法：复用现有 loopback 流服务加
+  一条路由转调 `pyHostCall` 风格的 `localProxy(params)`，
+  返回 `[code, mime, body, headers]`。
+- 分类筛选（filters）不透传：guo 分类接口无筛选参数，
+  `categoryContent` 的 extend 传空 dict。
+- 三方 C 扩展（lxml/Crypto/PIL 等）桌面靠用户自装
+  （`pip install`），缺失时报错会点名库名；纯 Python +
+  标准库 + requests 垫片的源可直接跑。
+- `playerContent` 的自定义 header 只保留
+  Referer/User-Agent/Cookie/Origin（guo 媒体凭据模型所限）。
+- PY 代码上限 2.5MB（base64 后须装进 4MB 的 main.js）。
+
+## 第二阶段：三端内嵌 CPython
+
+目标形态：`pyRuntimeCall` 在移动端也真跑，协议与垫片不变
+（`module_py_bootstrap.go` 的垫片/分发逻辑可原样搬进内嵌
+解释器，桌面子进程与移动内嵌共用一份语义）。两条路线：
+
+### 路线 1（推荐）：Go 核心 dlopen libpython
+
+与映果插件 iOS 的做法一致（BeeWare Python-Apple-support 3.13，
+插件 CI 已验证：下载 `Python-3.13-iOS-support` 包、嵌入
+`Python.framework` + 精简标准库、运行时 dlopen + dlsym 调
+C API，解释器缺失只影响 PY 源不拖垮本体）。搬到本仓：
+
+- **iOS**：CI `ios` job 在 `scripts/build_ios.py` 前下载
+  BeeWare `Python-3.13-iOS-support.b15.tar.gz`（版本与插件
+  对齐），把 `Python.xcframework` 的 ios-arm64 切片与精简
+  标准库（删 test/idlelib/tkinter 等，lib-dynload 的 `.so`
+  按 BeeWare 方式做 `.fwork` 占位）放进 Runner 的
+  Frameworks 并签名。Go 侧新增 `module_py_runtime_ios.go`
+  （cgo，`dlopen`/`dlsym`，不静态链接）：`Py_SetProgramName`
+  传 `wchar_t*`、`Py_Initialize` 后 `PyEval_SaveThread` 释放
+  GIL、原生模块用 `PyModule_Create2(def, 1013)`——这三条是
+  插件真机踩过的坑，照抄结论。体积增量估计 10–15MB
+  （framework + 精简 stdlib，压缩后；未实测）。
+- **macOS**：首版已可用系统 python3；要免依赖可同样嵌
+  BeeWare macOS 切片（universal2），或继续子进程但打包一份
+  python-build-standalone 到 .app 内、子进程指向它——后者
+  改动最小、崩溃隔离最好，体积增量估计 15–25MB。macOS
+  当前非沙箱（entitlements `app-sandbox=false`），子进程
+  路线无额外障碍；若将来开沙箱需 `network.client` 等权限。
+- **Android**：BeeWare 有 Python-Android-support（实验性），
+  或用 CPython 官方 Android 构建（3.13+ PEP 738）产出的
+  `libpython3.13.so` + 标准库 zip，按 ABI（arm64-v8a 优先，
+  armeabi-v7a/x86_64 视需要）放进 `jniLibs`，标准库放
+  assets 首启解压。Go 侧 cgo dlopen 同 iOS 桥。体积增量
+  每 ABI 估计 12–20MB（`--split-per-abi` 已开，按 ABI 分包
+  不叠加）。注意 16KB page size 对齐（现有 NDK 链接参数已
+  处理核心库，libpython 需同样校验）。
+
+桥接实现要点：解释器进程内单例、专用串行队列（GIL 下所有
+调用排队，与桌面每源一进程不同，源之间共享解释器但独立
+命名空间，参考插件 `__guo_load/__guo_invoke` 分发）；网络
+仍走垫片 urllib（移动端无宿主 HTTP 注入时）或注入原生
+`_guo_native.http` 复用核心的 TLS/代理；超时靠
+`PyErr_SetInterrupt` 式异步异常或看门狗，无法强杀时标记
+源不可用。工作量估计：iOS 1–2 天（含 CI 打包与真机验证），
+Android 2–3 天（ABI/解压/对齐），桥接层共用约 1 天。
+
+### 路线 2：Android Chaquopy（Flutter 集成）
+
+`android/app/build.gradle.kts` 加 `com.chaquo.python` 插件，
+`chaquopy { defaultConfig { version = "3.12"; pip { install("requests") } } }`，
+Python 代码放 `android/app/src/main/python/`，Kotlin 侧
+`Python.getInstance().getModule(...)` 调用。问题：guo 模块
+调用链在 Go 核心里同步执行（goja），Go→Java 回调要经 JNI
+全局引用在核心启动时注册，桥比路线 1 更绕；且 Chaquopy
+与 Flutter Gradle 插件的版本兼容、ABI splits 配置都要
+单独趟。体积增量每 ABI 估计 15–25MB（含 pip 包时更大）。
+除非决定把 PY 执行整体搬到 Flutter 层，否则不推荐。
+
+### 不做的事
+
+- 不在 JS 里写 Python 解释器（方案 A）。
+- 不把 PY 源转发到远程服务器执行（隐私与可用性都不行）。
+- 内嵌后仍不承诺所有源可跑：C 扩展依赖、localProxy、
+  WebView 解析（parse=1）是已知长尾，逐源处理。

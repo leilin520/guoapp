@@ -223,7 +223,7 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['zip'],
+        allowedExtensions: ['zip', 'js', 'py', 'json', 'txt'],
       );
     } on PlatformException catch (error) {
       if (error.code == 'explorer_not_found') {
@@ -240,7 +240,7 @@ class _ModulesPageState extends State<ModulesPage>
       }
       location = path.join(
         (await getApplicationCacheDirectory()).path,
-        'module-picked.zip',
+        'module-picked${path.extension(file.name)}',
       );
       await File(location).writeAsBytes(await file.readAsBytes());
     }
@@ -527,6 +527,9 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('选择本地文件'),
+            subtitle: tr(
+              '支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装',
+            ),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
           ),
@@ -536,6 +539,7 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('输入下载地址'),
+            subtitle: tr('模块包、.js 源、CMS 接口或订阅地址，转换后安装'),
             enabled: enabled,
             onTap: enabled ? _installAddress : null,
           ),
@@ -1486,7 +1490,9 @@ class _AddressDialogState extends State<_AddressDialog> {
       controller: _controller,
       autofocus: true,
       url: true,
-      decoration: const InputDecoration(hintText: 'https://…/module.zip'),
+      decoration: const InputDecoration(
+        hintText: 'https://…/module.zip、source.js 或 CMS 接口',
+      ),
       onSubmitted: (_) => _submit(),
     ),
     actions: [

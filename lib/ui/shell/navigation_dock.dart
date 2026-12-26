@@ -8,6 +8,21 @@ import 'dock_glass.dart';
 import 'dock_motion.dart';
 import 'page_transition.dart';
 
+/// 移动端（IPA/APK）底栏固定为浮动毛玻璃胶囊气泡：不管之前存的是传统
+/// 全宽底栏还是纯色材质，都归一成悬浮 + 磨砂/液态玻璃（BackdropFilter
+/// 半透明模糊），其余偏好（不透明度、滚动自动收起）原样保留。
+DockPreferences capsuleDockPreferences(DockPreferences prefs) {
+  final chosen = prefs.style == DockStyle.floating
+      ? prefs.floatingMaterial
+      : prefs.classicMaterial;
+  final material = chosen == DockMaterial.solid ? DockMaterial.frosted : chosen;
+  if (prefs.style == DockStyle.floating &&
+      prefs.floatingMaterial == material) {
+    return prefs;
+  }
+  return prefs.copyWith(style: DockStyle.floating, material: material);
+}
+
 class NavigationDock extends StatefulWidget {
   const NavigationDock({
     super.key,

@@ -17,6 +17,15 @@ bool get desktopPlatform => switch (defaultTargetPlatform) {
   _ => false,
 };
 
+// 平台判断统一走 defaultTargetPlatform（web 安全，不用 dart:io 的 Platform）。
+// 导航形态按平台定：移动端（IPA/APK）底部胶囊气泡，macOS（DMG）左侧竖栏。
+bool get macOSPlatform => defaultTargetPlatform == TargetPlatform.macOS;
+
+bool get mobilePlatform => switch (defaultTargetPlatform) {
+  TargetPlatform.iOS || TargetPlatform.android => true,
+  _ => false,
+};
+
 enum _Breakpoint { formFactor, roomy, wideSearch, playerRoomy }
 
 FormFactor _autoFormFactor(Size size) {

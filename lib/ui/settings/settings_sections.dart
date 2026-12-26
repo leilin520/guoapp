@@ -851,6 +851,10 @@ class SettingsSection extends StatelessWidget {
             title: appName,
             value: version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]),
           ),
+          SettingsTile(
+            title: tr('该应用基于 Xanerix/guoapp 二创'),
+            subtitle: tr('GPL-3.0 开源，源码见 leilin520/guoapp'),
+          ),
           const _UpdateCheckTile(),
           SwitchTile(
             title: tr('启动时检查更新'),

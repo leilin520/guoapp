@@ -174,8 +174,10 @@ Future<void> openDramaDetail(
   Widget page(BuildContext context) =>
       DetailPage(store: store, drama: drama, autoplay: autoplay);
 
+  // macOS 左侧竖栏常驻，详情开在右侧内容区，不走根导航盖住侧栏。
   if (AppScope.formFactorOf(context) == FormFactor.window &&
-      !store.desktopSidebar) {
+      !store.desktopSidebar &&
+      !macOSPlatform) {
     return Navigator.of(
       context,
       rootNavigator: true,

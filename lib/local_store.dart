@@ -56,11 +56,11 @@ const _backupFlagDefaults = {
   'translateContent': false,
   'blurCoversButton': true,
   'blurAllCovers': true,
-  'checkUpdates': true,
+  'checkUpdates': false,
   'exportAfterDownload': false,
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
-  'shareUsage': true,
+  'shareUsage': false,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
