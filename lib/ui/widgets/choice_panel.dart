@@ -12,10 +12,14 @@ import 'group_card.dart';
 import 'translated_text.dart';
 
 class ChoiceOption<T> {
-  const ChoiceOption(this.value, this.label, {this.translate});
+  const ChoiceOption(this.value, this.label, {this.translate, this.group});
   final T value;
   final String label;
   final String? translate;
+
+  /// 分类筛选归属（见 [showChoicePanel] 的 filters）；null 表示
+  /// 只出现在「全部」里。
+  final String? group;
 }
 
 class ChoiceGrid {
@@ -50,6 +54,9 @@ class ChoiceGrid {
 
 typedef ChoiceAction = ({String label, IconData icon, VoidCallback onPressed});
 
+/// [filters] 非空时标题下多一行分类筛选胶囊：首项是「全部」
+/// （显示名自定），其余每项既是显示名、也与 [ChoiceOption.group]
+/// 匹配，点哪类只列哪类。默认打开停在「全部」。
 Future<T?> showChoicePanel<T>({
   required BuildContext context,
   required String title,
@@ -57,6 +64,7 @@ Future<T?> showChoicePanel<T>({
   required T? selected,
   required ChoiceGrid grid,
   ChoiceAction? action,
+  List<String>? filters,
 }) {
   final form = AppScope.formFactorOf(context);
   final twoLine = options.any((option) => option.translate != null);
@@ -73,6 +81,7 @@ Future<T?> showChoicePanel<T>({
     twoLine: twoLine,
     columns: twoLine ? math.max(2, columns - 1) : columns,
     action: action,
+    filters: filters,
   );
   switch (form) {
     case FormFactor.phone:
@@ -161,7 +170,7 @@ Future<T?> showAnchoredPanel<T>({
   );
 }
 
-class _ChoicePanel<T> extends StatelessWidget {
+class _ChoicePanel<T> extends StatefulWidget {
   const _ChoicePanel({
     required this.form,
     required this.title,
@@ -170,6 +179,7 @@ class _ChoicePanel<T> extends StatelessWidget {
     required this.twoLine,
     required this.columns,
     required this.action,
+    required this.filters,
   });
   final FormFactor form;
   final String title;
@@ -178,9 +188,81 @@ class _ChoicePanel<T> extends StatelessWidget {
   final bool twoLine;
   final int columns;
   final ChoiceAction? action;
+  final List<String>? filters;
+
+  @override
+  State<_ChoicePanel<T>> createState() => _ChoicePanelState<T>();
+}
+
+class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
+  // 当前分类下标（0 = 全部）；_filterTouched 后格子不再 autofocus，
+  // 免得切分类时焦点从胶囊被新出现的已选格子抢走（电视/桌面）。
+  int _filter = 0;
+  bool _filterTouched = false;
+
+  List<ChoiceOption<T>> get _visible {
+    final filters = widget.filters;
+    if (filters == null || _filter == 0) return widget.options;
+    final group = filters[_filter];
+    return [
+      for (final option in widget.options)
+        if (option.group == group) option,
+    ];
+  }
+
+  Widget _filterChip(String label, int index, bool television) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = index == _filter;
+    return FocusRing(
+      radius: 999,
+      child: Material(
+        color: selected ? colors.secondaryContainer : Colors.transparent,
+        shape: StadiumBorder(
+          side: selected
+              ? BorderSide.none
+              : BorderSide(color: colors.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusColor: Colors.transparent,
+          onTap: () => setState(() {
+            _filter = index;
+            _filterTouched = true;
+          }),
+          child: Semantics(
+            button: true,
+            selected: selected,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: television ? 18 : 14,
+                vertical: television ? 9 : 7,
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: television ? 15 : 13.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected
+                      ? colors.onSecondaryContainer
+                      : colors.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final form = widget.form;
+    final title = widget.title;
+    final options = _visible;
+    final selected = widget.selected;
+    final twoLine = widget.twoLine;
+    final columns = widget.columns;
+    final action = widget.action;
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final television = form == FormFactor.television;
@@ -229,37 +311,64 @@ class _ChoicePanel<T> extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
-          SizedBox(height: television ? 20 : 12),
-          Flexible(
-            child: Padding(
+          if (widget.filters case final filters?) ...[
+            SizedBox(height: television ? 16 : 10),
+            Padding(
               padding: EdgeInsets.only(
                 right: form == FormFactor.phone ? 12 : 0,
               ),
-              child: GridView.builder(
-                shrinkWrap: true,
-                padding: EdgeInsets.all(television ? 12 : 6),
-                itemCount: options.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisSpacing: spacing,
-                  crossAxisSpacing: spacing,
-                  mainAxisExtent: switch ((form, twoLine)) {
-                    (FormFactor.phone, false) => 44,
-                    (FormFactor.phone, true) => 58,
-                    (FormFactor.pad || FormFactor.window, false) => 36,
-                    (FormFactor.pad || FormFactor.window, true) => 50,
-                    (FormFactor.television, false) => 48,
-                    (FormFactor.television, true) => 64,
-                  },
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < filters.length; i++)
+                    _filterChip(filters[i], i, television),
+                ],
+              ),
+            ),
+          ],
+          SizedBox(height: television ? 20 : 12),
+          if (options.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 12),
+              child: Text(
+                tr('该分类暂无站源'),
+                style: (television ? text.bodyLarge : text.bodyMedium)
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            )
+          else
+            Flexible(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: form == FormFactor.phone ? 12 : 0,
                 ),
-                itemBuilder: (context, index) => _ChoiceCell<T>(
-                  option: options[index],
-                  selected: options[index].value == selected,
-                  form: form,
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.all(television ? 12 : 6),
+                  itemCount: options.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: spacing,
+                    crossAxisSpacing: spacing,
+                    mainAxisExtent: switch ((form, twoLine)) {
+                      (FormFactor.phone, false) => 44,
+                      (FormFactor.phone, true) => 58,
+                      (FormFactor.pad || FormFactor.window, false) => 36,
+                      (FormFactor.pad || FormFactor.window, true) => 50,
+                      (FormFactor.television, false) => 48,
+                      (FormFactor.television, true) => 64,
+                    },
+                  ),
+                  itemBuilder: (context, index) => _ChoiceCell<T>(
+                    option: options[index],
+                    selected: options[index].value == selected,
+                    form: form,
+                    autofocus: !_filterTouched,
+                  ),
                 ),
               ),
             ),
-          ),
           if (action case final action?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -286,10 +395,12 @@ class _ChoiceCell<T> extends StatelessWidget {
     required this.option,
     required this.selected,
     required this.form,
+    this.autofocus = true,
   });
   final ChoiceOption<T> option;
   final bool selected;
   final FormFactor form;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +422,7 @@ class _ChoiceCell<T> extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          autofocus: selected,
+          autofocus: autofocus && selected,
           focusColor: Colors.transparent,
           onTap: () => Navigator.pop(context, option.value),
           child: Semantics(

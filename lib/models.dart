@@ -4,6 +4,9 @@ import 'app_language.dart';
 
 const hongguoSourceId = 'hongguo';
 
+/// 用户导入的直播源（m3u/txt）在播放链路里的伪站源 id。
+const liveSourceId = 'live';
+
 final _sourceIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
 
 bool validSourceId(String id) => _sourceIdPattern.hasMatch(id);

@@ -23,6 +23,10 @@ Future<bool> downloadEpisodes(
   List<Episode> episodes,
 ) async {
   if (episodes.isEmpty) return false;
+  if (detail.drama.source == liveSourceId) {
+    showMessage(context, tr('直播不支持下载'));
+    return false;
+  }
   final messenger = ScaffoldMessenger.of(context);
   try {
     final added = await enqueueEpisodes(

@@ -214,15 +214,7 @@ class AppearanceSettings extends StatelessWidget {
             onChanged: (value) =>
                 saveSetting(context, () => store.setDesktopSidebar(value)),
           ),
-        if (!scope.television)
-          SwitchTile(
-            title: tr('底栏显示历史'),
-            subtitle: tr('关闭后仍可在「我的」查看'),
-            value: store.historyTab,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setHistoryTab(value)),
-          )
-        else
+        if (scope.television)
           SwitchTile(
             title: tr('搜索字母键盘'),
             subtitle: tr('按拼音首字母搜，关闭时用系统输入法'),
@@ -720,6 +712,11 @@ class _DockSectionState extends State<_DockSection> {
         label: tr('发现'),
       ),
       NavigationDestination(
+        icon: const Icon(Icons.live_tv_outlined),
+        selectedIcon: const Icon(Icons.live_tv_rounded),
+        label: tr('直播'),
+      ),
+      NavigationDestination(
         icon: const Icon(Icons.search_rounded),
         selectedIcon: const Icon(Icons.search_rounded),
         label: tr('搜索'),
@@ -729,12 +726,6 @@ class _DockSectionState extends State<_DockSection> {
         selectedIcon: const Icon(Icons.bookmark_rounded),
         label: tr('收藏'),
       ),
-      if (widget.store.historyTab)
-        NavigationDestination(
-          icon: const Icon(Icons.history_rounded),
-          selectedIcon: const Icon(Icons.history_rounded),
-          label: tr('历史'),
-        ),
       NavigationDestination(
         icon: const Icon(Icons.person_outline_rounded),
         selectedIcon: const Icon(Icons.person_rounded),

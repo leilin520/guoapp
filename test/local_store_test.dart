@@ -440,7 +440,6 @@ void main() {
       await store.setThemeColor(ThemeColor.violet);
       await store.setAutoExport(true);
       await store.setShareUsage(false);
-      await store.setHistoryTab(false);
       final backup = await store.exportBackup();
       expect(backup, isNot(contains('stays-local')));
 
@@ -451,7 +450,6 @@ void main() {
       await store.setThemeColor(ThemeColor.blue);
       await store.setAutoExport(false);
       await store.setShareUsage(true);
-      await store.setHistoryTab(true);
       await store.importBackup(backup);
 
       final restarted = await restartStore(store);
@@ -462,7 +460,6 @@ void main() {
       expect(restarted.themeColor, ThemeColor.violet);
       expect(restarted.autoExport, isTrue);
       expect(restarted.shareUsage, isFalse);
-      expect(restarted.historyTab, isFalse);
       expect(restarted.preferences.getString('plugin_secret'), 'stays-local');
     });
 

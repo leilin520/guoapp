@@ -50,7 +50,6 @@ const _movedTexts = {'themeColor', 'ignoredUpdate'};
 const _backupFlagDefaults = {
   'followSystemColor': true,
   'televisionKeyboard': false,
-  'historyTab': true,
   'exploreBanner': true,
   'pureBlack': false,
   'translateContent': false,
@@ -212,7 +211,6 @@ class LocalStore extends ChangeNotifier {
     blurAllCovers,
     incognitoBrowse,
     canBrowse,
-    historyTab,
     sideBarExpanded,
     desktopSidebar,
     pageAnimation,
@@ -755,7 +753,6 @@ class LocalStore extends ChangeNotifier {
   }
 
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
-  bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
   bool get pureBlack => _backupFlag('pureBlack');
 
@@ -1144,7 +1141,6 @@ class LocalStore extends ChangeNotifier {
   );
   Future<void> setTelevisionKeyboard(bool value) =>
       _setting('televisionKeyboard', value);
-  Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setBackgroundImage(String name) =>

@@ -22,7 +22,7 @@ import '../app_scope.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
-import '../history/history_page.dart';
+import '../live/live_page.dart';
 import '../mine/mine_page.dart';
 import '../search/global_search_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -38,9 +38,9 @@ import '../widgets/source_bar.dart';
 
 enum AppTab {
   explore('发现', Icons.explore_outlined, Icons.explore),
+  live('直播', Icons.live_tv_outlined, Icons.live_tv_rounded),
   search('搜索', Icons.search_rounded, Icons.search_rounded),
   follow('收藏', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
-  history('历史', Icons.history_rounded, Icons.history_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
 
   const AppTab(this._label, this.icon, this.selectedIcon);
@@ -242,9 +242,8 @@ class AppShellState extends State<AppShell>
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
       if (switch (tab) {
-        AppTab.explore || AppTab.search => widget.store.canBrowse,
-        AppTab.history =>
-          widget.store.historyTab && !AppScope.of(context).television,
+        AppTab.explore || AppTab.live || AppTab.search =>
+          widget.store.canBrowse,
         AppTab.follow || AppTab.mine => true,
       })
         tab,
@@ -377,7 +376,7 @@ class AppShellState extends State<AppShell>
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
-    AppTab.history => HistoryPage(store: widget.store, root: true),
+    AppTab.live => LivePage(store: widget.store),
     AppTab.mine => MinePage(
       store: widget.store,
       downloads: _downloads!,
@@ -486,8 +485,8 @@ class AppShellState extends State<AppShell>
                           AppTab.follow => _followEntry,
                           AppTab.mine => _mineEntry,
                           AppTab.explore ||
-                          AppTab.search ||
-                          AppTab.history => null,
+                          AppTab.live ||
+                          AppTab.search => null,
                         };
                         if (event is KeyUpEvent ||
                             event.logicalKey != LogicalKeyboardKey.arrowDown ||

@@ -268,6 +268,9 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get incognito => store.isIncognito(detail.drama.source);
 
+  /// 直播频道（用户导入的 m3u/txt）：不记进度、不探活线路、换线从直播点播。
+  bool get _live => detail.drama.source == liveSourceId;
+
   void _diary(String message) {
     if (!incognito) DiaryService.add(message);
   }
@@ -1261,7 +1264,8 @@ class PlaybackSession extends ChangeNotifier {
   /// 探活全部播放源并重排（可用按速度在前、不可用最后），
   /// 当前选中的那条跟着走，不打断正在播的。
   Future<void> _probeLines({bool force = false}) async {
-    if (_lines.length < 2 || _closed) return;
+    // 直播备用线路不探活（直链无站源解析），保持导入顺序，失败时自动换线。
+    if (_lines.length < 2 || _closed || _live) return;
     if (!force &&
         _lines.every((line) => _lineProbes[line] != null) &&
         !_lines.any((line) => _lineProbes[line]?.probing == true)) {
@@ -1359,7 +1363,7 @@ class PlaybackSession extends ChangeNotifier {
     _diary('[Play] 切换播放源 ${line.name} 第${line.episodes[target].number}集');
     await play(
       target,
-      position: position,
+      position: _live ? 0 : position,
       recovery: PlaybackRecoveryAction.line,
     );
   }
@@ -1465,26 +1469,30 @@ class PlaybackSession extends ChangeNotifier {
     _startupTimer = null;
     if (_closed || _progressed || !_playIntent || _error != null) return;
     final ticket = _generation;
-    _startupTimer = Timer(PlaybackHealth.startupTimeout, () {
-      _startupTimer = null;
-      if (!_current(ticket) ||
-          !_foreground ||
-          !_playIntent ||
-          _progressed ||
-          _error != null ||
-          _plan == null ||
-          _plan!.local) {
-        return;
-      }
-      final position = player.state.position.inMilliseconds / 1000;
-      if (position > _startupPosition + 0.3) {
-        _progressed = true;
-        _linePolicy.noteProgress();
-        return;
-      }
-      _diary('[Play] 起播 6 秒无进度，自动换源');
-      unawaited(_recover('startup_no_progress'));
-    });
+    // 直播流（尤其 FLV）首帧慢，给更长的起播窗口再判定换线。
+    _startupTimer = Timer(
+      _live ? const Duration(seconds: 15) : PlaybackHealth.startupTimeout,
+      () {
+        _startupTimer = null;
+        if (!_current(ticket) ||
+            !_foreground ||
+            !_playIntent ||
+            _progressed ||
+            _error != null ||
+            _plan == null ||
+            _plan!.local) {
+          return;
+        }
+        final position = player.state.position.inMilliseconds / 1000;
+        if (position > _startupPosition + 0.3) {
+          _progressed = true;
+          _linePolicy.noteProgress();
+          return;
+        }
+        _diary('[Play] 起播无进度，自动换源');
+        unawaited(_recover('startup_no_progress'));
+      },
+    );
   }
 
   void _cancelAutoSwitch() {
@@ -1766,6 +1774,8 @@ class PlaybackSession extends ChangeNotifier {
         'allowed_extensions=ALL',
         plan.local
             ? 'protocol_whitelist=[file,crypto,data]'
+            : _live
+            ? 'protocol_whitelist=[http,https,tcp,tls,crypto,data,file,rtmp,rtmps,rtsp,udp,rtp]'
             : 'protocol_whitelist=[http,https,tcp,tls,crypto,data,file]',
         if (plan.decryptionKey.isNotEmpty)
           'decryption_key=${plan.decryptionKey}',
@@ -2423,8 +2433,11 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> retry() =>
-      play(_index, position: currentPosition, playWhenReady: true);
+  Future<void> retry() => play(
+    _index,
+    position: _live ? 0 : currentPosition,
+    playWhenReady: true,
+  );
 
   Future<void> retryFromStart() => play(_index, applyIntro: false);
 
@@ -2984,7 +2997,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> saveProgress({bool quiet = false}) async {
-    if (!_engaged ||
+    if (_live ||
+        !_engaged ||
         _openedIndex < 0 ||
         incognito ||
         store.profileEpoch != _epoch) {

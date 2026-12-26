@@ -134,7 +134,6 @@ void main() {
         ];
       final store = await openStore();
       await store.setAcceptedTerms(termsVersion);
-      await store.setHistoryTab(true);
       for (var i = 0; i < 20; i++) {
         final d = drama('f$i', title: '追剧短剧$i', category: '甜宠');
         await store.toggleFavorite(d);
@@ -147,7 +146,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      for (final name in ['follow', 'history', 'mine', 'explore']) {
+      for (final name in ['follow', 'live', 'mine', 'explore']) {
         await tester.tap(find.byKey(ValueKey('nav-$name')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));

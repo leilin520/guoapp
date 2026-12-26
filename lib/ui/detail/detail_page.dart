@@ -594,7 +594,9 @@ class _DetailPageState extends State<DetailPage> {
   /// 2:3 原比例完整呈现（不裁切，竖屏铺满宽度、横屏铺满高度，
   /// 海报上的标题不会被裁掉）；[blurFrom]（简介上方）以下换成
   /// 全屏铺满的模糊封面（BoxFit.cover 延伸到页面底部，不再在
-  /// 海报下沿断掉留白）并叠一层表面色渐变。
+  /// 海报下沿断掉留白）并叠一层表面色渐变。清晰→模糊不用硬裁剪，
+  /// 在 [blurFrom] 上下约 144 高的带内用 alpha 渐变交叉淡化，
+  /// 封面底部自然融进模糊层/简介卡，不留分界线。
   /// 背景固定不动，内容在其上滚动；简介/按钮/选集另有毛玻璃气泡。
   Widget _detailBackground(Drama drama, double blurFrom) {
     final surface = Theme.of(context).colorScheme.surface;
@@ -630,8 +632,37 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                 ),
                 Align(alignment: Alignment.topCenter, child: poster()),
-                ClipRect(
-                  clipper: _BlurBelowClipper(blurFrom),
+                // 模糊层 alpha 渐变淡入：带内与下方清晰海报交叉
+                // 淡化（dstIn 只取渐变 alpha），无硬分界线。渐变
+                // 位置按 blurFrom 换算成整高比例，带外自动钳制为
+                // 全透明/全不透明。
+                ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (rect) {
+                    final height = rect.height <= 0 ? 1.0 : rect.height;
+                    double at(double y) => (y / height).clamp(0.0, 1.0);
+                    final start = at(blurFrom - 96);
+                    final end = at(blurFrom + 48);
+                    double mix(double t) => start + (end - start) * t;
+                    return LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [
+                        start,
+                        mix(0.25),
+                        mix(0.5),
+                        mix(0.75),
+                        end,
+                      ],
+                      colors: const [
+                        Color(0x00000000),
+                        Color(0x29000000),
+                        Color(0x80000000),
+                        Color(0xD6000000),
+                        Color(0xFF000000),
+                      ],
+                    ).createShader(rect);
+                  },
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -2559,17 +2590,4 @@ class _EpisodeColumnsScope extends InheritedWidget {
   @override
   bool updateShouldNotify(_EpisodeColumnsScope oldWidget) =>
       columns != oldWidget.columns;
-}
-
-/// 只保留 [top] 以下区域的裁剪器：详情背景简介以下换模糊封面。
-class _BlurBelowClipper extends CustomClipper<Rect> {
-  const _BlurBelowClipper(this.top);
-  final double top;
-
-  @override
-  Rect getClip(Size size) =>
-      Rect.fromLTRB(0, top.clamp(0.0, size.height), size.width, size.height);
-
-  @override
-  bool shouldReclip(_BlurBelowClipper oldClipper) => oldClipper.top != top;
 }

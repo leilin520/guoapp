@@ -1,5 +1,6 @@
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'live_sources.dart';
 import 'models.dart';
 
 class PlaybackLoader {
@@ -16,6 +17,8 @@ class PlaybackLoader {
     bool localOnly = false,
     bool online = false,
   }) => _load(() async {
+    // 直播频道是直链，不经站源解析（m3u8/flv/rtmp 等原样交给播放器）。
+    if (livePlaybackPlan(episode) case final plan?) return plan;
     if (online) {
       return repository.resolveOnline(drama, episode, quality: quality);
     }

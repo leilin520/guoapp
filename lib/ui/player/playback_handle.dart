@@ -73,8 +73,10 @@ class PlaybackHandle {
   }) {
     final preferences = store.playbackPreferences;
     final decoder = preferences.televisionDecoder;
+    // 直播流（含 FLV）ExoPlayer 不支持，强制 mpv。
     final useExoPlayer =
         Platform.isAndroid &&
+        detail.drama.source != liveSourceId &&
         preferences.androidEngine == AndroidPlayerEngine.exoplayer;
     final Player main;
     final Player? standby;
