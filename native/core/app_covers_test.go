@@ -191,8 +191,8 @@ func TestNativeDecodeCoverDeclaredXORAndTextXORAndMultiRule(t *testing.T) {
 	if got := nativeDecodeCoverWith(textEncrypted, []CoverDecrypt{textRule}); !bytes.Equal(got, png) {
 		t.Fatalf("declared text-xor cover mismatch: got len %d, want len %d", len(got), len(png))
 	}
-	if got := nativeDecodeCover(textEncrypted); bytes.Equal(got, png) {
-		t.Fatalf("undeclared text-xor cover should not decode")
+	if got := nativeDecodeCover(textEncrypted); !bytes.Equal(got, png) {
+		t.Fatalf("undeclared text-xor cover should auto-decode (beabox-style .txt covers)")
 	}
 
 	multi := []CoverDecrypt{textRule, xorRule}

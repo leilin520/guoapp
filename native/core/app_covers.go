@@ -811,7 +811,34 @@ func nativeDecodeCoverWith(data []byte, decrypts []CoverDecrypt) []byte {
 	if image, ok := nativeDecodeSingleByteXORCover(data); ok {
 		return image
 	}
+	if image, ok := nativeDecodeAutoTextXORCover(data); ok {
+		return image
+	}
 	return data
+}
+
+// nativeDecodeAutoTextXORCover handles modules that return XOR-obfuscated
+// data-URL text covers (e.g. beabox .txt covers: first 4096 bytes XOR 18)
+// without declaring the api 2 coverDecrypt capability. The mask is derived
+// from the expected "data:" prefix and verified against the whole prefix,
+// so plain text responses do not false-positive.
+func nativeDecodeAutoTextXORCover(data []byte) ([]byte, bool) {
+	if len(data) < 16 {
+		return nil, false
+	}
+	mask := data[0] ^ 'd'
+	for index, char := range []byte("data:") {
+		if data[index]^mask != char {
+			return nil, false
+		}
+	}
+	for _, limit := range []int{coverDecryptDefaultText, len(data)} {
+		rule := &CoverDecrypt{Type: "text-xor", Limit: limit, keyBytes: []byte{mask}}
+		if image, ok := nativeDecodeDeclaredTextXOR(data, rule); ok {
+			return image, true
+		}
+	}
+	return nil, false
 }
 
 func nativeDecodeDeclaredCover(data []byte, decrypt *CoverDecrypt) ([]byte, bool) {
