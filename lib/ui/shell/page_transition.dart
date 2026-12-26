@@ -277,26 +277,22 @@ class _SlotTransition extends AnimatedWidget {
   @override
   Widget build(BuildContext context) {
     final value = (listenable as Animation<double>).value;
-    var opacity = 1.0;
     var dx = 0.0;
     var fraction = 0.0;
     if (motion case final m?) {
       fraction = m.at(slideCurve.transform(value));
     } else if (entering && mode != PageAnimation.none) {
+      // 入场只位移、不淡入：Opacity<1 时下层透过入场页显形，
+      // 结束又突然消失闪一下。fade 档位移减半，与左右滑动区分。
       final t = PageMotion.entranceCurve.transform(value);
-      opacity = t;
-      if (mode == PageAnimation.fadeSlide) {
-        dx = (1 - t) * distance * direction;
-      }
+      final travel = mode == PageAnimation.fade ? distance / 2 : distance;
+      dx = (1 - t) * travel * direction;
     }
-    return Opacity(
-      opacity: opacity,
-      child: Transform.translate(
-        offset: Offset(dx, 0),
-        child: FractionalTranslation(
-          translation: Offset(fraction, 0),
-          child: child,
-        ),
+    return Transform.translate(
+      offset: Offset(dx, 0),
+      child: FractionalTranslation(
+        translation: Offset(fraction, 0),
+        child: child,
       ),
     );
   }

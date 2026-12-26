@@ -695,7 +695,7 @@ class _FollowPageState extends State<FollowPage> {
                           ) ??
                           (widget.store.canBrowse
                               ? null
-                              : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户收藏」添加。'))
+                              : tr('当前用户已关闭点播与搜索，可由管理员在剧集详情页「为其他用户收藏」添加。'))
                     : null,
                 icon: view.follows.isEmpty
                     ? Icons.bookmark_border_rounded

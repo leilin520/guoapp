@@ -519,7 +519,7 @@ class SettingsSection extends StatelessWidget {
           children: [
             SwitchTile(
               title: tr('封面模糊按钮'),
-              subtitle: tr('在发现页顶栏显示眼睛开关'),
+              subtitle: tr('在点播页顶栏显示眼睛开关'),
               value: store.blurCoversButton,
               onChanged: (value) =>
                   saveSetting(context, () => store.setBlurCoversButton(value)),
@@ -527,7 +527,7 @@ class SettingsSection extends StatelessWidget {
             SwitchTile(
               title: tr('全局模糊封面'),
               subtitle: store.blurCoversButton
-                  ? tr('关闭时仅模糊发现页')
+                  ? tr('关闭时仅模糊点播页')
                   : tr('需先开启封面模糊按钮'),
               value: store.blurCoversButton && store.blurAllCovers,
               onChanged: store.blurCoversButton

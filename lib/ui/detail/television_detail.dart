@@ -454,24 +454,23 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     );
   }
 
+  /// 全屏封面毛玻璃背景：模糊封面铺满，叠横向（左深右浅，
+  /// 保标题/简介/按钮可读）与纵向（下深，保选集网格可读）
+  /// 两层暗化渐变。左上竖版封面在 _header 里，不受影响；
+  /// 无封面时 PosterGlow 为空，退回纯底色。
   List<Widget> _backdrop() {
     final (sideStops, sideColors) = _eased(_background, const [
-      (0, 1),
-      (.3, 1),
-      (.62, .72),
-      (1, .5),
+      (0, .85),
+      (.45, .62),
+      (1, .38),
     ]);
-    final (bottomStops, bottomColors) = _eased(_background, const [
-      (0, 1),
-      (.55, 1),
-      (1, 0),
+    final (verticalStops, verticalColors) = _eased(_background, const [
+      (0, .3),
+      (.5, .45),
+      (1, .85),
     ]);
     return [
-      Positioned(
-        right: -40,
-        top: -40,
-        width: 640,
-        height: 460,
+      Positioned.fill(
         child: PosterGlow(drama: _details.drama, background: _background),
       ),
       Positioned.fill(
@@ -483,19 +482,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           ),
         ),
       ),
-      Positioned(
-        left: 0,
-        right: 0,
-        bottom: 0,
-        height: 300,
+      Positioned.fill(
         child: IgnorePointer(
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                stops: bottomStops,
-                colors: bottomColors,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: verticalStops,
+                colors: verticalColors,
               ),
             ),
           ),

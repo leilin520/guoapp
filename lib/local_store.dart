@@ -739,6 +739,10 @@ class LocalStore extends ChangeNotifier {
       )] ??
       PageAnimation.defaultMode;
   bool get playerWide => preferences.getBool('playerWide') ?? false;
+
+  /// 直播频道图册（网格）视图；false 为列表。与 desktopSidebar 等
+  /// 本机界面偏好一样只存 SharedPreferences，不进备份。
+  bool get liveGridView => preferences.getBool('liveGridView') ?? false;
   double get playerVolume => preferences.getDouble('playerVolume') ?? 100;
   ({double left, double top, double extent})? get miniWindow {
     final values = preferences
@@ -1127,6 +1131,10 @@ class LocalStore extends ChangeNotifier {
   });
   Future<void> setPlayerWide(bool value) => _queue(() async {
     await preferences.setBool('playerWide', value);
+    _notify();
+  });
+  Future<void> setLiveGridView(bool value) => _queue(() async {
+    await preferences.setBool('liveGridView', value);
     _notify();
   });
   Future<void> setPlayerVolume(double value) =>

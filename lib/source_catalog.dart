@@ -35,7 +35,7 @@ class SourceCatalog {
   List<RankingBoard> get boards => _boards;
 
   /// 源分类是否已拿到。未拿到时 [categories] 打头是占位「全部」，
-  /// 只为分类到达前发现页有页可看，不算源的分类。
+  /// 只为分类到达前点播页有页可看，不算源的分类。
   bool get categoriesLoaded => _remote.isNotEmpty;
 
   List<CatalogCategory> get categories {

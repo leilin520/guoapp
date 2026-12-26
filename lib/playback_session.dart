@@ -1200,7 +1200,12 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final autoAdvance = store.playbackPreferences.autoAdvance;
-    if (duration <= Duration.zero
+    if (_live) {
+      // 直播没有「播完」：EOF 即断流，走自动换线/重试，不停播。
+      // （点播的 duration/position 判据对直播流不成立：duration
+      // 为 0 或约等于已播时长，会落进 _stop 分支。）
+      _queueRecovery('early_completion');
+    } else if (duration <= Duration.zero
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
@@ -1804,8 +1809,12 @@ class PlaybackSession extends ChangeNotifier {
     _staleAudio = false;
     _cancelResumeWatchdog();
     if (recovery == null && index != _index) _online = false;
+    // 直播永远从直播点播：失败恢复/换线/改清晰度等路径传入的
+    // 已播时长不能拿去 seek 直播流（单线路恢复尤其会带进来）。
+    if (_live) position = 0;
     final skipIntro =
         applyIntro &&
+        !_live &&
         recovery == null &&
         position <= 0 &&
         _skipRange.introSeconds > 0;

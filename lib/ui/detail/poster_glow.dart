@@ -10,12 +10,15 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/cover_image.dart';
 
-const _boxWidth = 640.0;
-const _boxHeight = 460.0;
-const _width = 320;
-const _height = 230;
-const _sigma = 36.0;
-const _opacity = .45;
+// 全屏背景口径（电视详情 Positioned.fill 铺满）：按 16:9
+// 渲染模糊封面，_boxWidth/_boxHeight 为参照屏尺寸，
+// _sigma 为该尺寸下的模糊半径。
+const _boxWidth = 1920.0;
+const _boxHeight = 1080.0;
+const _width = 384;
+const _height = 216;
+const _sigma = 108.0;
+const _opacity = .5;
 const _sampleWidth = 32;
 
 class PosterGlow extends StatefulWidget {
@@ -290,10 +293,12 @@ double _fade(int x, int y) {
   final dy = (y + .5) * _boxHeight / _height;
   final distance =
       math.sqrt(dx * dx + dy * dy) / (1.4 * math.min(_boxWidth, _boxHeight));
+  // 右上最亮、向左下渐弱，但保留五成五底量铺满全屏，
+  // 不再淡到纯底色（可读性由详情页暗化渐变保证）。
   if (distance <= .45) return 1;
-  if (distance >= 1) return 0;
+  if (distance >= 1) return .55;
   final t = (distance - .45) / .55;
-  return 1 - t * t * (3 - 2 * t);
+  return .55 + .45 * (1 - t * t * (3 - 2 * t));
 }
 
 Float64List _blur(Float64List values, int width, int height, double sigma) {

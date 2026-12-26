@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import os
 import platform
@@ -231,6 +232,29 @@ def embed_python_runtime(abis):
 
 
 embed_python_runtime(options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+
+# 固定 debug 签名：无正式签名 Secrets（环境变量）且无本机
+# android/key.properties 时，用仓库内公开的固定 debug 密钥签名，
+# 避免每轮 CI 随机生成 debug keystore 导致 APK 无法覆盖安装。
+# 有正式 Secrets / key.properties 时不覆盖（gradle 优先读
+# key.properties，其次读下列环境变量）。此密钥仅供自用侧载，
+# 任何人可取得，不得用于正式发布；旧版签名不同需卸载一次，
+# 之后同密钥构建可直接覆盖安装。解码产物 *.p12 已 gitignore。
+if not env.get('ANDROID_KEYSTORE_PATH') and not (
+        root / 'android' / 'key.properties').exists():
+    debug_keystore = root / 'android' / 'yingguo-debug.p12'
+    debug_keystore.write_bytes(base64.b64decode(
+        (root / 'android' / 'yingguo-debug.p12.b64').read_text(
+            encoding='ascii')))
+    env.update({
+        'ANDROID_KEYSTORE_PATH': str(debug_keystore),
+        'ANDROID_KEYSTORE_PASSWORD': 'yingguo-debug',
+        'ANDROID_KEY_ALIAS': 'yingguo',
+        'ANDROID_KEY_PASSWORD': 'yingguo-debug',
+    })
+    print('未配置正式签名，使用仓库固定 debug 密钥签名'
+          '（旧版签名不同需卸载一次，之后可覆盖安装）。')
+
 subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 build_args = [flutter, 'build', 'apk', '--release', '--split-per-abi', '--no-pub', *app.flutter_arguments]
 if options.abi:

@@ -278,8 +278,8 @@ class _UserEditorState extends State<UserEditor> {
           GroupCard(
             children: [
               SwitchTile(
-                title: tr('允许浏览发现与搜索'),
-                subtitle: tr('关闭后隐藏发现页与搜索，仅可观看收藏和观看记录中的剧集'),
+                title: tr('允许浏览点播与搜索'),
+                subtitle: tr('关闭后隐藏点播页与搜索，仅可观看收藏和观看记录中的剧集'),
                 value: _browse,
                 onChanged: (value) => setState(() => _browse = value),
               ),

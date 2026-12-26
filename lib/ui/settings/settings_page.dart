@@ -129,7 +129,7 @@ class _SettingsPageState extends State<SettingsPage> {
   FocusNode? _opener;
 
   /// 平板/横屏分屏下二级标题行收缩状态：内容上滑后标题缩小一号
-  /// 并上移定格，滑回顶部恢复（与发现页顶栏同一套阈值迟滞）。
+  /// 并上移定格，滑回顶部恢复（与点播页顶栏同一套阈值迟滞）。
   final _headerCollapsed = ValueNotifier<bool>(false);
   var _savedHeaderCollapsed = false;
   var _detailFocused = false;

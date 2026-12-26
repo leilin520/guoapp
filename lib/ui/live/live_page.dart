@@ -22,6 +22,7 @@ import '../widgets/notice_bar.dart';
 import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+import 'live_channel_drawer.dart';
 
 /// 直播页：导入 m3u/txt 直播源（本地文件多选或订阅地址），
 /// 按分组浏览/搜索频道，点频道用现有播放页播放直播流。
@@ -46,6 +47,9 @@ class _LivePageState extends State<LivePage> {
   var _ticket = 0;
   String _profileId = '';
 
+  /// 频道图册（网格）/ 列表视图，持久化在 LocalStore.liveGridView。
+  var _gridView = false;
+
   // 频道过滤缓存：3 万级列表不在每次 build 时重扫。
   LivePlaylist? _filterPlaylist;
   String? _filterGroup;
@@ -67,6 +71,7 @@ class _LivePageState extends State<LivePage> {
   @override
   void initState() {
     super.initState();
+    _gridView = _store.liveGridView;
     _profileId = _store.profile.id;
     _store.addListener(_storeChanged);
     unawaited(_reload());
@@ -191,12 +196,18 @@ class _LivePageState extends State<LivePage> {
       ..showSnackBar(noticeBar(message, kind: kind));
   }
 
-  void _play(LiveChannel channel) {
-    final source = _selected;
-    if (source == null || channel.urls.isEmpty) return;
+  void _toggleGridView() {
+    setState(() => _gridView = !_gridView);
+    unawaited(_store.setLiveGridView(_gridView));
+  }
+
+  PlaybackHandle _handleFor(
+    BuildContext context,
+    LiveSource source,
+    LiveChannel channel,
+  ) {
     final scope = AppScope.of(context);
-    scope.backgroundPlayback?.stop();
-    final handle = PlaybackHandle(
+    return PlaybackHandle(
       repository: scope.repository,
       store: _store,
       detail: liveChannelDetail(source: source, channel: channel),
@@ -204,9 +215,48 @@ class _LivePageState extends State<LivePage> {
       preopen: false,
       television: scope.television,
     );
+  }
+
+  /// 播放页频道抽屉的切台上下文：切台时以新 handle pushReplacement
+  /// 新的 PlaybackPage，并带上更新后的上下文（可连续切台）。
+  LiveChannelSwitch _switchFor(
+    LiveSource source,
+    LivePlaylist playlist,
+    LiveChannel channel,
+  ) => LiveChannelSwitch(
+    playlist: playlist,
+    channel: channel,
+    onSwitch: (context, next) {
+      AppScope.of(context).backgroundPlayback?.stop();
+      // handle 在 builder 外建好：路由重建时不能重复创建播放会话。
+      final handle = _handleFor(context, source, next);
+      final liveSwitch = _switchFor(source, playlist, next);
+      Navigator.of(context, rootNavigator: true).pushReplacement(
+        LivePlaybackRoute(
+          builder: (_) => PlaybackPage(
+            store: _store,
+            handle: handle,
+            liveSwitch: liveSwitch,
+          ),
+        ),
+      );
+    },
+  );
+
+  void _play(LiveChannel channel) {
+    final source = _selected;
+    final playlist = _playlist;
+    if (source == null || playlist == null || channel.urls.isEmpty) return;
+    AppScope.of(context).backgroundPlayback?.stop();
+    final handle = _handleFor(context, source, channel);
+    final liveSwitch = _switchFor(source, playlist, channel);
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlaybackPage(store: _store, handle: handle),
+      LivePlaybackRoute(
+        builder: (_) => PlaybackPage(
+          store: _store,
+          handle: handle,
+          liveSwitch: liveSwitch,
+        ),
       ),
     );
   }
@@ -616,6 +666,14 @@ class _LivePageState extends State<LivePage> {
             onPressed: _busy ? null : () => _refreshSource(selected),
           ),
         BarButton(
+          key: const ValueKey('live-view-toggle'),
+          icon: _gridView
+              ? Icons.view_list_rounded
+              : Icons.grid_view_rounded,
+          tooltip: _gridView ? tr('列表') : tr('图册'),
+          onPressed: _toggleGridView,
+        ),
+        BarButton(
           key: const ValueKey('live-add'),
           icon: Icons.add_rounded,
           tooltip: tr('添加直播源'),
@@ -715,6 +773,24 @@ class _LivePageState extends State<LivePage> {
               title: tr('没有找到频道'),
               message: tr('换个关键词，或切换到其他分组看看。'),
             ),
+            _ when _gridView => GridView.builder(
+              // 图册同样只构建可见卡片，固定卡高避免滚动时测高。
+              padding: EdgeInsets.fromLTRB(
+                inset,
+                4,
+                inset,
+                MediaQuery.paddingOf(context).bottom + 16,
+              ),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 180,
+                mainAxisExtent: 140,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+              ),
+              itemCount: channels.length,
+              itemBuilder: (context, index) =>
+                  _channelCard(context, channels[index]),
+            ),
             _ => ListView.builder(
               // 大列表只构建可见行，固定行高避免滚动时测高。
               itemExtent: 60,
@@ -785,7 +861,9 @@ class _LivePageState extends State<LivePage> {
           child: FocusRing(
             radius: 8,
             child: ChoiceChip(
-              key: ValueKey('live-group-$label'),
+              // key 用原始分组名：未分组（空名）与真名为「未分组」的
+              // 分组显示相同，用 label 会撞 key。
+              key: ValueKey('live-group-${group.name}'),
               label: Text('$label ${group.channels.length}'),
               showCheckmark: false,
               selected: _group == group.name,
@@ -832,6 +910,69 @@ class _LivePageState extends State<LivePage> {
         color: colors.onSurfaceVariant,
       ),
       onTap: () => _play(channel),
+    );
+  }
+
+  Widget _channelCard(BuildContext context, LiveChannel channel) {
+    final colors = Theme.of(context).colorScheme;
+    final group = channel.group.isEmpty ? tr('未分组') : channel.group;
+    final placeholder = Icon(
+      Icons.live_tv_outlined,
+      color: colors.onSurfaceVariant,
+      size: 36,
+    );
+    return FocusRing(
+      radius: 14,
+      child: Material(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _play(channel),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Center(
+                    child: channel.logo.isEmpty
+                        ? placeholder
+                        : Image.network(
+                            channel.logo,
+                            fit: BoxFit.contain,
+                            cacheWidth: 160,
+                            errorBuilder: (_, _, _) => placeholder,
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  channel.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  channel.urls.length > 1
+                      ? tr('{0} · {1} 条线路', [group, channel.urls.length])
+                      : group,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

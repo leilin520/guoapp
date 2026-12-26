@@ -147,7 +147,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 
 格式、分析、测试不阻塞出包；所有平台全部成功后才创建 tag 和 Release（正式版）或更新滚动 `app-pre-release`（测试版），任一平台失败就不发布，正式版已有 Release 不会被覆盖。
 
-Android 签名只用仓库 Secrets：`SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`，另需仓库变量 `SIGNING_CERT_SHA256`（证书 SHA-256，冒号和大小写不限），缺任意一项都会失败。CI 通过环境变量把签名传给 Gradle；本机读 `android/key.properties`（不入库）。
+Android 正式签名用仓库 Secrets：`SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`，另需仓库变量 `SIGNING_CERT_SHA256`（证书 SHA-256，冒号和大小写不限），正式发布工作流缺任意一项都会失败。CI 通过环境变量把签名传给 Gradle；本机读 `android/key.properties`（不入库）。无 Secrets 且无 `key.properties` 时，`scripts/build_android.py` 回退到仓库内固定的公开 debug 密钥签名（仅供自用侧载，避免每轮 CI 随机 debug 签名无法覆盖安装；旧版签名不同需卸载一次，之后可覆盖），详见 `docs/android-signing.md`。
 
 包名取环境变量 `PACKAGE_NAME`（CI 取同名仓库变量），没设或为空时用 `com.guoapp.app`，由 Android `build.gradle.kts`、Windows `app_branding.cmake`、iOS / macOS `scripts/app_build.py` 读取。应用名固定为「小果影视」，英文名 `GuoApp`；安装包前缀、Windows 可执行文件和使用统计的构建标识为 `guoapp`。
 

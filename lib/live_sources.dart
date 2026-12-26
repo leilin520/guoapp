@@ -384,7 +384,11 @@ class _PlaylistBuilder {
         if (pendingName.isEmpty) {
           pendingName = attributes['tvg-name'] ?? '';
         }
-        pendingGroup = attributes['group-title'];
+        // group-title="" 视为没写，别盖掉 #EXTGRP 的分组。
+        final groupTitle = attributes['group-title']?.trim();
+        pendingGroup = groupTitle == null || groupTitle.isEmpty
+            ? null
+            : groupTitle;
         pendingLogo = attributes['tvg-logo'] ?? '';
         // 请求头可能写在 #EXTINF 之前，不在这里清掉，地址行消费后清。
         continue;

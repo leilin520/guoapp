@@ -37,7 +37,7 @@ import '../widgets/notice_bar.dart';
 import '../widgets/source_bar.dart';
 
 enum AppTab {
-  explore('发现', Icons.explore_outlined, Icons.explore),
+  explore('点播', Icons.explore_outlined, Icons.explore),
   live('直播', Icons.live_tv_outlined, Icons.live_tv_rounded),
   search('搜索', Icons.search_rounded, Icons.search_rounded),
   follow('收藏', Icons.bookmark_border_rounded, Icons.bookmark_rounded),

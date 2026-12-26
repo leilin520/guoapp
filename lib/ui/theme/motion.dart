@@ -28,8 +28,59 @@ abstract final class Motion {
   }
 }
 
-class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
-  const _FadeScalePageTransitionsBuilder();
+/// 不透明滑动转场：新页全宽从右滑入，前页轻微视差左移。
+///
+/// 旧 Fade+Scale 转场中新页半透明且缩放留边，前页透过显形，
+/// 转场结束又被 opaque 路由遮蔽，闪一下消失。滑动转场里新页
+/// 始终不透明（PageBackdrop 垫不透底，背景图开启时 scaffold
+/// 透明也不透出前页），未覆盖区露出的前页随滑入自然收窄，
+/// 结束时严丝合缝，无残留闪烁。
+Widget _slideTransition(
+  Animation<double> animation,
+  Animation<double> secondaryAnimation,
+  Widget child,
+) {
+  final enter = CurvedAnimation(
+    parent: animation,
+    curve: Motion.enter,
+    reverseCurve: Motion.exit,
+  );
+  final parallax = CurvedAnimation(
+    parent: secondaryAnimation,
+    curve: Motion.enter,
+    reverseCurve: Motion.exit,
+  );
+  return SlideTransition(
+    position: Tween(
+      begin: const Offset(1, 0),
+      end: Offset.zero,
+    ).animate(enter),
+    child: SlideTransition(
+      // 被新页覆盖时本页左移三成视差；新页全宽不透明，
+      // 两页覆盖范围始终重叠，不露底缝。
+      position: Tween(
+        begin: Offset.zero,
+        end: const Offset(-0.3, 0),
+      ).animate(parallax),
+      child: DecoratedBox(
+        // 左缘投影区分同底色两页；静止时投影在屏外不可见。
+        decoration: const BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x2E000000),
+              blurRadius: 16,
+              offset: Offset(-4, 0),
+            ),
+          ],
+        ),
+        child: PageBackdrop(child: child),
+      ),
+    ),
+  );
+}
+
+class _SlidePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _SlidePageTransitionsBuilder();
 
   @override
   Duration get transitionDuration => Motion.long;
@@ -46,24 +97,9 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     final reduced = Motion.reduced(context);
-    // PageBackdrop 给新页补不透底（背景图开启时 scaffold 透明，
-    // 否则转场期间前页透出残影、结束时又突然消失）。
-    final page = PageBackdrop(child: child);
-    Widget transition() {
-      if (reduced) return page;
-      final enter = CurvedAnimation(
-        parent: animation,
-        curve: Motion.enter,
-        reverseCurve: Motion.exit,
-      );
-      return FadeTransition(
-        opacity: enter,
-        child: ScaleTransition(
-          scale: Tween(begin: 0.92, end: 1.0).animate(enter),
-          child: page,
-        ),
-      );
-    }
+    Widget transition() => reduced
+        ? PageBackdrop(child: child)
+        : _slideTransition(animation, secondaryAnimation, child);
 
     if (defaultTargetPlatform != TargetPlatform.android || reduced) {
       return transition();
@@ -226,14 +262,17 @@ class _BackGestureTransition extends AnimatedWidget {
   }
 }
 
-class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
-  const _FadePageTransitionsBuilder();
+/// 电视转场：不透明直切，无淡入无滑动。
+/// 淡入时前页透过半透明新页显形、结束闪消；电视性能也
+/// 不宜整页滑动。时长归零，遥控返回不拖泥带水。
+class _OpaquePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _OpaquePageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => Motion.short;
+  Duration get transitionDuration => Duration.zero;
 
   @override
-  Duration get reverseTransitionDuration => Motion.short;
+  Duration get reverseTransitionDuration => Duration.zero;
 
   @override
   Widget buildTransitions<T>(
@@ -242,14 +281,7 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) {
-    final page = PageBackdrop(child: child);
-    if (Motion.reduced(context)) return page;
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: animation, curve: Motion.standard),
-      child: page,
-    );
-  }
+  ) => PageBackdrop(child: child);
 }
 
 /// iOS/macOS 滑动转场同样先给新页垫不透底再滑动，
@@ -276,31 +308,33 @@ class _CupertinoPageTransitionsBuilder
 
 PageTransitionsTheme pageTransitions({required bool television}) {
   if (television) {
-    const fade = _FadePageTransitionsBuilder();
+    const opaque = _OpaquePageTransitionsBuilder();
     return const PageTransitionsTheme(
       builders: {
-        TargetPlatform.android: fade,
-        TargetPlatform.iOS: fade,
-        TargetPlatform.macOS: fade,
-        TargetPlatform.windows: fade,
-        TargetPlatform.linux: fade,
-        TargetPlatform.fuchsia: fade,
+        TargetPlatform.android: opaque,
+        TargetPlatform.iOS: opaque,
+        TargetPlatform.macOS: opaque,
+        TargetPlatform.windows: opaque,
+        TargetPlatform.linux: opaque,
+        TargetPlatform.fuchsia: opaque,
       },
     );
   }
-  const scale = _FadeScalePageTransitionsBuilder();
+  const slide = _SlidePageTransitionsBuilder();
   return const PageTransitionsTheme(
     builders: {
-      TargetPlatform.android: scale,
+      TargetPlatform.android: slide,
       TargetPlatform.iOS: _CupertinoPageTransitionsBuilder(),
       TargetPlatform.macOS: _CupertinoPageTransitionsBuilder(),
-      TargetPlatform.windows: scale,
-      TargetPlatform.linux: scale,
-      TargetPlatform.fuchsia: scale,
+      TargetPlatform.windows: slide,
+      TargetPlatform.linux: slide,
+      TargetPlatform.fuchsia: slide,
     },
   );
 }
 
+/// 整页路由（原淡入实现已改不透明滑动，理由见 [_slideTransition]；
+/// 函数名保留，避免调用方改动）。
 Route<T> fadeRoute<T>(WidgetBuilder builder, {RouteSettings? settings}) =>
     PageRouteBuilder<T>(
       settings: settings,
@@ -310,16 +344,8 @@ Route<T> fadeRoute<T>(WidgetBuilder builder, {RouteSettings? settings}) =>
       transitionDuration: Motion.medium,
       reverseTransitionDuration: Motion.short,
       pageBuilder: (context, _, _) => builder(context),
-      transitionsBuilder: (context, animation, _, child) {
-        final page = PageBackdrop(child: child);
-        return Motion.reduced(context)
-            ? page
-            : FadeTransition(
-                opacity: CurvedAnimation(
-                  parent: animation,
-                  curve: Motion.standard,
-                ),
-                child: page,
-              );
-      },
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          Motion.reduced(context)
+              ? PageBackdrop(child: child)
+              : _slideTransition(animation, secondaryAnimation, child),
     );

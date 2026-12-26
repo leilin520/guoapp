@@ -199,7 +199,7 @@ class AppearanceSettings extends StatelessWidget {
       title: tr('页面内容'),
       children: [
         SwitchTile(
-          title: tr('发现页横幅'),
+          title: tr('点播页横幅'),
           subtitle: tr('显示继续观看与今日推荐'),
           value: store.exploreBanner,
           onChanged: (value) =>
@@ -709,7 +709,7 @@ class _DockSectionState extends State<_DockSection> {
       NavigationDestination(
         icon: const Icon(Icons.explore_outlined),
         selectedIcon: const Icon(Icons.explore),
-        label: tr('发现'),
+        label: tr('点播'),
       ),
       NavigationDestination(
         icon: const Icon(Icons.live_tv_outlined),

@@ -9,11 +9,13 @@ import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../background_playback.dart';
 import '../../diary_service.dart';
+import '../../live_sources.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../../wide_window.dart';
 import '../app_scope.dart';
+import '../live/live_channel_drawer.dart';
 import 'audio_player_page.dart';
 import 'landscape_player_page.dart';
 import 'mini_player.dart';
@@ -23,10 +25,49 @@ import 'portrait_player_page.dart';
 import 'television_player_page.dart';
 import 'window_fullscreen.dart';
 
+/// 直播播放页路由：频道抽屉打开时返回键只关抽屉。
+///
+/// 不走子播放器（电视/横屏等）各自的 PopScope，避免关抽屉的同时
+/// 又触发它们的返回动作（隐藏控制栏、转回竖屏等）。
+class LivePlaybackRoute extends MaterialPageRoute<Object?> {
+  LivePlaybackRoute({required super.builder});
+
+  bool Function()? isDrawerOpen;
+  VoidCallback? closeDrawer;
+
+  bool get _drawerOpen => isDrawerOpen?.call() ?? false;
+
+  @override
+  RoutePopDisposition get popDisposition => _drawerOpen
+      ? RoutePopDisposition.doNotPop
+      : super.popDisposition;
+
+  @override
+  bool get willHandlePopInternally =>
+      _drawerOpen || super.willHandlePopInternally;
+
+  @override
+  void onPopInvokedWithResult(bool didPop, Object? result) {
+    if (!didPop && _drawerOpen) {
+      closeDrawer?.call();
+      return;
+    }
+    super.onPopInvokedWithResult(didPop, result);
+  }
+}
+
 class PlaybackPage extends StatefulWidget {
-  const PlaybackPage({super.key, required this.store, required this.handle});
+  const PlaybackPage({
+    super.key,
+    required this.store,
+    required this.handle,
+    this.liveSwitch,
+  });
   final LocalStore store;
   final PlaybackHandle handle;
+
+  /// 非空表示直播播放：左边缘右滑 / 电视确认键呼出频道抽屉切台。
+  final LiveChannelSwitch? liveSwitch;
 
   @override
   State<PlaybackPage> createState() => _PlaybackPageState();
@@ -48,6 +89,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
   BackgroundPlaybackController? _backgroundPlayback;
   Player? _bound;
   final _playbackStreams = <StreamSubscription<Object>>[];
+  final _drawerKey = GlobalKey<LiveChannelDrawerState>();
+  bool _drawerOpen = false;
+  bool _drawerBuilt = false;
+  double _edgeDragStart = 0;
+  double _drawerDragStart = 0;
+  LivePlaybackRoute? _liveRoute;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -71,6 +118,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.onAction = _action;
     _pip.onDiagnostic = _recordPiPDiagnostic;
     if (Platform.isIOS) _pip.onSeek = _seekInPictureInPicture;
+    if (widget.liveSwitch != null) {
+      HardwareKeyboard.instance.addHandler(_liveKey);
+    }
     _bind();
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
@@ -80,6 +130,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.didChangeDependencies();
     _backgroundPlayback = AppScope.of(context).backgroundPlayback;
     _televisionCached = _television;
+    final route = ModalRoute.of(context);
+    if (route is LivePlaybackRoute) {
+      _liveRoute = route;
+      route.isDrawerOpen = () => _drawerOpen;
+      route.closeDrawer = _closeDrawer;
+    }
   }
 
   @override
@@ -90,10 +146,23 @@ class _PlaybackPageState extends State<PlaybackPage> {
       widget.store.addListener(_sync);
       _sync();
     }
+    if ((oldWidget.liveSwitch == null) != (widget.liveSwitch == null)) {
+      if (widget.liveSwitch != null) {
+        HardwareKeyboard.instance.addHandler(_liveKey);
+      } else {
+        HardwareKeyboard.instance.removeHandler(_liveKey);
+        _drawerOpen = false;
+      }
+    }
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_liveKey);
+    if (_liveRoute?.closeDrawer == _closeDrawer) {
+      _liveRoute?.isDrawerOpen = null;
+      _liveRoute?.closeDrawer = null;
+    }
     _session.removeListener(_changed);
     widget.store.removeListener(_sync);
     _pip.removeListener(_pipChanged);
@@ -395,6 +464,94 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
+  static const _liveConfirmKeys = {
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.select,
+    LogicalKeyboardKey.gameButtonA,
+  };
+  static const _liveArrowKeys = {
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+  };
+  static const _liveBackKeys = {
+    LogicalKeyboardKey.escape,
+    LogicalKeyboardKey.goBack,
+    LogicalKeyboardKey.browserBack,
+    LogicalKeyboardKey.gameButtonB,
+  };
+
+  /// 直播频道抽屉的按键拦截（HardwareKeyboard 前置于焦点分发，
+  /// 才能在电视播放器自己的确认键处理之前截获）。
+  ///
+  /// 抽屉开：方向键移动、确认切台、返回关闭，其余按键放行。
+  /// 抽屉关：仅电视模式的确认键呼出抽屉（直播时确认键不再激活
+  /// 控制栏按钮；播放出错时放行，保留重试按钮的确认键）。
+  /// 非直播（liveSwitch 为空）不注册此 handler，行为不变。
+  bool _liveKey(KeyEvent event) {
+    if (!mounted || widget.liveSwitch == null || _pip.shown) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final key = event.logicalKey;
+    if (_drawerOpen) {
+      if (_liveBackKeys.contains(key)) {
+        if (event is KeyDownEvent) _closeDrawer();
+        return true;
+      }
+      if (_liveArrowKeys.contains(key)) {
+        if (event is KeyDownEvent || event is KeyRepeatEvent) {
+          _drawerKey.currentState?.handleKey(key);
+        }
+        return true;
+      }
+      if (_liveConfirmKeys.contains(key)) {
+        // 长按确认键的 repeat 不切台，避免呼出后立刻误切/误关。
+        if (event is KeyDownEvent) {
+          _drawerKey.currentState?.handleKey(key);
+        }
+        return true;
+      }
+      return false;
+    }
+    if (!_televisionCached || _session.locked || _session.error != null) {
+      return false;
+    }
+    if (!_liveConfirmKeys.contains(key)) return false;
+    if (event is KeyDownEvent) _openDrawer();
+    return true;
+  }
+
+  void _openDrawer() {
+    if (widget.liveSwitch == null || _drawerOpen || _session.locked) return;
+    setState(() {
+      _drawerBuilt = true;
+      _drawerOpen = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _drawerOpen) _drawerKey.currentState?.prepareOpen();
+    });
+  }
+
+  void _closeDrawer() {
+    if (!mounted || !_drawerOpen) return;
+    setState(() => _drawerOpen = false);
+  }
+
+  void _selectLiveChannel(LiveChannel channel) {
+    final liveSwitch = widget.liveSwitch;
+    if (liveSwitch == null) return;
+    if (liveSwitch.isCurrent(channel)) {
+      _closeDrawer();
+      return;
+    }
+    // 切台换新 PlaybackPage：旧 handle 直接释放，不进后台小窗续播；
+    // 先暂停旧流，避免转场期间新旧频道重叠出声。
+    _forceDispose = true;
+    _session.setPlaying(false);
+    liveSwitch.onSwitch(context, channel);
+  }
+
   @override
   Widget build(BuildContext context) {
     final live = MediaQuery.of(context);
@@ -403,45 +560,129 @@ class _PlaybackPageState extends State<PlaybackPage> {
         ? _pip.systemWindowActive
         : _pip.shown || _pip.leaving && live.size != _media?.size;
     if (!shown || _media == null) _media = live;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        FocusScope(
-          node: _pageScope,
-          autofocus: true,
-          descendantsAreFocusable: !ios || !shown,
-          child: Offstage(
-            offstage: shown,
-            child: MediaQuery(
-              data: _media!,
-              child: Builder(
-                builder: (context) {
-                  if (!desktopPlatform) return _page(context);
-                  if (!_pip.window) _pageBeforeMini = _page(context);
-                  return _pageBeforeMini ??= _page(context);
-                },
+    final liveSwitch = widget.liveSwitch;
+    return PopScope(
+      // 直播抽屉打开时返回只关抽屉；LivePlaybackRoute 会先拦截，
+      // 这里是普通路由进入时的兜底。抽屉关时不影响子播放器返回。
+      canPop: !_drawerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _drawerOpen) _closeDrawer();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FocusScope(
+            node: _pageScope,
+            autofocus: true,
+            descendantsAreFocusable: !ios || !shown,
+            child: Offstage(
+              offstage: shown,
+              child: MediaQuery(
+                data: _media!,
+                child: Builder(
+                  builder: (context) {
+                    if (!desktopPlatform) return _page(context);
+                    if (!_pip.window) _pageBeforeMini = _page(context);
+                    return _pageBeforeMini ??= _page(context);
+                  },
+                ),
               ),
             ),
           ),
-        ),
-        if (ios && shown)
-          Scaffold(
-            body: Center(
-              child: OutlinedButton(
-                onPressed: () => unawaited(_enterMini()),
-                child: Text(tr('返回播放器')),
+          // 直播频道抽屉呼出区：仅左边缘 24px 内起滑右拖才触发，
+          // 不占用播放器其余区域的手势；点按仍透传给下层控件。
+          if (liveSwitch != null && !_drawerOpen && !shown)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 24,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (details) =>
+                    _edgeDragStart = details.globalPosition.dx,
+                onHorizontalDragUpdate: (details) {
+                  if (details.globalPosition.dx - _edgeDragStart > 48) {
+                    _openDrawer();
+                  }
+                },
+                child: const SizedBox.expand(),
               ),
             ),
-          )
-        else if (shown)
-          _pip.window
-              ? MiniWindowView(
-                  handle: widget.handle,
-                  onRestore: () => unawaited(_restore()),
-                  onClose: () => unawaited(_close()),
-                )
-              : PictureInPictureView(handle: widget.handle),
-      ],
+          if (liveSwitch != null && _drawerBuilt)
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: !_drawerOpen || shown,
+                child: ExcludeFocus(
+                  excluding: !_drawerOpen,
+                  child: ExcludeSemantics(
+                    excluding: !_drawerOpen,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Positioned.fill(
+                          child: GestureDetector(
+                            onTap: _closeDrawer,
+                            child: AnimatedOpacity(
+                              opacity: _drawerOpen ? 1 : 0,
+                              duration: const Duration(milliseconds: 240),
+                              child: const ColoredBox(color: Colors.black54),
+                            ),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: AnimatedSlide(
+                            offset: _drawerOpen
+                                ? Offset.zero
+                                : const Offset(-1.05, 0),
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onHorizontalDragStart: (details) =>
+                                  _drawerDragStart = details.globalPosition.dx,
+                              onHorizontalDragUpdate: (details) {
+                                if (details.globalPosition.dx -
+                                        _drawerDragStart <
+                                    -48) {
+                                  _closeDrawer();
+                                }
+                              },
+                              child: LiveChannelDrawer(
+                                key: _drawerKey,
+                                liveSwitch: liveSwitch,
+                                onSelect: _selectLiveChannel,
+                                onClose: _closeDrawer,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (ios && shown)
+            Scaffold(
+              body: Center(
+                child: OutlinedButton(
+                  onPressed: () => unawaited(_enterMini()),
+                  child: Text(tr('返回播放器')),
+                ),
+              ),
+            )
+          else if (shown)
+            _pip.window
+                ? MiniWindowView(
+                    handle: widget.handle,
+                    onRestore: () => unawaited(_restore()),
+                    onClose: () => unawaited(_close()),
+                  )
+                : PictureInPictureView(handle: widget.handle),
+        ],
+      ),
     );
   }
 

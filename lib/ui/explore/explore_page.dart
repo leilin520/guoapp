@@ -266,7 +266,7 @@ class ExplorePageState extends State<ExplorePage> {
             bottom: false,
             child: Column(
               children: [
-                if (!television) PageHeader(title: tr('发现')),
+                if (!television) PageHeader(title: tr('点播')),
                 Expanded(
                   child: !television
                       ? SourceWelcome(store: widget.store)

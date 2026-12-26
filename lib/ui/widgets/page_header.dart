@@ -16,7 +16,7 @@ class PageHeader extends StatelessWidget {
   final String title;
   final List<Widget> actions;
 
-  /// 点标题的回调（如发现页点源名换源）；非空时标题带下拉箭头。
+  /// 点标题的回调（如点播页点源名换源）；非空时标题带下拉箭头。
   final void Function(BuildContext anchor)? onTitleTap;
   final String? titleTooltip;
 
