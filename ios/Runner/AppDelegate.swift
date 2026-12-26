@@ -49,6 +49,44 @@ import MediaPlayer
         }
         let arguments = call.arguments as? [String: Any]
         switch call.method {
+        case "getDesktopIcon":
+          // 桌面图标：1 胶片齿孔（默认，nil）、2 银幕弧光、4 笔触几何。
+          switch UIApplication.shared.alternateIconName {
+          case "AppIcon2": result(2)
+          case "AppIcon4": result(4)
+          default: result(1)
+          }
+          return
+        case "setDesktopIcon":
+          guard UIApplication.shared.supportsAlternateIcons else {
+            result(FlutterError(code: "icon_unsupported",
+                                message: "本机不支持切换桌面图标", details: nil))
+            return
+          }
+          let name: String?
+          switch (arguments?["id"] as? NSNumber)?.intValue {
+          case 1: name = nil
+          case 2: name = "AppIcon2"
+          case 4: name = "AppIcon4"
+          default:
+            result(FlutterError(code: "invalid_icon",
+                                message: "桌面图标编号无效", details: nil))
+            return
+          }
+          if UIApplication.shared.alternateIconName == name {
+            result(nil)
+            return
+          }
+          UIApplication.shared.setAlternateIconName(name) { error in
+            if let error {
+              result(FlutterError(code: "icon_failed",
+                                  message: "桌面图标切换失败：\(error.localizedDescription)",
+                                  details: nil))
+            } else {
+              result(nil)
+            }
+          }
+          return
         case "getBrightness":
           result(self.screen.map { Double($0.brightness) })
           return

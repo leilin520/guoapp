@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../content_translation.dart';
+import '../../desktop_icon.dart';
 import '../../dock_preferences.dart';
 import '../../header_preferences.dart';
 import '../../local_store.dart';
@@ -156,6 +157,9 @@ class AppearanceSettings extends StatelessWidget {
         ),
       ],
     );
+    final icon = desktopIconSupported
+        ? const _DesktopIconSection()
+        : null;
     final interface = _Section(
       title: tr('界面与语言'),
       children: [
@@ -240,7 +244,7 @@ class AppearanceSettings extends StatelessWidget {
         if (box.maxWidth < 920) {
           return Column(
             spacing: gap,
-            children: [theme, palette, ?dock, ?header, interface, content],
+            children: [theme, palette, ?icon, ?dock, ?header, interface, content],
           );
         }
         return Row(
@@ -251,7 +255,7 @@ class AppearanceSettings extends StatelessWidget {
               flex: 6,
               child: Column(
                 spacing: gap,
-                children: [theme, palette, ?dock, ?header],
+                children: [theme, palette, ?icon, ?dock, ?header],
               ),
             ),
             Expanded(
@@ -261,6 +265,113 @@ class AppearanceSettings extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _DesktopIconSection extends StatefulWidget {
+  const _DesktopIconSection();
+
+  @override
+  State<_DesktopIconSection> createState() => _DesktopIconSectionState();
+}
+
+class _DesktopIconSectionState extends State<_DesktopIconSection> {
+  int _current = defaultDesktopIconId;
+  bool _switching = false;
+
+  @override
+  void initState() {
+    super.initState();
+    currentDesktopIconId().then((id) {
+      if (mounted) setState(() => _current = id);
+    });
+  }
+
+  Future<void> _choose(DesktopIcon icon) async {
+    if (_switching || icon.id == _current) return;
+    setState(() => _switching = true);
+    try {
+      await setDesktopIconId(icon.id);
+      if (mounted) setState(() => _current = icon.id);
+    } catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('桌面图标切换失败：{0}', [failure]))));
+      }
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final current = desktopIcons.firstWhere(
+      (icon) => icon.id == _current,
+      orElse: () => desktopIcons.first,
+    );
+    return _Section(
+      title: tr('桌面图标'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              tr('当前：{0}', [tr(current.label)]),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            spacing: 10,
+            children: [
+              for (final icon in desktopIcons)
+                Expanded(
+                  child: _Choice(
+                    label: tr(icon.label),
+                    selected: icon.id == _current,
+                    onTap: () => _choose(icon),
+                    preview: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.asset(
+                        icon.asset,
+                        width: 64,
+                        height: 64,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 64,
+                          height: 64,
+                          color: colors.surfaceContainerHighest,
+                          child: const Icon(Icons.image_outlined),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (macOSPlatform)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr('macOS 切换的是 Dock 图标，Finder 里仍是默认款'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

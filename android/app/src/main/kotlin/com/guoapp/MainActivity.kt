@@ -56,6 +56,7 @@ private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
 private const val PICTURE_IN_PICTURE_ACTION = "com.guoapp.PICTURE_IN_PICTURE_ACTION"
+private val DESKTOP_ICON_IDS = listOf(1, 2, 4)
 
 private const val LARGE_CANVAS_DP = 1000f
 private const val TARGET_CANVAS_DP = 720f
@@ -453,6 +454,19 @@ class MainActivity : FlutterActivity() {
                             setPlayerOrientation(call.argument<String>("mode") ?: "auto")
                             result.success(null)
                         }
+                        "getDesktopIcon" -> result.success(currentDesktopIcon())
+                        "setDesktopIcon" -> {
+                            val id = call.argument<Int>("id")
+                            if (id == null || id !in DESKTOP_ICON_IDS) {
+                                result.error("invalid_icon", "桌面图标编号无效", null)
+                            } else {
+                                runCatching { setDesktopIcon(id) }
+                                    .onSuccess { result.success(null) }
+                                    .onFailure {
+                                        result.error("icon_failed", "桌面图标切换失败：${it.message}", null)
+                                    }
+                            }
+                        }
                         "battery" -> result.success(runCatching { battery() }.getOrNull())
                         "playbackPower" -> result.success(runCatching { playbackPower() }.getOrNull())
                         "compatibleRendering" -> result.success(compatibleRendering())
@@ -652,6 +666,36 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+    }
+
+    private fun desktopIconComponent(id: Int) =
+        ComponentName(packageName, "com.guoapp.Icon${id}Alias")
+
+    private fun currentDesktopIcon(): Int {
+        for (id in DESKTOP_ICON_IDS) {
+            val state = packageManager.getComponentEnabledSetting(desktopIconComponent(id))
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (id == 1 && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            ) return id
+        }
+        return 1
+    }
+
+    private fun setDesktopIcon(id: Int) {
+        // 先启用目标再禁用其余，避免桌面上短暂没有入口。
+        packageManager.setComponentEnabledSetting(
+            desktopIconComponent(id),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        for (other in DESKTOP_ICON_IDS) {
+            if (other == id) continue
+            packageManager.setComponentEnabledSetting(
+                desktopIconComponent(other),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        }
     }
 
     private fun exportVideo(source: File, folder: String, name: String) {

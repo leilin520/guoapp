@@ -92,6 +92,22 @@ class MainFlutterWindow: NSWindow {
       name: "duanju/device", binaryMessenger: flutterViewController.engine.binaryMessenger)
     deviceChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "getDesktopIcon" {
+        result(DesktopIcon.currentId)
+        return
+      }
+      if call.method == "setDesktopIcon" {
+        let args = call.arguments as? [String: Any]
+        let id = (args?["id"] as? NSNumber)?.intValue ?? 0
+        let data = (args?["bytes"] as? FlutterStandardTypedData)?.data
+        if DesktopIcon.set(id: id, data: data) {
+          result(nil)
+        } else {
+          result(FlutterError(code: "icon_failed",
+                              message: "桌面图标切换失败", details: nil))
+        }
+        return
+      }
       if call.method == "windowFrame" {
         guard let window = self, !window.styleMask.contains(.fullScreen),
               !window.isZoomed, !window.isMiniaturized else {

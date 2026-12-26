@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""CI 里把 assets/yingguo-icon.png.b64 还原并生成各平台图标（连接器推不了二进制）。"""
+"""CI 里把 assets/yingguo-icon-{1,2,4}.png.b64 还原并生成各平台图标
+（连接器推不了二进制）。
+
+桌面图标三款：1 胶片齿孔（默认/初始）、2 银幕弧光、4 笔触几何。
+- Android：ic_launcher（=1）+ ic_launcher_{1,2,4}（activity-alias 切换）
+- iOS：AppIcon（=1）+ AppIcon2 / AppIcon4（alternate icons）
+- macOS：AppIcon（=1）；运行时切换 Dock 图标用 assets/icons 预览图
+- 设置页预览：assets/icons/icon-{1,2,4}.png
+旧 assets/yingguo-icon.png.b64 已弃用，不再读取。
+"""
 import base64
 import io
 import pathlib
@@ -7,64 +16,93 @@ import pathlib
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TARGETS = [
-    ('android/app/src/main/res/drawable-xhdpi/tv_banner.png', 640, 360),
-    ('android/app/src/main/res/mipmap-hdpi/ic_launcher.png', 72, 72),
-    ('android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png', 162, 162),
-    ('android/app/src/main/res/mipmap-hdpi/ic_launcher_monochrome.png', 162, 162),
-    ('android/app/src/main/res/mipmap-mdpi/ic_launcher.png', 48, 48),
-    ('android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png', 108, 108),
-    ('android/app/src/main/res/mipmap-mdpi/ic_launcher_monochrome.png', 108, 108),
-    ('android/app/src/main/res/mipmap-xhdpi/ic_launcher.png', 96, 96),
-    ('android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png', 216, 216),
-    ('android/app/src/main/res/mipmap-xhdpi/ic_launcher_monochrome.png', 216, 216),
-    ('android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png', 144, 144),
-    ('android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png', 324, 324),
-    ('android/app/src/main/res/mipmap-xxhdpi/ic_launcher_monochrome.png', 324, 324),
-    ('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 192, 192),
-    ('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png', 432, 432),
-    ('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_monochrome.png', 432, 432),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png', 1024, 1024),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png', 20, 20),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png', 40, 40),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png', 60, 60),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png', 29, 29),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png', 58, 58),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png', 87, 87),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png', 40, 40),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png', 80, 80),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png', 120, 120),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png', 120, 120),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png', 180, 180),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png', 76, 76),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png', 152, 152),
-    ('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png', 167, 167),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png', 1024, 1024),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png', 128, 128),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png', 16, 16),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png', 256, 256),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png', 32, 32),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png', 512, 512),
-    ('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png', 64, 64),
+ICON_IDS = (1, 2, 4)
+DEFAULT_ID = 1
+
+IOS_SIZES = [
+    ("20x20@1x", 20), ("20x20@2x", 40), ("20x20@3x", 60),
+    ("29x29@1x", 29), ("29x29@2x", 58), ("29x29@3x", 87),
+    ("40x40@1x", 40), ("40x40@2x", 80), ("40x40@3x", 120),
+    ("60x60@2x", 120), ("60x60@3x", 180),
+    ("76x76@1x", 76), ("76x76@2x", 152), ("83.5x83.5@2x", 167),
+    ("1024x1024@1x", 1024),
+]
+MAC_SIZES = [16, 32, 64, 128, 256, 512, 1024]
+ANDROID_DENSITIES = [
+    ("mdpi", 48, 108), ("hdpi", 72, 162), ("xhdpi", 96, 216),
+    ("xxhdpi", 144, 324), ("xxxhdpi", 192, 432),
 ]
 
+
+def load_master(icon_id):
+    raw = base64.b64decode(
+        (ROOT / f"assets/yingguo-icon-{icon_id}.png.b64").read_text())
+    return Image.open(io.BytesIO(raw)).convert("RGBA")
+
+
+def save(master, rel, width, height=None, rgb=False):
+    target = ROOT / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image = master.resize((width, height or width), Image.LANCZOS)
+    if rgb:
+        image = image.convert("RGB")
+    image.save(target)
+    return 1
+
+
 def main():
-    raw = base64.b64decode((ROOT / "assets/yingguo-icon.png.b64").read_text())
-    master = Image.open(io.BytesIO(raw)).convert("RGBA")
-    for rel, width, height in TARGETS:
-        target = ROOT / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if width == height:
-            image = master.resize((width, height), Image.LANCZOS)
-            if "ios/" in rel:
-                image = image.convert("RGB")
-            image.save(target)
-        else:
-            canvas = Image.new("RGBA", (width, height), (18, 16, 46, 255))
-            badge = master.resize((height, height), Image.LANCZOS)
-            canvas.paste(badge, ((width - height) // 2, 0))
-            canvas.save(target)
-    print(f"icons applied: {len(TARGETS)}")
+    masters = {icon_id: load_master(icon_id) for icon_id in ICON_IDS}
+    count = 0
+
+    # 设置页预览（macOS 运行时切换也用这份字节）。
+    for icon_id, master in masters.items():
+        count += save(master, f"assets/icons/icon-{icon_id}.png", 256)
+
+    # Android：每款一套 mipmap；ic_launcher 本体 = 默认 1 号。
+    for icon_id, master in masters.items():
+        for density, size, foreground in ANDROID_DENSITIES:
+            base = f"android/app/src/main/res/mipmap-{density}"
+            count += save(master, f"{base}/ic_launcher_{icon_id}.png", size)
+            count += save(master, f"{base}/ic_launcher_{icon_id}_foreground.png",
+                          foreground)
+            count += save(master, f"{base}/ic_launcher_{icon_id}_monochrome.png",
+                          foreground)
+    default = masters[DEFAULT_ID]
+    for density, size, foreground in ANDROID_DENSITIES:
+        base = f"android/app/src/main/res/mipmap-{density}"
+        count += save(default, f"{base}/ic_launcher.png", size)
+        count += save(default, f"{base}/ic_launcher_foreground.png", foreground)
+        count += save(default, f"{base}/ic_launcher_monochrome.png", foreground)
+
+    # Android TV banner：默认图标居中。
+    canvas = Image.new("RGBA", (640, 360), (18, 16, 46, 255))
+    badge = default.resize((360, 360), Image.LANCZOS)
+    canvas.paste(badge, ((640 - 360) // 2, 0))
+    banner = ROOT / "android/app/src/main/res/drawable-xhdpi/tv_banner.png"
+    banner.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(banner)
+    count += 1
+
+    # iOS：AppIcon = 1 号，AppIcon2/AppIcon4 为 alternate icons。
+    for icon_id, master in masters.items():
+        set_name = "AppIcon" if icon_id == DEFAULT_ID else f"AppIcon{icon_id}"
+        prefix = "Icon" if icon_id == DEFAULT_ID else f"Icon{icon_id}"
+        for suffix, size in IOS_SIZES:
+            count += save(
+                master,
+                f"ios/Runner/Assets.xcassets/{set_name}.appiconset/"
+                f"{prefix}-App-{suffix}.png",
+                size, rgb=True)
+
+    # macOS：AppIcon = 1 号（Finder 图标固定；Dock 图标运行时可换）。
+    for size in MAC_SIZES:
+        count += save(
+            default,
+            f"macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_{size}.png",
+            size)
+
+    print(f"icons applied: {count}")
+
 
 if __name__ == "__main__":
     main()
