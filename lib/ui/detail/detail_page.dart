@@ -21,6 +21,7 @@ import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
+import '../widgets/play_line_row.dart';
 import '../theme/motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -46,11 +47,9 @@ class _Metrics {
     required this.section,
     required this.summary,
     required this.chip,
-    required this.chipRadius,
     required this.chipText,
     required this.chipPadding,
     required this.cell,
-    required this.cellRadius,
     required this.cellText,
     required this.cellGap,
     this.columns = 0,
@@ -71,11 +70,9 @@ class _Metrics {
   final double section;
   final double summary;
   final double chip;
-  final double chipRadius;
   final double chipText;
   final double chipPadding;
   final double cell;
-  final double cellRadius;
   final double cellText;
   final double cellGap;
   final int columns;
@@ -102,11 +99,9 @@ const _phone = _Metrics(
   section: 17,
   summary: 13,
   chip: 32,
-  chipRadius: 8,
   chipText: 13,
   chipPadding: 14,
   cell: 54,
-  cellRadius: 12,
   cellText: 16,
   cellGap: 10,
   columns: 5,
@@ -128,11 +123,9 @@ const _desktop = _Metrics(
   section: 18,
   summary: 13,
   chip: 32,
-  chipRadius: 8,
   chipText: 13,
   chipPadding: 14,
   cell: 52,
-  cellRadius: 12,
   cellText: 16,
   cellGap: 10,
   cellWidth: 86,
@@ -154,11 +147,9 @@ const _pad = _Metrics(
   section: 18,
   summary: 13,
   chip: 40,
-  chipRadius: 10,
   chipText: 14,
   chipPadding: 16,
   cell: 56,
-  cellRadius: 12,
   cellText: 17,
   cellGap: 12,
   cellWidth: 76,
@@ -221,6 +212,7 @@ class _DetailPageState extends State<DetailPage> {
   Object? _exceedsKey;
   bool _exceedsCached = false;
   PlaybackHandle? _watched;
+  int _seenLineVersion = 0;
   late final bool _direct =
       !AppScope.of(context).television &&
       widget.store.playbackPreferences.directPlay;
@@ -277,6 +269,9 @@ class _DetailPageState extends State<DetailPage> {
       details.episodes,
       warning: details.warning,
       seasons: details.seasons,
+      lines: details.lines,
+      lineIndex: details.lineIndex,
+      lineProbes: details.lineProbes,
     );
   }
 
@@ -298,7 +293,16 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   void _detailsChanged() {
-    final seasons = _details!.seasons;
+    final details = _details!;
+    // 探活自动改选/手动选了别的播放源：按旧源预开的会话作废重开。
+    if (details.lineVersion != _seenLineVersion) {
+      _seenLineVersion = details.lineVersion;
+      if (_handle != null && !_watching) {
+        _handle!.dispose();
+        _handle = null;
+      }
+    }
+    final seasons = details.seasons;
     _handle?.session.syncSeasons(seasons);
     _watched?.session.syncSeasons(seasons);
     _preopen();
@@ -463,6 +467,14 @@ class _DetailPageState extends State<DetailPage> {
     if (!mounted || _curtain || ModalRoute.of(context)?.isCurrent != true) {
       return true;
     }
+    // 播放页里换过源（手动/自动）：详情页选中源跟着同步回来。
+    final session = handle.session;
+    if (session.lines.length > 1 &&
+        session.detail.drama.id == details.drama.id) {
+      final line = session.lines[session.lineIndex];
+      final index = details.lines.indexOf(line);
+      if (index >= 0) details.selectLine(index, user: false);
+    }
     final played = handle.session.detail.drama.id;
     if (played != details.drama.id) {
       final season = details.seasons
@@ -564,7 +576,7 @@ class _DetailPageState extends State<DetailPage> {
       ),
       backgroundColor: WidgetStateColor.resolveWith(
         (states) => states.contains(WidgetState.scrolledUnder)
-            ? colors.surfaceContainer
+            ? colors.surfaceContainer.withValues(alpha: 0.75)
             : Colors.transparent,
       ),
       actions: [
@@ -580,8 +592,9 @@ class _DetailPageState extends State<DetailPage> {
 
   /// 详情页全屏封面背景：模糊封面铺满整个屏幕打底，清晰海报按
   /// 2:3 原比例完整呈现（不裁切，竖屏铺满宽度、横屏铺满高度，
-  /// 海报上的标题不会被裁掉）；[blurFrom]（简介上方）以下同一张
-  /// 海报换成模糊版并叠一层表面色渐变，简介及以下区域封面模糊。
+  /// 海报上的标题不会被裁掉）；[blurFrom]（简介上方）以下换成
+  /// 全屏铺满的模糊封面（BoxFit.cover 延伸到页面底部，不再在
+  /// 海报下沿断掉留白）并叠一层表面色渐变。
   /// 背景固定不动，内容在其上滚动；简介/按钮/选集另有毛玻璃气泡。
   Widget _detailBackground(Drama drama, double blurFrom) {
     final surface = Theme.of(context).colorScheme.surface;
@@ -612,7 +625,7 @@ class _DetailPageState extends State<DetailPage> {
                     end: Alignment.bottomCenter,
                     colors: [
                       surface.withValues(alpha: 0.08),
-                      surface.withValues(alpha: 0.38),
+                      surface.withValues(alpha: 0.22),
                     ],
                   ),
                 ),
@@ -622,15 +635,22 @@ class _DetailPageState extends State<DetailPage> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Align(
-                        alignment: Alignment.topCenter,
+                      // 模糊封面全屏铺满：高屏上海报（宽×1.5）够不到
+                      // 底部，这里按屏幕尺寸 cover 填充延伸到底，
+                      // 选集气泡以下不再是空白/纯色。
+                      Positioned.fill(
                         child: ImageFiltered(
                           imageFilter: ui.ImageFilter.blur(
                             sigmaX: 22,
                             sigmaY: 22,
                             tileMode: ui.TileMode.clamp,
                           ),
-                          child: poster(),
+                          child: DramaCover(
+                            drama: drama,
+                            radius: 0,
+                            details: false,
+                            decodeWidth: 1200,
+                          ),
                         ),
                       ),
                       DecoratedBox(
@@ -639,8 +659,8 @@ class _DetailPageState extends State<DetailPage> {
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             colors: [
-                              surface.withValues(alpha: 0.10),
-                              surface.withValues(alpha: 0.48),
+                              surface.withValues(alpha: 0.06),
+                              surface.withValues(alpha: 0.30),
                             ],
                           ),
                         ),
@@ -789,6 +809,7 @@ class _DetailPageState extends State<DetailPage> {
                                         onPressed: _ready ? _download : null,
                                         style: IconButton.styleFrom(
                                           minimumSize: Size.square(m.button),
+                                          shape: const CircleBorder(),
                                         ),
                                         icon: const Icon(Icons.download_rounded),
                                       ),
@@ -822,6 +843,11 @@ class _DetailPageState extends State<DetailPage> {
                         if (details.episodes.isEmpty)
                           SizedBox(height: 260, child: _episodeStatus(details))
                         else ...[
+                          if (details.lines.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _lineRow(details, m),
+                            ),
                           _episodeHeader(details, m),
                           if (details.groupCount > 1)
                             Padding(
@@ -857,12 +883,8 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   List<Widget> _followActions(Drama drama, _Metrics m) => [
-    FollowPill(
-      store: widget.store,
-      drama: drama,
-      height: m.follow,
-      radius: m == _pad ? null : 12,
-    ),
+    // 收藏按钮全圆角胶囊（radius 不传即 height/2）。
+    FollowPill(store: widget.store, drama: drama, height: m.follow),
     if (widget.store.canManageOtherFollows)
       FocusRing(
         radius: m.follow / 2,
@@ -872,6 +894,7 @@ class _DetailPageState extends State<DetailPage> {
           style: IconButton.styleFrom(
             minimumSize: Size.square(m.follow),
             fixedSize: Size.square(m.follow),
+            shape: const CircleBorder(),
           ),
           icon: Icon(Icons.group_add_outlined, size: m.follow * 0.48),
         ),
@@ -922,9 +945,7 @@ class _DetailPageState extends State<DetailPage> {
                           backgroundColor: colors.surfaceContainerHighest
                               .withValues(alpha: 0.88),
                           foregroundColor: colors.onSurface,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                          shape: const StadiumBorder(),
                         ),
                       ),
                       child: Wrap(
@@ -983,6 +1004,8 @@ class _DetailPageState extends State<DetailPage> {
                             if (details.seasons.isNotEmpty)
                               _seasonRow(details, m),
                             if (details.episodes.isNotEmpty) ...[
+                              if (details.lines.length > 1)
+                                _lineRow(details, m),
                               _episodeHeader(details, m),
                               if (details.groupCount > 1)
                                 _wideGroupBar(details, m),
@@ -1040,9 +1063,7 @@ class _DetailPageState extends State<DetailPage> {
                       height: _desktop.cell,
                       decoration: BoxDecoration(
                         color: theme.colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(
-                          _desktop.cellRadius,
-                        ),
+                        borderRadius: BorderRadius.circular(999),
                       ),
                     ),
                 ],
@@ -1121,6 +1142,11 @@ class _DetailPageState extends State<DetailPage> {
             key: const ValueKey('episodes'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (details.lines.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _lineRow(details, m),
+                ),
               SizedBox(height: 48, child: _episodeHeader(details, m)),
               if (details.groupCount > 1)
                 Padding(
@@ -1468,10 +1494,10 @@ class _DetailPageState extends State<DetailPage> {
           DecoratedBox(
             decoration: BoxDecoration(
               color: colors.surfaceContainerHighest.withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
               child: TranslatedText(
                 tag,
                 builder: (translation) => Text(
@@ -1539,6 +1565,11 @@ class _DetailPageState extends State<DetailPage> {
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: toggle,
+                    style: TextButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
                     child: FadeSwitcher(
                       duration: Motion.short,
                       child: KeyedSubtree(
@@ -1614,6 +1645,8 @@ class _DetailPageState extends State<DetailPage> {
             : null,
         style: FilledButton.styleFrom(
           minimumSize: Size(0, m.button),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           backgroundColor: m == _desktop
               ? Theme.of(context).colorScheme.primary
               : null,
@@ -1645,6 +1678,8 @@ class _DetailPageState extends State<DetailPage> {
       onPressed: _ready ? _download : null,
       style: FilledButton.styleFrom(
         minimumSize: Size(0, m.button),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
         iconSize: m.buttonIcon - 2,
         textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
           fontSize: m.buttonText - 1,
@@ -1707,6 +1742,14 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  Widget _lineRow(DramaDetails details, _Metrics m) => PlayLineRow(
+    lines: details.lines,
+    selected: details.lineIndex,
+    probeOf: details.probeOf,
+    titleSize: m.section - 2,
+    onSelected: details.selectLine,
+  );
+
   Widget _episodeHeader(DramaDetails details, _Metrics m) => Row(
     children: [
       Expanded(
@@ -1716,7 +1759,18 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
       if (details.currentIndex case final current?)
-        TextButton(onPressed: () => _locate(current), child: Text(tr('定位当前'))),
+        TextButton(
+          onPressed: () => _locate(current),
+          style: TextButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            backgroundColor: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.8),
+          ),
+          child: Text(tr('定位当前')),
+        ),
     ],
   );
 
@@ -1768,14 +1822,12 @@ class _DetailPageState extends State<DetailPage> {
         ),
         Builder(
           builder: (anchor) => FocusRing(
-            radius: m.chipRadius,
+            radius: m.chip / 2,
             child: OutlinedButton.icon(
               onPressed: () => unawaited(_openGroupPicker(anchor, details)),
               style: OutlinedButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(m.chipRadius),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 minimumSize: Size(0, m.chip),
                 foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
                 side: BorderSide(
@@ -2083,13 +2135,12 @@ class _GroupChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final m = metrics;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(m.chipRadius),
-    );
+    // 选集分段按钮全圆角胶囊。
+    const shape = StadiumBorder();
     final padding = EdgeInsets.symmetric(horizontal: m.chipPadding);
     final size = Size(0, m.chip);
     return FocusRing(
-      radius: m.chipRadius,
+      radius: m.chip / 2,
       child: selected
           ? FilledButton.tonal(
               onPressed: onPressed,
@@ -2144,7 +2195,8 @@ class _EpisodeCell extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    final radius = BorderRadius.circular(metrics.cellRadius);
+    // 选集格子全圆角胶囊气泡。
+    final radius = BorderRadius.circular(999);
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current
@@ -2159,7 +2211,7 @@ class _EpisodeCell extends StatelessWidget {
           : colors.onSurface,
     );
     return FocusRing(
-      radius: metrics.cellRadius,
+      radius: 999,
       child: Semantics(
         button: true,
         label: [

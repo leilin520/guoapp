@@ -229,7 +229,10 @@ class _StorageViewState extends State<StorageView> {
             const Divider(indent: 16, endIndent: 16),
             SettingsTile(
               title: tr('当前下载目录'),
-              subtitle: directory,
+              // iOS 默认目录是 Documents/映果下载，文件 App 可见。
+              subtitle: Platform.isIOS && isDefault
+                  ? '$directory\n${tr('文件 App 可见目录')}'
+                  : directory,
               trailing: FocusRing(
                 radius: 999,
                 child: IconButton(

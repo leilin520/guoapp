@@ -57,14 +57,21 @@ PYTHON_JNI_LIBS = [
 ]
 # lib-dynload 里不打包的测试/示例扩展（与 iOS 精简口径一致）。
 PYTHON_DYNLOAD_EXCLUDE = ('_xxtestfuzz.', 'xxlimited', 'ossaudiodev.')
+# 扩展模块进 jniLibs 时必须加 lib 前缀：Android 安装器只解压
+# lib/<abi>/lib<name>.so 形态的条目到 nativeLibraryDir
+# （NativeLibraryHelper 的 LIB_PREFIX 校验），_ssl.cpython-311.so
+# 这种原名留在 APK 里不落盘，Python import ssl/zlib 等扩展
+# 全部失败，引导在 import ssl 处报错（1.0.9 真机「Python
+# 引导失败」根因）。运行时 Go 侧在标准库 lib-dynload 里建
+# 去前缀的符号链接指向 nativeLibraryDir 的 lib 前缀文件。
 PYTHON_DYNLOAD_REQUIRED = [
-    '_ssl.cpython-311.so',
-    '_hashlib.cpython-311.so',
-    '_socket.cpython-311.so',
-    '_sqlite3.cpython-311.so',
-    '_ctypes.cpython-311.so',
-    'zlib.cpython-311.so',
-    'unicodedata.cpython-311.so',
+    'lib_ssl.cpython-311.so',
+    'lib_hashlib.cpython-311.so',
+    'lib_socket.cpython-311.so',
+    'lib_sqlite3.cpython-311.so',
+    'lib_ctypes.cpython-311.so',
+    'libzlib.cpython-311.so',
+    'libunicodedata.cpython-311.so',
 ]
 # 标准库精简（与 iOS 一致）：测试/IDE/GUI 相关不进包。
 PYTHON_STDLIB_EXCLUDE = (
@@ -135,8 +142,9 @@ def embed_python_runtime(abis):
     """把 Chaquopy CPython 3.11 嵌入 APK 源树（PY 源运行时）。
 
     jniLibs/<abi>/ 放 libpython + 依赖 + lib-dynload 扩展模块
-    （legacy packaging 安装时解压到 nativeLibraryDir，运行时
-    dlopen + PYTHONPATH 导入扩展）；assets/python/stdlib.zip 放
+    （扩展模块加 lib 前缀，legacy packaging 安装时解压到
+    nativeLibraryDir，运行时经标准库 lib-dynload 符号链接导入）；
+    assets/python/stdlib.zip 放
     精简标准库，首个 PY 调用时由 Go 核心解压到数据目录。
     生成物已 gitignore，仓库不带大文件。
     """
@@ -172,8 +180,10 @@ def embed_python_runtime(abis):
                 continue
             data = archive.read(entry)
             _check_page_alignment(data, entry)
-            (destination / name).write_bytes(data)
-            written.append(name)
+            # lib 前缀，理由见 PYTHON_DYNLOAD_REQUIRED 上注释。
+            packaged = name if name.startswith('lib') else 'lib' + name
+            (destination / packaged).write_bytes(data)
+            written.append(packaged)
             total += len(data)
         missing = [name for name in PYTHON_DYNLOAD_REQUIRED
                    if name not in written]

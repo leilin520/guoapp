@@ -164,7 +164,11 @@ class SettingsGroupItem extends StatelessWidget {
           radius: 12,
           child: Material(
             color: selected
-                ? colors.accentOn(colors.surface)
+                ? glassSurface(
+                    context,
+                    colors.accentOn(colors.surface),
+                    alpha: 0.65,
+                  )
                 : Colors.transparent,
             shape: smoothShape(AppRadius.item),
             clipBehavior: Clip.antiAlias,

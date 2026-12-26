@@ -46,21 +46,74 @@ func (engine *nativeEngine) storage() (nativeStorageInfo, error) {
 	return info, nil
 }
 
-func nativeDownloadLocation(directory, fallback string) string {
+// nativeDownloadLocation 决定实际下载目录。fallback 是平台默认目录
+// （iOS 为 Documents/映果下载，文件 App 可见；Android 为外部存储 downloads）。
+// download-location.json 记录用户手动迁移到的目录，优先于默认目录。
+// migrateLegacy 为 true 时，旧默认目录 <directory>/downloads 里的已有下载
+// （含 index.json 下载记录，记录内均为相对路径）整体迁到 fallback；
+// 用户手动选过的其他目录不受影响。迁移失败时继续用旧目录且不钉死位置，
+// 下次启动重试，旧记录不会丢。
+func nativeDownloadLocation(directory, fallback string, migrateLegacy bool) string {
 	var value struct {
 		Directory string `json:"directory"`
 	}
 	location := filepath.Join(directory, "download-location.json")
 	body, _ := os.ReadFile(location)
+	pinned := ""
 	if json.Unmarshal(body, &value) == nil && filepath.IsAbs(value.Directory) {
-		return filepath.Clean(value.Directory)
+		pinned = filepath.Clean(value.Directory)
 	}
 	legacy := nativeDefaultDownloads(directory)
-	if fallback != legacy && nativeDownloadsInUse(legacy) {
+	if migrateLegacy && fallback != legacy && (pinned == "" || pinned == legacy) {
+		// pinned == legacy 只可能来自旧版自动钉住旧目录（手动迁移落的是
+		// <所选目录>/映果下载，不会等于旧默认目录），同样迁走。
+		return nativeMigrateLegacyDownloads(location, legacy, fallback)
+	}
+	if pinned != "" {
+		return pinned
+	}
+	if fallback != legacy && !nativeDownloadsInUse(fallback) && nativeDownloadsInUse(legacy) {
 		data, _ := json.Marshal(map[string]string{"directory": legacy})
 		_ = nativeDownloadWrite(location, data)
 		return legacy
 	}
+	return fallback
+}
+
+func nativeMigrateLegacyDownloads(location, legacy, fallback string) string {
+	if nativeDownloadsInUse(fallback) || !nativeDownloadsInUse(legacy) {
+		// 新目录已有下载（已迁移或已恢复默认）以新目录为准；旧目录没有
+		// 下载则直接用新目录。清掉可能指向旧目录的位置记录。
+		_ = os.Remove(location)
+		return fallback
+	}
+	// 旧目录有下载、新目录没有：整体迁移。启动时原生层可能已预建空的
+	// 专属文件夹，先清掉空占位再改名（同卷改名是原子的，记录随目录走）。
+	if _, err := os.Stat(fallback); err == nil {
+		if err := os.RemoveAll(fallback); err != nil {
+			return legacy
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(fallback), 0700); err != nil {
+		return legacy
+	}
+	if err := os.Rename(legacy, fallback); err != nil {
+		// 跨卷等改名失败时复制整棵树；复制失败删掉半成品、留旧目录重试。
+		if err := os.Mkdir(fallback, 0700); err != nil {
+			return legacy
+		}
+		if err := nativeCopyTree(context.Background(), legacy, fallback); err != nil {
+			_ = os.RemoveAll(fallback)
+			return legacy
+		}
+		if err := os.RemoveAll(legacy); err != nil {
+			// 旧目录删不掉时把位置钉到新目录，防止下次启动翻回旧副本。
+			data, _ := json.Marshal(map[string]string{"directory": fallback})
+			_ = nativeDownloadWrite(location, data)
+			return fallback
+		}
+	}
+	_ = os.Remove(location)
 	return fallback
 }
 
@@ -174,7 +227,7 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) (s
 		if err != nil {
 			return "", "", errors.New("无法打开所选目录")
 		}
-		target = filepath.Join(filepath.Clean(resolved), "zhenguojian-downloads")
+		target = filepath.Join(filepath.Clean(resolved), "映果下载")
 	}
 	manager := engine.downloads
 	manager.mu.Lock()
@@ -199,8 +252,16 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) (s
 		return "", "", errors.New("新目录不能与原下载目录互相包含")
 	}
 	if _, err := os.Stat(target); err == nil {
-		manager.mu.Unlock()
-		return "", "", errors.New("目标中已有应用下载目录，请选择空目录，避免覆盖文件")
+		if nativeDownloadsInUse(target) {
+			manager.mu.Unlock()
+			return "", "", errors.New("目标中已有应用下载目录，请选择空目录，避免覆盖文件")
+		}
+		// 空的专属文件夹占位（启动预建或只有空索引），清掉后整体迁入，
+		// 否则迁回文件 App 可见目录/恢复默认会被空文件夹挡住。
+		if err := os.RemoveAll(target); err != nil {
+			manager.mu.Unlock()
+			return "", "", errors.New("无法清理目标空目录，请检查权限或选择其他位置")
+		}
 	} else if !os.IsNotExist(err) {
 		manager.mu.Unlock()
 		return "", "", errors.New("无法检查目标目录：" + err.Error())
@@ -253,7 +314,7 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) (s
 	}
 	location := filepath.Join(engine.directory, "download-location.json")
 	var persistErr error
-	if target == nativeDefaultDownloads(engine.directory) {
+	if target == engine.defaultDownloads {
 		if err := os.Remove(location); !os.IsNotExist(err) {
 			persistErr = err
 		}

@@ -8,6 +8,7 @@ import '../app_scope.dart';
 import '../shell/page_transition.dart';
 import '../theme/motion.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
 import 'translated_text.dart';
 
 class ChoiceOption<T> {
@@ -91,7 +92,11 @@ Future<T?> showChoicePanel<T>({
         showDragHandle: true,
         useSafeArea: true,
         constraints: const BoxConstraints(maxHeight: 640),
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+        backgroundColor: glassSurface(
+          context,
+          Theme.of(context).colorScheme.surfaceContainerLow,
+          alpha: 0.8,
+        ),
         builder: panel,
       );
     case FormFactor.pad || FormFactor.window:
@@ -112,7 +117,11 @@ Future<T?> showChoicePanel<T>({
         pageBuilder: (context, _, _) => Align(
           alignment: Alignment.centerRight,
           child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
+            color: glassSurface(
+              context,
+              Theme.of(context).colorScheme.surfaceContainerLow,
+              alpha: 0.8,
+            ),
             elevation: 8,
             child: SizedBox(
               width: grid.televisionWidth,
@@ -376,7 +385,7 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
     final activeTheme = theme ?? Theme.of(context);
     final colors = activeTheme.colorScheme;
     final panel = Material(
-      color: colors.surfaceContainerHigh,
+      color: glassSurface(context, colors.surfaceContainerHigh, alpha: 0.8),
       elevation: 6,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),

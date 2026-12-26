@@ -90,11 +90,16 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return nativePlan{}, errors.New("无法初始化播放会话")
 	}
+	routes := make([]string, len(choice.media))
+	for i, option := range choice.media {
+		routes[i] = option.Name
+	}
 	plan := nativePlan{
 		DanmakuID: choice.danmakuVideo,
 		URL:       media.URL, Headers: map[string]string{"User-Agent": UserAgent, "Referer": media.Referer},
 		Key: hex.EncodeToString(media.CENCKey), Quality: media.Quality, Qualities: choice.qualities,
 		RouteIndex: choice.index, RouteCount: len(choice.media), Session: hex.EncodeToString(tokenBytes),
+		RouteName: media.Name, Routes: routes,
 	}
 	if media.Credentials != nil && !media.Credentials.Expires.IsZero() {
 		if !time.Now().Before(media.Credentials.Expires) {
@@ -274,6 +279,21 @@ func (engine *nativeEngine) nativeNextPlayback(ctx context.Context, session stri
 		return nativePlan{}, errors.New("播放线路已失效，请重新解析播放")
 	}
 	choice.index++
+	return engine.nativeOpenPlayback(ctx, choice)
+}
+
+// nativeSelectPlayback 手动换源：切到同一集的第 route 条线路。
+func (engine *nativeEngine) nativeSelectPlayback(ctx context.Context, session string, route int) (nativePlan, error) {
+	engine.mu.Lock()
+	choice, exists := engine.playbacks[session]
+	engine.mu.Unlock()
+	if !exists {
+		return nativePlan{}, errors.New("播放线路已失效，请重新解析播放")
+	}
+	if route < 0 || route >= len(choice.media) {
+		return nativePlan{}, errors.New("该集没有这条播放线路")
+	}
+	choice.index = route
 	return engine.nativeOpenPlayback(ctx, choice)
 }
 

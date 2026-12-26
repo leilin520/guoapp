@@ -25,6 +25,7 @@ import MediaPlayer
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     ZgjEnsureCoreLinked()
+    Self.prepareDownloadsFolder()
     // 后台/内存压力时释放可重建缓存，缩小常驻内存，避免系统回收其他应用。
     // Flutter 图片缓存与 Go 核心缓存由 Dart 侧生命周期处理，这里只清 URLCache。
     for name in [
@@ -38,6 +39,23 @@ import MediaPlayer
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  // 下载专属目录 Documents/映果下载：Info.plist 已开 UIFileSharingEnabled +
+  // LSSupportsOpeningDocumentsInPlace，文件 App 里可见。启动即建好，
+  // 没下载时也能在文件 App 里看到；下载可重新获取，排除 iCloud 备份。
+  // 旧版下载在 Application Support/downloads，由核心初始化时整体迁入，
+  // 这里预建的空文件夹会被迁移逻辑清掉后改名迁入，不会挡住迁移。
+  private static func prepareDownloadsFolder() {
+    guard let documents = FileManager.default.urls(
+      for: .documentDirectory, in: .userDomainMask
+    ).first else { return }
+    var folder = documents.appendingPathComponent("映果下载", isDirectory: true)
+    try? FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? folder.setResourceValues(values)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {

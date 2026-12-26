@@ -1,6 +1,6 @@
 # PY 源（TVBox Python / base.spider）支持
 
-当前状态：**识别 + 转换 + 桌面真跑 + iOS 内嵌 CPython 3.13 + Android 内嵌 CPython 3.11（三 ABI，待 CI + 真机验证）。**
+当前状态：**识别 + 转换 + 桌面真跑 + iOS 内嵌 CPython 3.13 + Android 内嵌 CPython 3.11（三 ABI，待 CI + 真机验证）+ localProxy 本地代理（解密 m3u8 类源）。**
 
 ## 方案评估
 
@@ -89,8 +89,13 @@
   `scripts/build_android.py` 下载支持包嵌入 APK：
   `jniLibs/<abi>/` 放 `libpython3.11.so` +
   `libssl/libcrypto/libsqlite3_python.so` + lib-dynload 扩展
-  模块（legacy packaging 安装时解压到 nativeLibraryDir；
-  扩展模块放数据目录会被 W^X 拦，必须走 jniLibs），
+  模块（扩展模块加 `lib` 前缀如 `lib_ssl.cpython-311.so`：
+  Android 安装器只解压 `lib/<abi>/lib<name>.so` 形态条目到
+  nativeLibraryDir，原名 `_ssl.cpython-311.so` 不落盘，
+  `import ssl` 必失败——1.0.9 真机「Python 引导失败」根因；
+  legacy packaging 已开。运行时在标准库 `lib-dynload` 建
+  去前缀符号链接指向 nativeLibraryDir，找不到时兜底从 APK
+  `lib/<abi>/` 条目解压扩展到 lib-dynload），
   `assets/python/stdlib.zip` 放精简标准库（540 文件）。
   Go 侧 cgo `dlopen`/`dlsym`（不静态链接，运行时缺失只影响
   PY 源）：nativeLibraryDir 经 `dladdr` 定位，OpenSSL/SQLite
@@ -133,10 +138,17 @@
 
 - Android/iOS 已内嵌（见上），均待真机验证；Android 为
   3.11、iOS 为 3.13，源若用 3.12+ 新语法会在 Android 报错。
-- `localProxy` 未接：`getProxyUrl()` 返回空串，依赖本地代理
-  解密 m3u8 的源播放会失败。接法：复用现有 loopback 流服务加
-  一条路由转调 `pyHostCall` 风格的 `localProxy(params)`，
-  返回 `[code, mime, body, headers]`。
+- `localProxy` 已接（`module_py_localproxy.go`）：
+  `getProxyUrl()` 返回 TVBox 惯例
+  `http://127.0.0.1:9978/proxy?do=py`；`playerContent`
+  返回该形态（或 `proxy://...`、源硬编码 9978）地址时，
+  宿主登记随机 token 会话并改写为本机随机端口
+  `/pyproxy/<token>.m3u8`，播放器请求时把 query 参数以
+  dict 转调源 `localProxy(params)`，四元组
+  `[code, mime, body, headers]` 归一化返回（body 走
+  base64 通道，二进制分片不损坏）；返回列表内的代理地址
+  再改写、相对分片按原列表地址解析。草莓视频（密文 m3u8
+  AES 解密）即此形态，本地已验证解密列表可取。
 - 分类筛选（filters）不透传：guo 分类接口无筛选参数，
   `categoryContent` 的 extend 传空 dict。
 - 三方 C 扩展（lxml/Crypto/PIL 等）桌面靠用户自装

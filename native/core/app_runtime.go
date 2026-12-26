@@ -86,6 +86,7 @@ type nativeInput struct {
 	Directory       string                  `json:"directory"`
 	Cache           string                  `json:"cache"`
 	Downloads       string                  `json:"downloads"`
+	Migrate         bool                   `json:"migrateDownloads"`
 	Source          string                  `json:"source"`
 	Page            int                     `json:"page"`
 	Query           string                  `json:"query"`
@@ -94,6 +95,7 @@ type nativeInput struct {
 	Chapter         Chapter                 `json:"chapter"`
 	Index           int                     `json:"index"`
 	Quality         int                     `json:"quality"`
+	Route           *int                    `json:"route"`
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`
@@ -144,6 +146,8 @@ type nativePlan struct {
 	Session         string            `json:"session,omitempty"`
 	RouteIndex      int               `json:"routeIndex"`
 	RouteCount      int               `json:"routeCount"`
+	RouteName       string            `json:"routeName,omitempty"`
+	Routes          []string          `json:"routes,omitempty"`
 }
 
 type nativeSearchEntry struct {
@@ -165,6 +169,7 @@ type nativeEngine struct {
 	directory             string
 	cacheDirectory        string
 	defaultDownloads      string
+	migrateDownloads      bool
 	mu                    sync.Mutex
 	installIDMu           sync.Mutex
 	catalogs              map[string][]LibraryDrama
@@ -275,7 +280,9 @@ func nativeDramaCategory(drama Drama) string {
 	return ""
 }
 
-func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) {
+// migrateLegacy 为 true 时（iOS 专属下载目录），旧默认目录
+// <directory>/downloads 里的已有下载会在初始化时整体迁到 downloads。
+func newNativeEngine(directory, cache, downloads string, migrateLegacy ...bool) (*nativeEngine, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, errors.New("应用数据目录无效")
 	}
@@ -313,6 +320,7 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	if filepath.IsAbs(downloads) {
 		engine.defaultDownloads = filepath.Clean(downloads)
 	}
+	engine.migrateDownloads = len(migrateLegacy) > 0 && migrateLegacy[0]
 	d.loadModules()
 	engine.loadResourceSettings()
 	engine.covers = newNativeCoverCache(cache, d)
@@ -381,7 +389,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	nativeState.Lock()
 	if input.Action == "initialize" {
 		if nativeState.engine == nil {
-			engine, err := newNativeEngine(input.Directory, input.Cache, input.Downloads)
+			engine, err := newNativeEngine(input.Directory, input.Cache, input.Downloads, input.Migrate)
 			if err != nil {
 				nativeState.Unlock()
 				return nil, err
@@ -415,10 +423,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 		duration = 10 * time.Second
 	} else if input.Action == "preload" {
 		duration = 15 * time.Second
+	} else if input.Action == "probe" {
+		duration = 12 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()
-	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata") {
+	if input.Action == "danmaku" || input.Action == "preload" || input.Action == "probe" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "metadata") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -453,6 +463,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.downloads.controlBatch(ctx, input.JobIDs, input.Command)
 	case "preload":
 		return engine.nativePreload(ctx, input)
+	case "probe":
+		return engine.nativeProbe(ctx, input)
 	case "danmaku":
 		return engine.nativeDanmaku(ctx, input)
 	case "cancelRead":
@@ -565,6 +577,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		}
 		defer finish()
 		if input.Action == "fallback" {
+			if input.Route != nil {
+				return engine.nativeSelectPlayback(playback, input.Session, *input.Route)
+			}
 			return engine.nativeNextPlayback(playback, input.Session)
 		}
 		return engine.nativeResolve(playback, input)
@@ -747,9 +762,23 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if !ok {
 		return nil, errors.New("请选择有效站源")
 	}
-	raw, chapters, err := p.Detail(ctx, sourceID)
+	var raw Drama
+	var chapters []Chapter
+	var lines []PlayLine
+	var err error
+	if lined, ok := p.(interface {
+		DetailLines(context.Context, string) (Drama, []Chapter, []PlayLine, error)
+	}); ok {
+		raw, chapters, lines, err = lined.DetailLines(ctx, sourceID)
+	} else {
+		raw, chapters, err = p.Detail(ctx, sourceID)
+	}
 	if err != nil {
 		return nil, err
+	}
+	lines = sanitizePlayLines(lines)
+	if len(chapters) == 0 && len(lines) > 0 {
+		chapters = lines[0].Chapters
 	}
 	if len(chapters) == 0 {
 		return nil, errors.New("该剧暂时没有可播放的分集")
@@ -765,7 +794,30 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if err := engine.saveDetailMetadata(drama); err != nil {
 		warning = err.Error()
 	}
-	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil
+	result := map[string]any{"drama": drama, "chapters": chapters, "warning": warning}
+	if len(lines) > 1 {
+		result["lines"] = lines
+	}
+	return result, nil
+}
+
+// sanitizePlayLines 丢掉空线路、补默认名并限量；不足两条时视为单线路。
+func sanitizePlayLines(lines []PlayLine) []PlayLine {
+	cleaned := make([]PlayLine, 0, len(lines))
+	for _, line := range lines {
+		if len(line.Chapters) == 0 || len(cleaned) >= 16 {
+			continue
+		}
+		line.Name = strings.TrimSpace(line.Name)
+		if line.Name == "" {
+			line.Name = "播放源" + strconv.Itoa(len(cleaned)+1)
+		}
+		cleaned = append(cleaned, line)
+	}
+	if len(cleaned) < 2 {
+		return nil
+	}
+	return cleaned
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

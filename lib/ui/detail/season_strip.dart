@@ -238,7 +238,9 @@ class _SeasonStripState extends State<SeasonStrip> {
     return FocusRing(
       radius: 12,
       child: Material(
-        color: selected ? colors.primaryContainer : colors.surfaceContainer,
+        color: selected
+            ? colors.primaryContainer
+            : colors.surfaceContainer.withValues(alpha: 0.8),
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),

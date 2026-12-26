@@ -166,6 +166,32 @@ func TestNativeDecodeCoverDeclaredAESCBC(t *testing.T) {
 	}
 }
 
+// 已知加密封面家族（沉浸式短剧/51吃瓜同后端）未声明 coverDecrypt
+// 时也能试解：51cg 新封面不在静态图库里、回落原站 AES 密文靠这个。
+func TestNativeDecodeCoverKnownFamilyAES(t *testing.T) {
+	jpeg := append([]byte{0xff, 0xd8, 0xff, 0xe0}, bytes.Repeat([]byte{0x41, 0x42, 0x43}, 200)...)
+	key := []byte("f5d965df75336270")
+	iv := []byte("97b60394abc2fbe1")
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	padded := append([]byte(nil), jpeg...)
+	pad := aes.BlockSize - len(padded)%aes.BlockSize
+	for range pad {
+		padded = append(padded, byte(pad))
+	}
+	encrypted := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(block, iv).CryptBlocks(encrypted, padded)
+	if got := nativeDecodeCover(encrypted); !bytes.Equal(got, jpeg) {
+		t.Fatalf("known-family aes cover mismatch: got len %d, want len %d", len(got), len(jpeg))
+	}
+	garbage := bytes.Repeat([]byte{0x5a}, 64)
+	if got := nativeDecodeCover(garbage); !bytes.Equal(got, garbage) {
+		t.Fatalf("garbage should fall back unchanged")
+	}
+}
+
 func TestNativeDecodeCoverDeclaredXORAndTextXORAndMultiRule(t *testing.T) {
 	jpeg := append([]byte{0xff, 0xd8, 0xff, 0xe0}, bytes.Repeat([]byte{0x13, 0x57, 0x9b, 0xdf}, 90)...)
 	xorKey := []byte("2019ysapp7527")

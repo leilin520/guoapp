@@ -433,10 +433,7 @@ class _UserCard extends StatelessWidget {
     final profile = store.profile;
     return FocusRing(
       radius: 20,
-      child: Material(
-        color: colors.surfaceContainer,
-        shape: smoothShape(AppRadius.card),
-        clipBehavior: Clip.antiAlias,
+      child: GlassCard(
         child: InkWell(
           onTap: onTap,
           child: Padding(
@@ -506,10 +503,8 @@ class _AllHistoryTile extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
       radius: 12,
-      child: Material(
-        color: colors.surfaceContainer,
-        shape: smoothShape(AppRadius.item),
-        clipBehavior: Clip.antiAlias,
+      child: GlassCard(
+        radius: AppRadius.item,
         child: InkWell(
           onTap: onTap,
           child: AspectRatio(
@@ -573,10 +568,7 @@ class _TelevisionEntry extends StatelessWidget {
     return FocusRing(
       radius: 20,
       scale: 1,
-      child: Material(
-        color: colors.surfaceContainer,
-        shape: smoothShape(AppRadius.card),
-        clipBehavior: Clip.antiAlias,
+      child: GlassCard(
         child: InkWell(
           focusNode: focusNode,
           focusColor: Colors.transparent,
@@ -649,22 +641,24 @@ class _EmptyHistory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      height: height,
-      decoration: ShapeDecoration(
-        shape: smoothShape(AppRadius.card),
-        color: colors.surfaceContainer,
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 8,
-        children: [
-          Icon(Icons.history_rounded, size: 32, color: colors.onSurfaceVariant),
-          Text(
-            tr('还没有观看记录'),
-            style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
-          ),
-        ],
+    return GlassCard(
+      child: SizedBox(
+        height: height,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 8,
+          children: [
+            Icon(
+              Icons.history_rounded,
+              size: 32,
+              color: colors.onSurfaceVariant,
+            ),
+            Text(
+              tr('还没有观看记录'),
+              style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }

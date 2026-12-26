@@ -15,6 +15,7 @@ import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import 'download_actions.dart';
@@ -855,15 +856,12 @@ class _JobRow extends StatelessWidget {
       checked: selected,
       child: FocusRing(
         radius: 16,
-        child: Material(
-          color: colors.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: selected == true
-                ? BorderSide(color: colors.primary, width: 2)
-                : BorderSide.none,
-          ),
-          clipBehavior: Clip.antiAlias,
+        child: GlassCard(
+          radius: 16,
+          smooth: false,
+          side: selected == true
+              ? BorderSide(color: colors.primary, width: 2)
+              : BorderSide.none,
           child: InkWell(
             onTap: selected == null ? null : onToggle,
             onLongPress: selected == null ? onSelect : null,
@@ -1024,10 +1022,9 @@ class _MergeRow extends StatelessWidget {
         state,
         if (detail.isNotEmpty) detail,
       ].join(tr('，')),
-      child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
+      child: GlassCard(
+        radius: 16,
+        smooth: false,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(

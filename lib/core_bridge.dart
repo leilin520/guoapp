@@ -233,6 +233,19 @@ abstract class AppRepository {
     int quality = 0,
     bool online = false,
   }) async => null;
+
+  /// 探活一条播放源的某一集：解析 + 实际拉一段媒体测可用与速度。
+  /// 走独立通道，不占用播放解析的单飞序列，也不建播放会话。
+  Future<LineProbeResult> probe(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+  }) async => const LineProbeResult.failed();
+  Future<void> cancelProbe() async {}
+
+  /// 在同一集的多个播放线路（variants）里指定切到第 [route] 条。
+  Future<PlaybackPlan> selectRoute(PlaybackPlan current, int route) =>
+      fallback(current);
   Future<List<CastDevice>> castDevices() async =>
       throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castPlay(
@@ -473,6 +486,25 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> cancelPreload() => _cancelReads('preload');
+
+  @override
+  Future<void> cancelProbe() => _cancelReads('probe');
+
+  @override
+  Future<LineProbeResult> probe(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+  }) async => LineProbeResult.fromJson(
+    await _read('probe:${drama.id.hashCode}:${episode.id.hashCode}', {
+      'action': 'probe',
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+      'quality': quality,
+      'force': true,
+    }),
+  );
 
   @override
   Future<PlaybackPlan?> preload(
@@ -1029,6 +1061,7 @@ class NativeRepository extends AppRepository {
     'metadata',
     'resolve',
     'preload',
+    'probe',
     'enqueueDownloads',
     'localPlayback',
   };
@@ -1051,6 +1084,7 @@ class NativeRepository extends AppRepository {
     'metadata',
     'danmaku',
     'preload',
+    'probe',
   };
   static const _sourceTimeoutActions = {
     'catalog',
@@ -1068,6 +1102,7 @@ class NativeRepository extends AppRepository {
     'followSeasons',
     'resolve',
     'fallback',
+    'probe',
   };
 
   void _ingestCoverPaths(Object? raw) {
@@ -1126,6 +1161,8 @@ class NativeRepository extends AppRepository {
               ? 15
               : action == 'preload'
               ? 20
+              : action == 'probe'
+              ? 15
               : 70,
         ),
       );
@@ -1297,8 +1334,9 @@ class NativeRepository extends AppRepository {
     Directory? supportDirectory,
     Directory? cacheDirectory,
     Directory? externalDirectory,
+    Directory? documentsDirectory,
   }) async {
-    final (directory, cache, external) = await (
+    final (directory, cache, external, documents) = await (
       supportDirectory != null
           ? Future.value(supportDirectory)
           : getApplicationSupportDirectory(),
@@ -1308,15 +1346,31 @@ class NativeRepository extends AppRepository {
       externalDirectory != null || !Platform.isAndroid
           ? Future<Directory?>.value(externalDirectory)
           : getExternalStorageDirectory(),
+      documentsDirectory != null || !Platform.isIOS
+          ? Future<Directory?>.value(documentsDirectory)
+          : getApplicationDocumentsDirectory(),
     ).wait;
     if (!background) {
       DiaryService.nativeLogPath = path.join(directory.path, 'logs', 'app.log');
+    }
+    // iOS 下载落 Documents/映果下载，文件 App 可见（Info.plist 已开
+    // UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace）；
+    // migrateDownloads 让核心把旧的 Application Support/downloads
+    // 整体迁过去（含下载记录 index.json），用户手动选过的目录不受影响。
+    final iosDownloads = Platform.isIOS && documents != null;
+    String? downloadsPath;
+    if (external != null) {
+      downloadsPath = path.join(external.path, 'downloads');
+    }
+    if (Platform.isIOS && documents != null) {
+      downloadsPath = path.join(documents.path, '映果下载');
     }
     final build = await _call({
       'action': 'initialize',
       'directory': directory.path,
       'cache': cache.path,
-      if (external != null) 'downloads': path.join(external.path, 'downloads'),
+      if (downloadsPath != null) 'downloads': downloadsPath,
+      if (iosDownloads) 'migrateDownloads': true,
     });
     _initialized = true;
     _installSources(build['sources']);
@@ -1540,6 +1594,17 @@ class NativeRepository extends AppRepository {
         await _call({
           'action': 'fallback',
           'session': current.session,
+          'sequence': ++_playbackSequence,
+        }),
+      );
+
+  @override
+  Future<PlaybackPlan> selectRoute(PlaybackPlan current, int route) async =>
+      PlaybackPlan.fromJson(
+        await _call({
+          'action': 'fallback',
+          'session': current.session,
+          'route': route,
           'sequence': ++_playbackSequence,
         }),
       );

@@ -196,6 +196,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
+  Future<void> _openLines() => showPlayerSheet(
+    context,
+    (_) => PlayLineSheet(session: _session),
+    fitContent: true,
+  );
+
   Future<void> _openEpisodes() => showPlayerSheet(
     context,
     (_) => EpisodeSheet(
@@ -686,6 +692,13 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   ],
                 ),
               ),
+              if (_session.hasPlaySources)
+                IconButton(
+                  onPressed: () => unawaited(_openLines()),
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  color: Colors.white.withValues(alpha: .85),
+                  tooltip: tr('换源 · {0}', [_session.playSourceLabel]),
+                ),
               if (widget.onMiniWindow case final mini?)
                 IconButton(
                   onPressed: mini,
@@ -722,7 +735,16 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               ),
             ),
           ),
-          SizedBox(width: home ? 100 : 52),
+          if (_session.hasPlaySources)
+            IconButton(
+              onPressed: () => unawaited(_openLines()),
+              icon: const Icon(Icons.swap_horiz_rounded),
+              color: Colors.white,
+              tooltip: tr('换源 · {0}', [_session.playSourceLabel]),
+            ),
+          SizedBox(
+            width: (home ? 100 : 52) - (_session.hasPlaySources ? 48 : 0),
+          ),
         ],
       ),
     );

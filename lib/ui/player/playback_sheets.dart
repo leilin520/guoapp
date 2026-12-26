@@ -96,6 +96,175 @@ class SheetHeader extends StatelessWidget {
 
 const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
 
+/// 换源面板：列出全部播放源（探活速度/不可用），点选同集同进度切换。
+class PlayLineSheet extends StatelessWidget {
+  const PlayLineSheet({
+    super.key,
+    required this.session,
+    this.onClose,
+    this.showHeader = true,
+  });
+  final PlaybackSession session;
+
+  /// 横屏侧栏里复用时传关闭回调；为空时按底部面板关闭。
+  final VoidCallback? onClose;
+  final bool showHeader;
+
+  void _close(BuildContext context) {
+    if (onClose != null) {
+      onClose!();
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) {
+      final colors = Theme.of(context).colorScheme;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showHeader)
+            SheetHeader(
+              children: [
+                Expanded(child: Text(tr('换源'), style: sheetTitle)),
+              if (session.probingLines)
+                const SizedBox.square(
+                  dimension: 15,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                IconButton(
+                  onPressed: () => _close(context),
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: tr('关闭'),
+                ),
+              ],
+            ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              children: [
+                if (session.lines.length > 1)
+                  for (var i = 0; i < session.lines.length; i++)
+                    _tile(
+                      context,
+                      colors,
+                      title: session.lines[i].name.isEmpty
+                          ? tr('播放源 {0}', [i + 1])
+                          : session.lines[i].name,
+                      subtitle: session.probeOf(session.lines[i])?.label,
+                      failed:
+                          session.probeOf(session.lines[i])?.failed == true,
+                      selected: i == session.lineIndex,
+                      onTap: () {
+                        _close(context);
+                        unawaited(session.switchLine(i));
+                      },
+                    )
+                else
+                  for (var route = 0; route < session.routeCount; route++)
+                    _tile(
+                      context,
+                      colors,
+                      title: session.routeLabel(route),
+                      subtitle: null,
+                      failed: false,
+                      selected: route == session.routeIndex,
+                      onTap: () {
+                        _close(context);
+                        unawaited(session.switchRoute(route));
+                      },
+                    ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _tile(
+    BuildContext context,
+    ColorScheme colors, {
+    required String title,
+    required String? subtitle,
+    required bool failed,
+    required bool selected,
+    required VoidCallback onTap,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Material(
+      color: selected
+          ? colors.primary
+          : colors.surfaceContainerHighest.withValues(alpha: .72),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          child: Row(
+            spacing: 8,
+            children: [
+              Icon(
+                failed ? Icons.cloud_off_rounded : Icons.swap_horiz_rounded,
+                size: 18,
+                color: selected ? colors.onPrimary : colors.primary,
+              ),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected
+                        ? colors.onPrimary
+                        : failed
+                        ? colors.onSurfaceVariant.withValues(alpha: .6)
+                        : colors.onSurface,
+                  ),
+                ),
+              ),
+              if (subtitle != null)
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: selected
+                        ? colors.onPrimary.withValues(alpha: .85)
+                        : colors.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              if (selected)
+                Icon(
+                  Icons.check_rounded,
+                  size: 18,
+                  color: colors.onPrimary,
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showPlayLineSheet(
+  BuildContext context,
+  PlaybackSession session,
+) => showPlayerSheet(
+  context,
+  (_) => PlayLineSheet(session: session),
+  fitContent: true,
+);
+
 class DanmakuSettingsSheet extends StatelessWidget {
   const DanmakuSettingsSheet({
     super.key,
@@ -283,6 +452,32 @@ class PlaybackSettingsList extends StatelessWidget {
                   ),
             ],
           ),
+          if (session.hasPlaySources)
+            _PlaybackGroup(
+              icon: Icons.swap_horiz_rounded,
+              title: tr('播放源'),
+              choices: [
+                if (session.lines.length > 1)
+                  for (var i = 0; i < session.lines.length; i++)
+                    _Choice(
+                      label: [
+                        session.lines[i].name.isEmpty
+                            ? tr('播放源 {0}', [i + 1])
+                            : session.lines[i].name,
+                        ?session.probeOf(session.lines[i])?.label,
+                      ].join(' · '),
+                      selected: i == session.lineIndex,
+                      onSelected: () => unawaited(session.switchLine(i)),
+                    )
+                else
+                  for (var route = 0; route < session.routeCount; route++)
+                    _Choice(
+                      label: session.routeLabel(route),
+                      selected: route == session.routeIndex,
+                      onSelected: () => unawaited(session.switchRoute(route)),
+                    ),
+              ],
+            ),
           if (!session.audio)
             _PlaybackGroup(
               icon: Icons.aspect_ratio_rounded,

@@ -100,6 +100,81 @@ func TestConvertRuleSource(t *testing.T) {
 	}
 }
 
+// 函数式 rule（黄果短剧形态）：var rule + title/host/url/class_name/
+// class_url + home/category/detail/play/search 函数，没有一级/二级。
+func TestConvertFunctionRuleSource(t *testing.T) {
+	source := `var rule = {
+  title: "函数站",
+  host: "https://func.example.org",
+  url: "/fyclass/fypage/",
+  class_name: "短剧&漫剧",
+  class_url: "duanju&manju",
+  getHost: function() { return rule.host; },
+  home: function() {
+    return { class: [{ type_id: "duanju", type_name: "短剧" }, { type_id: "manju", type_name: "漫剧" }],
+      list: [{ vod_id: "1", vod_name: "首页剧", vod_pic: "https://img.example.org/1.jpg" }] };
+  },
+  category: function(tid, pg) {
+    return { page: pg, pagecount: 5, list: [
+      { vod_id: tid + "-" + pg, vod_name: "分类剧", vod_pic: "/cover.jpg", vod_remarks: "全2集" }] };
+  },
+  detail: function(vid) {
+    return { code: 1, list: [{ vod_id: vid, vod_name: "分类剧", vod_pic: "/cover.jpg",
+      vod_play_from: "函数站", vod_play_url: "第1集$https://func.example.org/video/1/#第2集$https://func.example.org/video/1/ep-2/" }] };
+  },
+  play: function(flag, id, flags) {
+    return { parse: 0, url: "https://media.example.org/" + flag + ".m3u8",
+      headers: { "Referer": "https://func.example.org/" } };
+  },
+  search: function(wd, quick, pg) {
+    return { code: 1, list: [{ vod_id: "9", vod_name: wd, vod_pic: "/s.jpg" }] };
+  }
+};`
+	raw, err := convertSourcePackage([]byte(source), "web.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, err := unpackModule(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.manifest.Name != "函数站" || !strings.HasPrefix(module.manifest.ID, "rule-") {
+		t.Fatalf("manifest = %+v", module.manifest)
+	}
+	if len(module.manifest.Capabilities) != 1 || module.manifest.Capabilities[0] != "search" {
+		t.Fatalf("capabilities = %v, want [search]", module.manifest.Capabilities)
+	}
+	p := module.provider(&moduleTestHost{state: map[string][]byte{}})
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 2 || categories[0].ID != "duanju" || categories[1].Name != "漫剧" {
+		t.Fatalf("categories = %v, %v", categories, err)
+	}
+	dramas, more, err := p.CatalogPage(ctx, 1, "manju")
+	if err != nil || !more || len(dramas) != 1 || dramas[0].SourceID != "manju-1" {
+		t.Fatalf("catalog = %+v, more %v, %v", dramas, more, err)
+	}
+	if cover := NativeNormalize(dramas[0]).Cover; cover != "https://func.example.org/cover.jpg" {
+		t.Fatalf("cover = %q", cover)
+	}
+	drama, chapters, err := p.Detail(ctx, "manju-1")
+	if err != nil || drama.Title != "分类剧" || len(chapters) != 2 {
+		t.Fatalf("detail = %+v, %d chapters, %v", drama, len(chapters), err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{DramaID: dramas[0].ID, Chapter: chapters[1]})
+	if err != nil || media.URL != "https://media.example.org/函数站.m3u8" || media.Referer != "https://func.example.org/" {
+		t.Fatalf("media = %+v, %v", media, err)
+	}
+	searcher, ok := providerAs[Searcher](p)
+	if !ok {
+		t.Fatal("search capability missing")
+	}
+	found, _, err := searcher.Search(ctx, 1, "关键词")
+	if err != nil || len(found) != 1 || found[0].Title != "关键词" {
+		t.Fatalf("search = %+v, %v", found, err)
+	}
+}
+
 func TestConvertClassicRuleRejected(t *testing.T) {
 	source := `var rule = {
   title: "经典站",

@@ -1,5 +1,6 @@
 import 'package:duanju_app/explore_feed.dart';
 import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ranking_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -30,7 +31,7 @@ void main() {
     expect(explore.source?.id, 'hongguo');
     expect(
       [for (final tab in explore.tabs) tab.id],
-      [recommendTab.id, '', 'short_play', 'local:未分类'],
+      [recommendTab.id, 'short_play', 'local:未分类'],
     );
     expect(explore.recommending, isTrue);
     expect(explore.featured?.title, '推荐剧一');
@@ -116,21 +117,65 @@ void main() {
     () async {
       final repository = FakeRepository();
       final explore = await _open(repository);
-      expect(repository.catalogRequests, ['hongguo|||1']);
+      expect(repository.catalogRequests, ['hongguo|short_play||1']);
 
-      explore.select('');
+      explore.select('short_play');
       expect(explore.feed!.loading, isFalse);
-      expect(_titles(explore), ['分类']);
+      expect(_titles(explore), ['分类short_play']);
       await pumpEventQueue();
       expect(repository.catalogRequests, [
-        'hongguo|||1',
         'hongguo|short_play||1',
+        'hongguo|||1',
       ]);
       expect(repository.catalogLanes, ['ahead', 'ahead']);
     },
   );
 
-  test('ranking boards of this source follow all, with their ranks', () async {
+  test('a source without picks opens on its first category, no all', () async {
+    if (!allSourcesEnabled) return;
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory('movie', '电影'),
+        CatalogCategory('tv', '电视剧'),
+      ];
+    final explore = await _open(repository, (store) async {
+      await store.setSource('hanxiaoquan');
+      await store.saveWatch(
+        watching(drama('w', source: 'hanxiaoquan'), episode: 2),
+      );
+    });
+    expect(explore.source?.id, 'hanxiaoquan');
+    expect([for (final tab in explore.tabs) tab.name], [
+      '电影',
+      '电视剧',
+      '未分类',
+    ]);
+    expect(explore.tab.id, 'movie');
+    expect(_titles(explore), ['分类movie']);
+    // 继续观看挂在落地的第一个真实分类上，切走即消失。
+    expect(explore.resume?.episode, 2);
+    explore.select('tv');
+    await pumpEventQueue();
+    expect(explore.resume, isNull);
+    expect(_titles(explore), ['分类tv']);
+  });
+
+  test('a source-own all category is kept as the landing tab', () async {
+    if (!allSourcesEnabled) return;
+    final repository = FakeRepository()
+      ..categoryList = const [
+        CatalogCategory.all,
+        CatalogCategory('movie', '电影'),
+      ];
+    final explore = await _open(repository, (store) async {
+      await store.setSource('hanxiaoquan');
+    });
+    expect([for (final tab in explore.tabs) tab.name], ['全部', '电影', '未分类']);
+    expect(explore.tab.id, '');
+    expect(_titles(explore), ['分类']);
+  });
+
+  test('ranking boards follow picks, with their ranks', () async {
     final repository = FakeRepository()
       ..boardList = const [
         RankingBoard(id: 'hongguo-hot', source: 'hongguo', name: '总热播榜'),
@@ -140,11 +185,11 @@ void main() {
     final tabs = explore.tabs;
     expect(
       [for (final tab in tabs) tab.name],
-      ['推荐', '全部', '总热播榜', '真人剧', '未分类'],
+      ['推荐', '总热播榜', '真人剧', '未分类'],
     );
     expect(explore.resume, isNull);
 
-    explore.select(tabs[2].id);
+    explore.select(tabs[1].id);
     await pumpEventQueue();
     expect(explore.featured, isNull);
     expect(_titles(explore), ['hongguo-hot第1名', 'hongguo-hot第2名']);

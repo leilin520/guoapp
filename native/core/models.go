@@ -97,6 +97,12 @@ func (c Chapter) EpisodeString(fallback int) string {
 	return strconv.Itoa(fallback)
 }
 
+// PlayLine 是一条播放源（线路），有自己的分集列表。
+type PlayLine struct {
+	Name     string    `json:"name"`
+	Chapters []Chapter `json:"chapters"`
+}
+
 type Task struct {
 	DramaID         string  `json:"dramaId"`
 	DramaTitle      string  `json:"dramaTitle"`

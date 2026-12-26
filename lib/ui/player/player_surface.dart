@@ -35,7 +35,7 @@ String formatClock(Duration value) {
   return seconds >= 3600 ? '${seconds ~/ 3600}:$clock' : clock;
 }
 
-enum _Popup { quality, speed, fit, skip, sleep, volume }
+enum _Popup { quality, speed, fit, skip, sleep, volume, line }
 
 class PlayerSurface extends StatefulWidget {
   const PlayerSurface({
@@ -909,6 +909,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
+    final showLine = _session.hasPlaySources && fits(_iconSlot);
     final showWide =
         !widget.touch &&
         !widget.fullscreen &&
@@ -980,6 +981,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             ),
         ],
         const Spacer(),
+        if (showLine)
+          _popupTarget(
+            _Popup.line,
+            _icon(
+              Icons.swap_horiz_rounded,
+              tr('换源 · {0}', [_session.playSourceLabel]),
+              () => _open(_Popup.line),
+            ),
+          ),
         if (showQuality)
           _popupTarget(
             _Popup.quality,
@@ -1173,6 +1183,35 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         selected: _session.quality,
         label: (value) => value == 0 ? tr('自动') : '${value}P',
         onSelected: (value) => _change(() => _session.setQuality(value)),
+      ),
+      _Popup.line => _options<int>(
+        values: [
+          for (
+            var i = 0;
+            i <
+                (_session.lines.length > 1
+                    ? _session.lines.length
+                    : _session.routeCount);
+            i++
+          )
+            i,
+        ],
+        selected: _session.lines.length > 1
+            ? _session.lineIndex
+            : _session.routeIndex,
+        label: (value) => _session.lines.length > 1
+            ? [
+                _session.lines[value].name.isEmpty
+                    ? tr('播放源 {0}', [value + 1])
+                    : _session.lines[value].name,
+                ?_session.probeOf(_session.lines[value])?.label,
+              ].join(' · ')
+            : _session.routeLabel(value),
+        onSelected: (value) => _change(
+          () => _session.lines.length > 1
+              ? _session.switchLine(value)
+              : _session.switchRoute(value),
+        ),
       ),
       _Popup.fit => _options<VideoFit>(
         values: VideoFit.values,

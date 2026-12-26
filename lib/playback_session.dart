@@ -17,6 +17,7 @@ import 'ios_mpv_queue_player.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
 import 'models.dart';
+import 'play_lines.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
@@ -114,6 +115,7 @@ class PlaybackSession extends ChangeNotifier {
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
     _skipRange = store.dramaSkip(detail.drama.id);
+    _adoptLines(detail);
     _unmutedVolume = store.playerVolume.clamp(1.0, 100.0);
     unawaited(_player.setVolume(_unmutedVolume));
     _loader = PlaybackLoader(repository);
@@ -141,6 +143,8 @@ class PlaybackSession extends ChangeNotifier {
     );
     if (Platform.isMacOS || Platform.isLinux) _exitTrackedSessions.add(this);
     unawaited(play(index, position: position, playWhenReady: autoplay));
+    // 详情页没探完（或直达播放）时在后台补探，菜单里能看到速度排序。
+    unawaited(_probeLines());
   }
 
   static final _exitTrackedSessions = <PlaybackSession>{};
@@ -184,6 +188,14 @@ class PlaybackSession extends ChangeNotifier {
         if (!_closed && _openedIndex == _index && position > Duration.zero) {
           if (!_isUnexpectedPositionDrop(position)) {
             _resumePosition = position.inMilliseconds / 1000;
+          }
+          // 这条源确实出进度了：取消起播看门狗，失败标记清零。
+          if (!_progressed &&
+              position.inMilliseconds / 1000 > _startupPosition + 0.3) {
+            _progressed = true;
+            _startupTimer?.cancel();
+            _startupTimer = null;
+            _linePolicy.noteProgress();
           }
           final session = _plan?.session;
           if (session != null &&
@@ -420,8 +432,17 @@ class PlaybackSession extends ChangeNotifier {
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
-  final _recovery = PlaybackRecovery();
+  final _linePolicy = LineSwitchPolicy();
   final _health = PlaybackHealth();
+  List<PlayLine> _lines = const [];
+  Map<PlayLine, int> _lineOrder = const {};
+  final _lineProbes = <PlayLine, LineProbeResult?>{};
+  int _lineIndex = 0;
+  bool _probingLines = false;
+  int _probeGeneration = 0;
+  Timer? _startupTimer;
+  bool _progressed = false;
+  double _startupPosition = 0;
   final int _epoch;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Timer? _saveTimer;
@@ -568,6 +589,38 @@ class PlaybackSession extends ChangeNotifier {
   int get quality => _quality;
   bool get local => _plan?.local == true;
   List<int> get qualities => _plan?.qualities ?? const [];
+
+  /// 多条播放源（详情线路）；单线路源为空，此时换源看 [routeCount]。
+  List<PlayLine> get lines => _lines;
+  int get lineIndex => _lineIndex;
+  bool get probingLines => _probingLines;
+  LineProbeResult? probeOf(PlayLine line) => _lineProbes[line];
+  int get routeIndex => _plan?.routeIndex ?? 0;
+  int get routeCount => _plan?.routeCount ?? 1;
+  List<String> get routeNames => _plan?.routes ?? const [];
+
+  /// 是否有可切换的播放源（多条详情线路，或同一集多条线路）。
+  bool get hasPlaySources =>
+      _lines.length > 1 || (_plan != null && !_plan!.local && routeCount > 1);
+
+  /// 当前播放源名（换源按钮/菜单展示）。
+  String get playSourceLabel {
+    if (_lines.length > 1) {
+      final name = _lines[_lineIndex.clamp(0, _lines.length - 1)].name;
+      return name.isEmpty ? tr('播放源 {0}', [_lineIndex + 1]) : name;
+    }
+    final name = _plan?.routeName ?? '';
+    if (name.isNotEmpty) return name;
+    return routeCount > 1 ? tr('线路 {0}', [routeIndex + 1]) : '';
+  }
+
+  String routeLabel(int route) {
+    final names = routeNames;
+    if (route >= 0 && route < names.length && names[route].isNotEmpty) {
+      return names[route];
+    }
+    return tr('线路 {0}', [route + 1]);
+  }
   bool get danmakuSupported =>
       _plan?.hasDanmaku == true || SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
@@ -797,6 +850,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     _stop();
     _cancelResumeWatchdog();
+    _cancelAutoSwitch();
     _pausedSince = DateTime.now();
     _scheduleStandbyIdle();
     _notify();
@@ -1181,6 +1235,132 @@ class PlaybackSession extends ChangeNotifier {
       detail.episodes,
       warning: detail.warning,
       seasons: seasons,
+      lines: _lines,
+      lineIndex: _lineIndex,
+      lineProbes: [for (final line in _lines) _lineProbes[line]],
+    );
+  }
+
+  /// 接过详情的播放源列表与探活结果（详情页已探活的直接沿用排序）。
+  void _adoptLines(DramaDetail source) {
+    _lines = source.lines;
+    _lineOrder = {for (var i = 0; i < _lines.length; i++) _lines[i]: i};
+    _lineProbes.clear();
+    for (var i = 0; i < _lines.length; i++) {
+      _lineProbes[_lines[i]] = i < source.lineProbes.length
+          ? source.lineProbes[i]
+          : null;
+    }
+    _lineIndex = _lines.isEmpty
+        ? 0
+        : source.lineIndex.clamp(0, _lines.length - 1);
+    _probeGeneration++;
+    _probingLines = false;
+  }
+
+  /// 探活全部播放源并重排（可用按速度在前、不可用最后），
+  /// 当前选中的那条跟着走，不打断正在播的。
+  Future<void> _probeLines({bool force = false}) async {
+    if (_lines.length < 2 || _closed) return;
+    if (!force &&
+        _lines.every((line) => _lineProbes[line] != null) &&
+        !_lines.any((line) => _lineProbes[line]?.probing == true)) {
+      return;
+    }
+    final generation = ++_probeGeneration;
+    _probingLines = true;
+    for (final line in _lines) {
+      if (force || _lineProbes[line] == null) {
+        _lineProbes[line] = const LineProbeResult.probing();
+      }
+    }
+    _notify();
+    final current = episode;
+    final currentIndex = _index;
+    await probePlayLines(
+      repository: repository,
+      drama: detail.drama,
+      lines: _lines,
+      episodeFor: (line) =>
+          line.episodes[line.indexForEpisode(current, currentIndex)],
+      cancelled: () => _closed || generation != _probeGeneration,
+      onResult: (line, result) {
+        _lineProbes[line] = result;
+        final selected = _lines[_lineIndex.clamp(0, _lines.length - 1)];
+        _lines = sortPlayLines(_lines, _lineProbes, originalOrder: _lineOrder);
+        final followed = _lines.indexOf(selected);
+        if (followed >= 0) _lineIndex = followed;
+        _notify();
+      },
+    );
+    if (_closed || generation != _probeGeneration) return;
+    _probingLines = false;
+    _notify();
+  }
+
+  /// 手动换源（详情线路）：同集同进度切到第 [index] 条播放源。
+  Future<void> switchLine(int index) async {
+    if (!_usable || index < 0 || index >= _lines.length) return;
+    if (index == _lineIndex && _error == null) return;
+    _linePolicy.noteManualSelection();
+    await _switchToLine(index, position: currentPosition);
+  }
+
+  /// 手动换源（同一集的线路 variants）：同集同进度切到第 [route] 条。
+  Future<void> switchRoute(int route) async {
+    final plan = _plan;
+    if (!_usable || plan == null || plan.local) return;
+    if (route < 0 || route >= plan.routeCount) return;
+    if (route == plan.routeIndex && _error == null) return;
+    _linePolicy.noteManualSelection();
+    await play(
+      _index,
+      position: currentPosition,
+      recovery: PlaybackRecoveryAction.alternative,
+      route: route,
+    );
+  }
+
+  /// 解析实际命中的是另一条播放源时（源内 alt 兜底），把选中源与
+  /// 分集列表同步过去，返回同一集在该源里的下标。
+  int _syncLineFromPlan(PlaybackPlan plan, int index) {
+    if (_lines.length < 2 || plan.routeName.isEmpty) return index;
+    final matched = _lines.indexWhere((line) => line.name == plan.routeName);
+    if (matched < 0 || matched == _lineIndex) return index;
+    final current = detail.episodes[index];
+    _lineIndex = matched;
+    final line = _lines[matched];
+    detail = DramaDetail(
+      detail.drama,
+      line.episodes,
+      warning: detail.warning,
+      seasons: detail.seasons,
+      lines: _lines,
+      lineIndex: matched,
+      lineProbes: [for (final item in _lines) _lineProbes[item]],
+    );
+    return line.indexForEpisode(current, index);
+  }
+
+  Future<void> _switchToLine(int index, {required double position}) async {
+    final line = _lines[index];
+    final target = line.indexForEpisode(episode, _index);
+    _lineIndex = index;
+    if (_plan?.local == true) _online = true;
+    detail = DramaDetail(
+      detail.drama,
+      line.episodes,
+      warning: detail.warning,
+      seasons: detail.seasons,
+      lines: _lines,
+      lineIndex: index,
+      lineProbes: [for (final item in _lines) _lineProbes[item]],
+    );
+    _diary('[Play] 切换播放源 ${line.name} 第${line.episodes[target].number}集');
+    await play(
+      target,
+      position: position,
+      recovery: PlaybackRecoveryAction.line,
     );
   }
 
@@ -1226,7 +1406,11 @@ class PlaybackSession extends ChangeNotifier {
         next.episodes,
         warning: next.warning,
         seasons: detail.seasons,
+        lines: next.lines,
+        lineIndex: next.lineIndex,
+        lineProbes: next.lineProbes,
       );
+      _adoptLines(detail);
       _skipRange = store.dramaSkip(detail.drama.id);
       _resetSkipEpisodeState();
       _dropQueuedNext();
@@ -1274,8 +1458,46 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  /// 起播看门狗：打开后约 6 秒还没有进度，判定这条源播不了并自动换源。
+  /// 暂停/退出取消；恢复播放时若仍未出进度会重新计时。
+  void _armStartupWatchdog() {
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    if (_closed || _progressed || !_playIntent || _error != null) return;
+    final ticket = _generation;
+    _startupTimer = Timer(PlaybackHealth.startupTimeout, () {
+      _startupTimer = null;
+      if (!_current(ticket) ||
+          !_foreground ||
+          !_playIntent ||
+          _progressed ||
+          _error != null ||
+          _plan == null ||
+          _plan!.local) {
+        return;
+      }
+      final position = player.state.position.inMilliseconds / 1000;
+      if (position > _startupPosition + 0.3) {
+        _progressed = true;
+        _linePolicy.noteProgress();
+        return;
+      }
+      _diary('[Play] 起播 6 秒无进度，自动换源');
+      unawaited(_recover('startup_no_progress'));
+    });
+  }
+
+  void _cancelAutoSwitch() {
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    _errorTimer?.cancel();
+    _pendingError = false;
+  }
+
   void _queueRecovery(String reason) {
     if (_closed || !_acceptErrors || _error != null) return;
+    // 暂停时不自动换源（用户暂停即取消本轮自动切换）。
+    if (!_playIntent) return;
     _pendingError = true;
     if (!_foreground || (_errorTimer?.isActive ?? false)) return;
     final ticket = _generation;
@@ -1283,6 +1505,7 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer = Timer(const Duration(milliseconds: 900), () {
       if (!_current(ticket) || !_foreground || !_acceptErrors) return;
       _pendingError = false;
+      if (!_playIntent) return;
       final state = player.state;
       if (state.playing &&
           !state.buffering &&
@@ -1299,6 +1522,7 @@ class PlaybackSession extends ChangeNotifier {
     if (_closed ||
         !_acceptErrors ||
         !_foreground ||
+        !_playIntent ||
         current == null ||
         _error != null) {
       return;
@@ -1306,23 +1530,140 @@ class PlaybackSession extends ChangeNotifier {
     _acceptErrors = false;
     _syncHealthTimer();
     danmaku.setPlan(null);
-    _errorTimer?.cancel();
-    _pendingError = false;
+    _cancelAutoSwitch();
     if (_canFallbackEngine) {
       await _fallbackEngine(reason);
       return;
     }
-    final position = currentPosition;
-    final action = current.local
-        ? PlaybackRecoveryAction.stop
-        : _recovery.next(current);
-    _diary(
-      '[Play] 自动恢复 原因=$reason 处理=${action.name} 线路=${current.routeIndex + 1}/${current.routeCount}',
-    );
-    if (action != PlaybackRecoveryAction.stop) {
-      await play(_index, position: position, recovery: action);
+    await _switchAfterFailure(reason, current, currentPosition);
+  }
+
+  /// 当前播放源失败后的自动换源（同映果插件版）：
+  /// 标记不可用并切下一条（同集同进度）；全部失败后清标记、重探一轮、
+  /// 从头重试一遍；第二轮全部失败才报错。暂停/退出取消（调用方已拦）。
+  Future<void> _switchAfterFailure(
+    String reason,
+    PlaybackPlan? current,
+    double position, {
+    String? message,
+  }) async {
+    if (current?.local == true) {
+      await _failPlayback(reason, current, position, message: message);
       return;
     }
+    if (_lines.length > 1) {
+      // 同一条播放源内的清晰度/未命名备用线路先在源内切换；
+      // 下一条线路名是另一条播放源时，直接按播放源切换（分集列表同步）。
+      if (current != null && current.hasAlternative) {
+        final names = current.routes;
+        final nextName = current.routeIndex + 1 < names.length
+            ? names[current.routeIndex + 1]
+            : '';
+        final otherLine = nextName.isEmpty
+            ? -1
+            : _lines.indexWhere((line) => line.name == nextName);
+        if (otherLine < 0) {
+          _diary(
+            '[Play] 自动换源 原因=$reason 源内线路=${current.routeIndex + 1}/${current.routeCount}',
+          );
+          await play(
+            _index,
+            position: position,
+            recovery: PlaybackRecoveryAction.alternative,
+          );
+          return;
+        }
+      }
+      final failedLine = _lines[_lineIndex.clamp(0, _lines.length - 1)];
+      final outcome = _linePolicy.markFailed(
+        current: _lineIndex,
+        order: [for (var i = 0; i < _lines.length; i++) i],
+      );
+      final target = outcome.next == null ? null : _lines[outcome.next!];
+      _lineProbes[failedLine] = LineProbeResult.failed(reason);
+      _lines = sortPlayLines(_lines, _lineProbes, originalOrder: _lineOrder);
+      _lineIndex = _lines.indexOf(failedLine);
+      _diary(
+        '[Play] 自动换源 原因=$reason 播放源=${failedLine.name} '
+        '处理=${outcome.decision.name} 轮次=${_linePolicy.round}',
+      );
+      switch (outcome.decision) {
+        case LineSwitchDecision.next:
+          await _switchToLine(_lines.indexOf(target!), position: position);
+        case LineSwitchDecision.retryRound:
+          final ticket = _generation;
+          _loading = true;
+          _error = null;
+          _loadingMessage = tr('播放源都不可用，正在重新检测');
+          _notify();
+          await _probeLines(force: true);
+          if (!_current(ticket)) return;
+          if (!_playIntent || !_foreground) {
+            await _failPlayback(reason, current, position, message: message);
+            return;
+          }
+          await _switchToLine(0, position: position);
+        case LineSwitchDecision.giveUp:
+          await _failPlayback(
+            reason,
+            current,
+            position,
+            allSources: true,
+            message: message,
+          );
+      }
+      return;
+    }
+    final count = current?.routeCount ?? 1;
+    final outcome = _linePolicy.markFailed(
+      current: current?.routeIndex ?? 0,
+      order: [for (var i = 0; i < count; i++) i],
+    );
+    _diary(
+      '[Play] 自动换源 原因=$reason 线路=${(current?.routeIndex ?? 0) + 1}/$count '
+      '处理=${outcome.decision.name} 轮次=${_linePolicy.round}',
+    );
+    switch (outcome.decision) {
+      case LineSwitchDecision.next:
+        if (current == null) {
+          await play(
+            _index,
+            position: position,
+            recovery: PlaybackRecoveryAction.refresh,
+          );
+        } else {
+          await play(
+            _index,
+            position: position,
+            recovery: PlaybackRecoveryAction.alternative,
+            route: outcome.next,
+          );
+        }
+      case LineSwitchDecision.retryRound:
+        // 清标记后重新解析，从第一条线路重试一遍。
+        await play(
+          _index,
+          position: position,
+          recovery: PlaybackRecoveryAction.refresh,
+        );
+      case LineSwitchDecision.giveUp:
+        await _failPlayback(
+          reason,
+          current,
+          position,
+          allSources: count > 1,
+          message: message,
+        );
+    }
+  }
+
+  Future<void> _failPlayback(
+    String reason,
+    PlaybackPlan? current,
+    double position, {
+    bool allSources = false,
+    String? message,
+  }) async {
     _resumePosition = position;
     final ticket = _generation;
     try {
@@ -1333,23 +1674,27 @@ class PlaybackSession extends ChangeNotifier {
           _openedIndex = -1;
           await player.stop();
         } finally {
-          await _release(current.session);
+          if (current != null) await _release(current.session);
         }
       });
     } catch (_) {}
     if (!_current(ticket)) return;
     _loading = false;
-    _localFailure = current.local;
+    _localFailure = current?.local == true;
     _loginRequired = false;
     final symptom = switch (reason) {
-      'position_stalled_20s' => tr('画面长时间没有进度'),
+      'position_stalled_20s' || 'startup_no_progress' => tr('画面长时间没有进度'),
       'early_completion' => tr('视频提前结束'),
-      'open_exception' => tr('视频打开失败'),
+      'open_exception' || 'resolve_failed' => tr('视频打开失败'),
       _ => tr('播放器报错'),
     };
-    _error = current.local
-        ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
-        : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
+    _error =
+        message ??
+        (current?.local == true
+            ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
+            : allSources
+            ? tr('{0}，播放源全部不可用。可重试、换一集或手动换源。', [symptom])
+            : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]));
     _notify();
   }
 
@@ -1439,6 +1784,7 @@ class PlaybackSession extends ChangeNotifier {
     int index, {
     double position = 0,
     PlaybackRecoveryAction? recovery,
+    int? route,
     bool playWhenReady = true,
     bool applyIntro = true,
   }) async {
@@ -1447,7 +1793,7 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
-    if (index != _index) _online = false;
+    if (recovery == null && index != _index) _online = false;
     final skipIntro =
         applyIntro &&
         recovery == null &&
@@ -1505,9 +1851,13 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _resetSkipEpisodeState();
     if (recovery == null) {
-      _recovery.reset();
+      _linePolicy.reset();
       _playIntent = playWhenReady;
     }
+    _progressed = false;
+    _startupPosition = effectivePosition;
+    _startupTimer?.cancel();
+    _startupTimer = null;
     _requestedStart = position;
     _resumePosition = effectivePosition;
     _seekAllowDropUntil = null;
@@ -1519,6 +1869,7 @@ class PlaybackSession extends ChangeNotifier {
     _loginRequired = false;
     _loadingMessage = switch (recovery) {
       PlaybackRecoveryAction.alternative => tr('正在切换备用线路'),
+      PlaybackRecoveryAction.line => tr('正在切换播放源'),
       PlaybackRecoveryAction.refresh => tr('正在重新获取播放地址'),
       _ => tr('正在准备播放'),
     };
@@ -1544,7 +1895,9 @@ class PlaybackSession extends ChangeNotifier {
       if (!_current(ticket)) return;
       stage = 'prepare';
       prepared = retained != null
-          ? await _loader.fallback(retained!)
+          ? route != null
+                ? await _loader.route(retained!, route)
+                : await _loader.fallback(retained!)
           : warmed != null
           ? await _loader.use(warmed)
           : await _loader.load(
@@ -1570,6 +1923,8 @@ class PlaybackSession extends ChangeNotifier {
         _plan = plan;
         installed = true;
         _acceptErrors = true;
+        index = _syncLineFromPlan(plan, index);
+        _index = index;
         if (Platform.isIOS) {
           _openingVideoGeneration = ticket;
           _notify();
@@ -1599,6 +1954,7 @@ class PlaybackSession extends ChangeNotifier {
           await (keepPlaying ? player.play() : player.pause());
           if (!_current(ticket)) return;
         }
+        _armStartupWatchdog();
         _notify();
         danmaku.setPlan(plan);
         _syncDanmaku();
@@ -1617,14 +1973,27 @@ class PlaybackSession extends ChangeNotifier {
           if (prepared != null) await _release(prepared.session);
           if (_current(ticket)) {
             _outroAdvancing = false;
-            _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
             _loginRequired =
                 error is AppFailure && error.code == 'source_login';
-            _error = error is AppFailure
+            final message = error is AppFailure
                 ? error.message
                 : tr('无法播放这一集，请重试或换一集。');
-            _notify();
+            // 解析失败立即自动换源；本地文件/登录问题换源也没用，
+            // 暂停时同样取消自动切换，直接报错等用户操作。
+            if (!_localFailure && !_loginRequired && _playIntent) {
+              _diary('[Play] 解析失败，自动换源：${_diagnostic(error)}');
+              await _switchAfterFailure(
+                'resolve_failed',
+                null,
+                effectivePosition,
+                message: message,
+              );
+            } else {
+              _loading = false;
+              _error = message;
+              _notify();
+            }
           }
         }
       } else if (prepared != null && !installed) {
@@ -1652,7 +2021,9 @@ class PlaybackSession extends ChangeNotifier {
     _pendingError = false;
     _errorTimer?.cancel();
     _health.reset();
-    _recovery.reset();
+    _linePolicy.reset();
+    _progressed = false;
+    _startupPosition = introSeconds.toDouble();
     _resetSkipEpisodeState();
     _playIntent = playWhenReady;
     _requestedStart = 0;
@@ -1672,8 +2043,11 @@ class PlaybackSession extends ChangeNotifier {
     _standby = previous;
     _plan = plan;
     _bind();
+    index = _syncLineFromPlan(plan, index);
+    _index = index;
     _openedIndex = index;
     _acceptErrors = true;
+    _armStartupWatchdog();
     _applyIntroNotice(introSeconds);
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
@@ -1818,7 +2192,9 @@ class PlaybackSession extends ChangeNotifier {
     _pendingError = false;
     _errorTimer?.cancel();
     _health.reset();
-    _recovery.reset();
+    _linePolicy.reset();
+    _progressed = false;
+    _startupPosition = introSeconds.toDouble();
     _resetSkipEpisodeState();
     _playIntent = playWhenReady;
     _requestedStart = 0;
@@ -1833,6 +2209,10 @@ class PlaybackSession extends ChangeNotifier {
     _loading = false;
     _plan = plan;
     _acceptErrors = true;
+    index = _syncLineFromPlan(plan, index);
+    _index = index;
+    _openedIndex = index;
+    _armStartupWatchdog();
     if (introSeconds > 0) {
       _awaitingQueuedDuration = true;
       _queuedPreviousDuration = player.state.duration;
@@ -1997,9 +2377,12 @@ class PlaybackSession extends ChangeNotifier {
         if (!_current(ticket)) return;
         _openedIndex = _index;
         _health.reset();
+        _progressed = false;
+        _startupPosition = position;
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _armStartupWatchdog();
         danmaku.setPlan(plan);
         _syncDanmaku();
       }
@@ -2071,6 +2454,7 @@ class PlaybackSession extends ChangeNotifier {
     if (!ready) {
       if (!toggle && _loading && _error == null && _playIntent != playing) {
         _playIntent = playing;
+        if (!playing) _cancelAutoSwitch();
         _notify();
       }
       return;
@@ -2080,12 +2464,14 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     if (_playIntent) {
       _cancelStandbyIdle();
+      _armStartupWatchdog();
       final paused = _takePausedSeconds();
       if (paused >= 5) _diary('[Play] 恢复播放，已暂停 $paused 秒');
       if (!local && paused >= 5) _armResumeWatchdog();
       _holdNetworkSpeed();
     } else {
       _cancelResumeWatchdog();
+      _cancelAutoSwitch();
       _pausedSince = DateTime.now();
       _scheduleStandbyIdle();
     }
@@ -2664,6 +3050,10 @@ class PlaybackSession extends ChangeNotifier {
     _healthTimer?.cancel();
     _healthTimer = null;
     _errorTimer?.cancel();
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    _probeGeneration++;
+    unawaited(repository.cancelProbe().catchError((Object _) {}));
     _boostTimer?.cancel();
     _stallTimer?.cancel();
     _seekWatchdog?.cancel();

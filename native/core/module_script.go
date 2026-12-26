@@ -83,8 +83,9 @@ type jsDramaPage struct {
 }
 
 type jsDetail struct {
-	Drama    Drama     `json:"drama"`
-	Chapters []Chapter `json:"chapters"`
+	Drama    Drama      `json:"drama"`
+	Chapters []Chapter  `json:"chapters"`
+	Lines    []PlayLine `json:"lines"`
 }
 
 type jsTextRequest struct {
@@ -138,6 +139,7 @@ type jsCredentials struct {
 
 type jsMedia struct {
 	Credentials *jsCredentials `json:"credentials"`
+	Name        string         `json:"name"`
 	URL         string         `json:"url"`
 	Referer     string         `json:"referer"`
 	Playlist    string         `json:"playlist"`
@@ -149,7 +151,7 @@ type jsMedia struct {
 }
 
 func (media jsMedia) providerMedia() ProviderMedia {
-	converted := ProviderMedia{URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
+	converted := ProviderMedia{Name: media.Name, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
@@ -165,7 +167,7 @@ func (media jsMedia) providerMedia() ProviderMedia {
 }
 
 func moduleMedia(media ProviderMedia) jsMedia {
-	converted := jsMedia{URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
+	converted := jsMedia{Name: media.Name, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds()}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &jsCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
@@ -258,9 +260,15 @@ func (p *jsProvider) SearchInCategory(ctx context.Context, page int, query, cate
 }
 
 func (p *jsProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chapter, error) {
+	drama, chapters, _, err := p.DetailLines(ctx, sourceID)
+	return drama, chapters, err
+}
+
+// DetailLines 额外返回多条播放源（线路）；单线路源 Lines 为空。
+func (p *jsProvider) DetailLines(ctx context.Context, sourceID string) (Drama, []Chapter, []PlayLine, error) {
 	var result jsDetail
 	err := p.call(ctx, "detail", &result, sourceID)
-	return result.Drama, result.Chapters, err
+	return result.Drama, result.Chapters, result.Lines, err
 }
 
 func (p *jsProvider) Account(ctx context.Context, command string, payload json.RawMessage) (any, error) {

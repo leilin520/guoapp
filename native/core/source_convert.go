@@ -450,7 +450,10 @@ func convertJSSourceNamed(source, origin, name, ext string) ([]byte, error) {
 	if kind == convertedKindRule && regexp.MustCompile(`searchable\s*:\s*0`).MatchString(source) {
 		search = false
 	}
-	if kind == convertedKindRule && !strings.Contains(source, "searchUrl") {
+	// 函数式 rule（search 为函数/js: 字段）没有 searchUrl 也能搜；
+	// 只有阶段式规则才靠 searchUrl+搜索。
+	if kind == convertedKindRule && !strings.Contains(source, "searchUrl") &&
+		!ruleFunctionFields(source)["search"] {
 		search = false
 	}
 	config := convertedSourceConfig{
@@ -463,8 +466,30 @@ func convertJSSourceNamed(source, origin, name, ext string) ([]byte, error) {
 	return buildConvertedModule(kind, name, description, seed, search, config)
 }
 
+// ruleFunctionFields 识别 rule 对象里的 TVBox 函数式字段
+// （home/category/detail/search/play 为函数、箭头函数、方法简写
+// 或 js: 字符串）。黄果短剧这类源就是 var rule + title/host/url/
+// class_name/class_url + home/category/detail/play/search 函数，
+// 没有一级/二级，运行时按 spider 适配（分类取 class_name/class_url
+// 或 home().class，列表/详情/播放/搜索直接调函数）。
+var (
+	ruleFuncFieldPattern = regexp.MustCompile("(?m)(?:^|[,{\\n])\\s*['\"]?(home|category|detail|search|play)['\"]?\\s*:\\s*(?:async\\s+)?(?:function|\\(|['\"`]js:)")
+	ruleFuncShortPattern = regexp.MustCompile(`(?m)^\s*(?:async\s+)?(home|category|detail|search|play)\s*\([^)]*\)\s*\{`)
+)
+
+func ruleFunctionFields(source string) map[string]bool {
+	fields := map[string]bool{}
+	for _, pattern := range []*regexp.Regexp{ruleFuncFieldPattern, ruleFuncShortPattern} {
+		for _, match := range pattern.FindAllStringSubmatch(source, -1) {
+			fields[match[1]] = true
+		}
+	}
+	return fields
+}
+
 // validateRuleStages 在转换时拒绝纯经典选择器规则；混合规则（部分 js:、
-// 部分选择器）放行，运行时在对应阶段给出明确报错。
+// 部分选择器）放行，运行时在对应阶段给出明确报错。函数式 rule
+// （home/category/detail 等函数字段、无一级/二级）同样放行。
 func validateRuleStages(source string) error {
 	stages := []string{"一级", "二级", "搜索", "推荐", "lazy"}
 	present := 0
@@ -478,6 +503,11 @@ func validateRuleStages(source string) error {
 		default:
 			present++
 		}
+	}
+	functions := ruleFunctionFields(source)
+	if functions["home"] || functions["category"] || functions["detail"] {
+		present++
+		supported++
 	}
 	if present == 0 {
 		return errors.New("DRpy 规则缺少一级/二级等字段，无法转换")
@@ -2215,8 +2245,12 @@ function __loadSource() {
   }
   for (var j = 0; j < candidates.length; j++) {
     var item = candidates[j].value;
-    if (typeof item.home === "function" || typeof item.category === "function" || typeof item.detail === "function") {
+    // 函数式 rule（var rule + home/category/detail 函数或 js: 字段，
+    // 无一级/二级，如黄果短剧）也走 spider 适配，origin 保留 rule
+    // 以便 play 按 (flag, id, flags) 调用。
+    if (__hasField(item, "home") || __hasField(item, "category") || __hasField(item, "detail")) {
       __loaded = { kind: "spider", candidate: item, origin: candidates[j].origin };
+      __applyRuleDefaults(item);
       return __loaded;
     }
   }
@@ -2240,12 +2274,16 @@ function __ensureInit() {
   var loaded = __loadSource();
   if (!__initialized) {
     __initialized = true;
-    if (loaded.candidate && typeof loaded.candidate.init === "function") {
-      try { loaded.candidate.init(__str(__config.ext)); } catch (e) {
+    if (loaded.candidate && __hasField(loaded.candidate, "init")) {
+      try {
+        __callField(loaded.candidate, "init", [__str(__config.ext)], { input: __str(__config.ext) });
+      } catch (e) {
         throw new Error("转换源 init 失败：" + __str(e && e.message || e));
       }
     }
-    if (loaded.kind === "rule") __runRulePreprocess(loaded.candidate);
+    if (loaded.candidate && loaded.kind !== "native" && loaded.kind !== "cms") {
+      __runRulePreprocess(loaded.candidate);
+    }
   }
   return loaded;
 }
@@ -2363,15 +2401,15 @@ function __detailFromVod(vod, sourceId, baseURL) {
       if (/^https?:\/\//i.test(episode.id)) __ensureHost(episode.id);
     });
   });
-  var chapters = [];
-  if (lines.length) {
-    var primary = lines[0];
-    primary.episodes.forEach(function (episode, index) {
+  // 每条播放源一套分集：本条为 primary，其余条同集作 alt 兜底。
+  var playLines = lines.map(function (line, lineIndex) {
+    var chapters = line.episodes.map(function (episode, index) {
       var alt = [];
-      for (var i = 1; i < lines.length && alt.length < 3; i++) {
+      for (var i = 0; i < lines.length && alt.length < 3; i++) {
+        if (i === lineIndex) continue;
         if (lines[i].episodes[index]) alt.push({ f: lines[i].name, u: lines[i].episodes[index].id });
       }
-      var key = encodeURIComponent(JSON.stringify({ f: primary.name, u: episode.id, alt: alt }));
+      var key = encodeURIComponent(JSON.stringify({ f: line.name, u: episode.id, alt: alt }));
       var chapter = {
         id: host.chapterId(sourceId, key),
         source: host.source,
@@ -2381,11 +2419,15 @@ function __detailFromVod(vod, sourceId, baseURL) {
       if (/^https?:\/\//i.test(episode.id) && /\.(m3u8|mp4|flv|mkv|ts|mov)(\?|#|$)/i.test(episode.id)) {
         chapter.videoUrl = episode.id;
       }
-      chapters.push(chapter);
+      return chapter;
     });
-  }
+    return { name: line.name, chapters: chapters };
+  });
+  var chapters = playLines.length ? playLines[0].chapters : [];
   drama.totalEpisode = chapters.length;
-  return { drama: drama, chapters: chapters };
+  var detail = { drama: drama, chapters: chapters };
+  if (playLines.length > 1) detail.lines = playLines;
+  return detail;
 }
 function __chapterPayload(task) {
   var chapter = (task && task.chapter) || {};
@@ -2409,10 +2451,14 @@ function __mediaFromPlay(result, playId) {
     // TVBox 形态：[名称, 地址, 名称, 地址...] 或 [地址...]
     var urls = [];
     for (var i = 0; i < url.length; i++) {
-      if (/^https?:\/\//i.test(__str(url[i]))) urls.push(__str(url[i]));
+      if (/^https?:\/\//i.test(__str(url[i]))) {
+        var label = i > 0 && !/^https?:\/\//i.test(__str(url[i - 1])) ? __trim(url[i - 1]) : "";
+        urls.push({ name: label, url: __str(url[i]) });
+      }
     }
-    url = urls[0] || "";
-    variants = urls.slice(1, 4).map(function (item) { return { url: item }; });
+    url = urls.length ? urls[0].url : "";
+    if (urls.length && urls[0].name && !result.name) result.name = urls[0].name;
+    variants = urls.slice(1, 4);
   }
   url = __trim(url);
   if (!url) throw new Error("play() 未返回播放地址");
@@ -2420,6 +2466,7 @@ function __mediaFromPlay(result, playId) {
   __mergeHeaders(headers, result.header);
   __mergeHeaders(headers, result.headers);
   var media = { url: url };
+  if (__trim(result.name)) media.name = __trim(result.name);
   var referer = __headerValue(headers, "referer") || __headerValue(headers, "referrer");
   if (referer) media.referer = referer;
   var credentials = {};
@@ -2449,6 +2496,29 @@ function __sniffMediaURL(pageURL, headers) {
 }
 
 // ---- spider / 函数式 module.exports 适配 ----
+// 函数式字段（home/category/detail/search/play）可能是函数，也可能是
+// js: 代码字符串（函数式 rule 的变体）；统一经 __callField 调用，
+// js: 代码里 input/KEY/flag/rule 可用，结果取 setResult/VOD/VODS/input。
+function __hasField(candidate, name) {
+  if (!candidate) return false;
+  var value = candidate[name];
+  return typeof value === "function" ||
+    (typeof value === "string" && __trim(value).indexOf("js:") === 0);
+}
+function __callField(candidate, name, args, vars) {
+  var value = candidate[name];
+  if (typeof value === "function") return value.apply(candidate, args || []);
+  if (typeof value === "string" && __trim(value).indexOf("js:") === 0) {
+    vars = vars || {};
+    vars.rule = candidate;
+    var output = __runRuleJS(__trim(value).slice(3), vars);
+    if (output.result !== undefined) return output.result;
+    if (output.VOD !== undefined && output.VOD !== null) return output.VOD;
+    if (Array.isArray(output.VODS)) return { list: output.VODS };
+    return output.input;
+  }
+  throw new Error("转换源不支持 " + name);
+}
 var __homeCache = null;
 function __spiderHome(loaded) {
   if (__homeCache) return __homeCache;
@@ -2461,13 +2531,13 @@ function __spiderHome(loaded) {
   }
   var candidate = loaded.candidate;
   var result = {};
-  if (typeof candidate.home === "function") {
-    result = __parseMaybeJSON(candidate.home(false));
+  if (__hasField(candidate, "home")) {
+    result = __parseMaybeJSON(__callField(candidate, "home", [false], { input: __ruleHost(candidate) }));
     if (Array.isArray(result)) result = { list: result };
     if (!__isObject(result)) result = {};
   }
-  if ((!result.list || !result.list.length) && typeof candidate.homeVod === "function") {
-    var homeVod = __parseMaybeJSON(candidate.homeVod());
+  if ((!result.list || !result.list.length) && __hasField(candidate, "homeVod")) {
+    var homeVod = __parseMaybeJSON(__callField(candidate, "homeVod", [], { input: __ruleHost(candidate) }));
     var list = __vodList(homeVod);
     if (list.length) result.list = list;
   }
@@ -2494,6 +2564,9 @@ function __categoriesFromClass(classList) {
 }
 function __spiderCategories(loaded) {
   var categories = __categoriesFromClass(__spiderHome(loaded)["class"]);
+  if (!categories.length && loaded.candidate.class_parse !== undefined) {
+    categories = __ruleCategories(loaded.candidate);
+  }
   return categories.length ? categories : [{ id: "", name: "全部" }];
 }
 function __spiderCatalog(loaded, page, category) {
@@ -2502,7 +2575,11 @@ function __spiderCatalog(loaded, page, category) {
     var home = __spiderHome(loaded);
     if (home.list && home.list.length) return __pageResult({ list: home.list, pagecount: 1 }, page, __config.baseURL);
   }
-  if (typeof candidate.category !== "function") {
+  if (!__hasField(candidate, "category")) {
+    // 函数式 rule 缺 category 时用一级+url 模板合成列表。
+    if (candidate["一级"] !== undefined && candidate["一级"] !== "") {
+      return __ruleCatalog(candidate, page, category);
+    }
     if (page === 1) return __pageResult(__spiderHome(loaded), page, __config.baseURL);
     return { items: [], hasMore: false };
   }
@@ -2511,21 +2588,32 @@ function __spiderCatalog(loaded, page, category) {
     var categories = __spiderCategories(loaded);
     tid = categories.length ? categories[0].id : "";
   }
-  return __pageResult(candidate.category(tid, page, false, {}), page, __config.baseURL);
+  var inputURL = candidate.url ? __ruleURL(candidate, candidate.url, tid, page) : tid;
+  return __pageResult(
+    __callField(candidate, "category", [tid, page, false, {}], { input: inputURL }),
+    page, __config.baseURL || __ruleHost(candidate));
 }
 function __spiderDetail(loaded, sourceId) {
   var candidate = loaded.candidate;
-  if (typeof candidate.detail !== "function") throw new Error("转换源不支持详情");
+  if (!__hasField(candidate, "detail")) {
+    if (candidate["二级"] !== undefined && candidate["二级"] !== "") {
+      return __ruleDetail(candidate, sourceId);
+    }
+    throw new Error("转换源不支持详情");
+  }
+  var detailInput = __absURL((__ruleHost(candidate) || __config.baseURL || "") + "/", sourceId);
   var result = null;
   var firstError = null;
-  try { result = __parseMaybeJSON(candidate.detail(sourceId)); } catch (e) { firstError = e; }
+  try {
+    result = __parseMaybeJSON(__callField(candidate, "detail", [sourceId], { input: detailInput }));
+  } catch (e) { firstError = e; }
   function empty(value) {
     if (!value) return true;
     if (Array.isArray(value)) return !value.length;
     if (__isObject(value)) return !value.vod_play_url && !value.vod_name && !(value.list && value.list.length);
     return true;
   }
-  if (empty(result)) {
+  if (empty(result) && typeof candidate.detail === "function") {
     try {
       var retry = __parseMaybeJSON(candidate.detail([sourceId]));
       if (!empty(retry)) result = retry;
@@ -2538,24 +2626,33 @@ function __spiderDetail(loaded, sourceId) {
 }
 function __spiderPlay(loaded, flag, playId) {
   var candidate = loaded.candidate;
-  if (typeof candidate.play !== "function") {
+  if (!__hasField(candidate, "play")) {
+    if (candidate.lazy !== undefined && candidate.lazy !== "") {
+      return __rulePlay(candidate, flag, playId);
+    }
     return __mediaFromPlay({ parse: 0, url: playId }, playId);
   }
   var result;
   if (loaded.origin === "spider") {
-    result = candidate.play(playId, flag);
+    result = __callField(candidate, "play", [playId, flag], { input: playId, flag: flag });
   } else {
-    result = candidate.play(flag || "", playId, []);
+    // rule / exports 形态的 play(flag, id, flags)（黄果等函数式 rule）。
+    result = __callField(candidate, "play", [flag || "", playId, []], { input: playId, flag: flag });
   }
   return __mediaFromPlay(result, playId);
 }
 function __spiderSearch(loaded, page, query) {
   var candidate = loaded.candidate;
-  if (typeof candidate.search !== "function") return { items: [], hasMore: false, warning: "该源不支持搜索" };
-  var result = candidate.search.length >= 3
-    ? candidate.search(query, false, page)
-    : candidate.search(query, page);
-  return __pageResult(result, page, __config.baseURL);
+  if (!__hasField(candidate, "search")) {
+    if (candidate.searchUrl) return __ruleSearch(candidate, page, query);
+    return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  }
+  var searchInput = candidate.searchUrl
+    ? __ruleURL(candidate, candidate.searchUrl, "", page, query) : query;
+  var result = (typeof candidate.search === "function" && candidate.search.length >= 3)
+    ? __callField(candidate, "search", [query, false, page], { input: searchInput, key: query })
+    : __callField(candidate, "search", [query, page], { input: searchInput, key: query });
+  return __pageResult(result, page, __config.baseURL || __ruleHost(candidate));
 }
 
 // ---- DRpy 规则适配（js: / 函数式子集；经典选择器规则明确报错）----
@@ -2571,7 +2668,10 @@ function __ruleHost(rule) {
 }
 function __runRulePreprocess(rule) {
   var code = rule["预处理"];
-  if (typeof code === "string" && __trim(code).indexOf("js:") === 0) {
+  if (typeof code === "function") {
+    code.call(rule, __ruleHost(rule));
+    __applyRuleDefaults(rule);
+  } else if (typeof code === "string" && __trim(code).indexOf("js:") === 0) {
     __runRuleJS(__trim(code).slice(3), { input: __ruleHost(rule), rule: rule });
     __applyRuleDefaults(rule);
   }
@@ -2661,6 +2761,11 @@ function __ruleCategories(rule) {
     var fromFunction = __categoriesFromClass(classParse(__ruleHost(rule)));
     if (fromFunction.length) return fromFunction;
   }
+  if (__hasField(rule, "home")) {
+    var home = __parseMaybeJSON(__callField(rule, "home", [false], { input: __ruleHost(rule) }));
+    var fromHome = __categoriesFromClass(__isObject(home) ? home["class"] : []);
+    if (fromHome.length) return fromHome;
+  }
   return [{ id: "", name: "全部" }];
 }
 function __ruleURL(rule, template, category, page, key) {
@@ -2688,6 +2793,13 @@ function __ruleCatalog(rule, page, category) {
     var categories = __ruleCategories(rule);
     tid = categories.length ? categories[0].id : "";
   }
+  if ((rule["一级"] === undefined || rule["一级"] === "") && __hasField(rule, "category")) {
+    // 缺一级时用 category 函数出列表，分类来自 class_name/class_url。
+    var categoryInput = rule.url ? __ruleURL(rule, rule.url, tid, page) : tid;
+    return __pageResult(
+      __callField(rule, "category", [tid, page, false, {}], { input: categoryInput }),
+      page, __ruleHost(rule));
+  }
   var inputURL = __ruleURL(rule, rule.url, tid, page);
   var list = __ruleStageList(rule, "一级", inputURL, "");
   var result = __pageResult({ list: list }, page, __ruleHost(rule));
@@ -2698,7 +2810,17 @@ function __ruleSearch(rule, page, query) {
   if (rule.searchable === 0 || rule.searchable === "0") {
     return { items: [], hasMore: false, warning: "该源不支持搜索" };
   }
-  if (!rule.searchUrl) return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  if (!rule.searchUrl || rule["搜索"] === undefined || rule["搜索"] === "") {
+    if (__hasField(rule, "search")) {
+      var searchInput = rule.searchUrl
+        ? __ruleURL(rule, rule.searchUrl, "", page, query) : query;
+      var found = (typeof rule.search === "function" && rule.search.length >= 3)
+        ? __callField(rule, "search", [query, false, page], { input: searchInput, key: query })
+        : __callField(rule, "search", [query, page], { input: searchInput, key: query });
+      return __pageResult(found, page, __ruleHost(rule));
+    }
+    return { items: [], hasMore: false, warning: "该源不支持搜索" };
+  }
   var inputURL = __ruleURL(rule, rule.searchUrl, "", page, query);
   var list = __ruleStageList(rule, "搜索", inputURL, query);
   var result = __pageResult({ list: list }, page, __ruleHost(rule));
@@ -2725,6 +2847,8 @@ function __ruleDetail(rule, sourceId) {
     vod = output.VOD || output.result || output.input;
   } else if (stageValue !== undefined && stageValue !== null && stageValue !== "") {
     throw __classicError("二级");
+  } else if (__hasField(rule, "detail")) {
+    vod = __parseMaybeJSON(__callField(rule, "detail", [sourceId], { input: inputURL }));
   } else {
     throw new Error("DRpy 规则缺少二级，无法转换");
   }
@@ -2742,6 +2866,11 @@ function __rulePlay(rule, flag, playId) {
     return __mediaFromPlay(result, playId);
   }
   if (typeof lazy === "string" && __trim(lazy)) throw __classicError("lazy");
+  if (__hasField(rule, "play")) {
+    return __mediaFromPlay(
+      __callField(rule, "play", [flag || "", playId, []], { input: playId, flag: flag }),
+      playId);
+  }
   return __mediaFromPlay({ parse: rule.play_parse ? 1 : 0, url: inputURL }, playId);
 }
 
@@ -2936,9 +3065,10 @@ module.exports = {
         var resolved = playOne(attempts[i].f, attempts[i].u);
         if (!media) {
           media = resolved;
+          if (!media.name) media.name = attempts[i].f;
           if (resolved.variants) variants = variants.concat(resolved.variants);
         } else {
-          variants.push({ url: resolved.url, referer: resolved.referer, credentials: resolved.credentials });
+          variants.push({ name: resolved.name || attempts[i].f, url: resolved.url, referer: resolved.referer, credentials: resolved.credentials });
         }
       } catch (e) {
         lastError = e;

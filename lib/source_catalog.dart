@@ -34,11 +34,18 @@ class SourceCatalog {
 
   List<RankingBoard> get boards => _boards;
 
+  /// 源分类是否已拿到。未拿到时 [categories] 打头是占位「全部」，
+  /// 只为分类到达前发现页有页可看，不算源的分类。
+  bool get categoriesLoaded => _remote.isNotEmpty;
+
   List<CatalogCategory> get categories {
     final names = <String>{};
+    final ids = <String>{};
+    // 只用源本身的分类，不合成「全部」；源自带 id 为空的
+    // 「全部/首页」原样保留（同 id 或同名只留第一个）。
     final remote = [
       for (final category in _remote)
-        if (category.id.isNotEmpty && names.add(categoryName(category.name)))
+        if (ids.add(category.id) && names.add(categoryName(category.name)))
           CatalogCategory(category.id, categoryName(category.name)),
     ];
     final topics = remote.any(
@@ -50,7 +57,7 @@ class SourceCatalog {
             for (final drama in _library.values) categoryName(drama.category),
           }.where(names.add).toList()..sort());
     return [
-      CatalogCategory.all,
+      if (_remote.isEmpty) CatalogCategory.all,
       ...remote,
       for (final name in local)
         CatalogCategory('local:$name', name, local: true),

@@ -34,7 +34,7 @@ class _EarlyFailureRepository extends FakeRepository {
 }
 
 void main() {
-  test('categories normalize remote names and add cached topics', () async {
+  test('categories keep a source-own all and add cached topics', () async {
     final repository = FakeRepository()
       ..categoryList = const [
         CatalogCategory.all,
@@ -57,10 +57,9 @@ void main() {
     expect(catalog.categories[2].name, 'AI 漫剧');
   });
 
-  test('server topics replace the cached topics', () async {
+  test('server topics replace the cached topics, no synthetic all', () async {
     final repository = FakeRepository()
       ..categoryList = const [
-        CatalogCategory.all,
         CatalogCategory('short_play', '真人剧'),
         CatalogCategory('tag:cate_96', '甜宠'),
         CatalogCategory('tag:cate_1', '都市'),
@@ -73,7 +72,23 @@ void main() {
     await catalog.loadCategories();
     expect(
       [for (final category in catalog.categories) category.id],
-      ['', 'short_play', 'tag:cate_96', 'tag:cate_1'],
+      ['short_play', 'tag:cate_96', 'tag:cate_1'],
+    );
+    expect(catalog.categoriesLoaded, isTrue);
+  });
+
+  test('before categories arrive only a placeholder all shows', () async {
+    final repository = FakeRepository();
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    expect(catalog.categoriesLoaded, isFalse);
+    expect(
+      [for (final category in catalog.categories) category.id],
+      [''],
+    );
+    await catalog.loadCategories();
+    expect(
+      [for (final category in catalog.categories) category.id],
+      ['short_play'],
     );
   });
 

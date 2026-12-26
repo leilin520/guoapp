@@ -79,13 +79,13 @@ class ExploreFeed extends ChangeNotifier {
     if (catalog == null) return const [];
     final cached = _tabsCache;
     if (cached != null && _tabsRevision == catalog.revision) return cached;
-    final [all, ...genres] = catalog.categories;
     _tabsRevision = catalog.revision;
+    // 分类按源本身来，不合成「全部」；源自带的「全部」在
+    // categories 里原样出现。榜单仍排在源分类之前。
     return _tabsCache = [
       if (catalog.recommends) recommendTab,
-      all,
       for (final board in catalog.boards) rankingTab(board),
-      ...genres,
+      ...catalog.categories,
     ];
   }
 
@@ -101,7 +101,14 @@ class ExploreFeed extends ChangeNotifier {
   WatchEntry? resumeIn(CatalogCategory tab) {
     if (!store.exploreBanner) return null;
     final source = this.source;
-    if (source == null || tab.id != tabs.first.id) return null;
+    final catalog = _catalog;
+    if (source == null || catalog == null) return null;
+    // 继续观看只挂在落地页：有推荐挂推荐，否则挂源的第一个
+    // 真实分类（分类未到时是占位「全部」，到达后随之迁移）。
+    final home = catalog.recommends
+        ? recommendTab.id
+        : catalog.categories.first.id;
+    if (tab.id != home) return null;
     final revision = store.libraryRevision;
     if (_resumeSource == source.id &&
         _resumeTab == tab.id &&
@@ -135,7 +142,7 @@ class ExploreFeed extends ChangeNotifier {
   Future<void> refresh() async {
     final catalog = _catalog;
     if (catalog == null) return;
-    if (catalog.categories.length == 1) {
+    if (!catalog.categoriesLoaded) {
       unawaited(_loadCategories(catalog, force: true));
     }
     await _feed?.reload(force: true);
@@ -158,6 +165,8 @@ class ExploreFeed extends ChangeNotifier {
       return;
     }
     final catalog = _catalog = SourceCatalog(repository, SourceSite.byId(id));
+    // 无推荐时先落在占位「全部」看首页内容，源分类到达后
+    // _adoptCategories 会切到源的第一个真实分类。
     _select(catalog.recommends ? recommendTab : CatalogCategory.all);
     unawaited(_loadCategories(catalog));
   }
@@ -171,8 +180,27 @@ class ExploreFeed extends ChangeNotifier {
     } catch (_) {}
     if (_disposed || catalog != _catalog) return;
     _tabsCache = null;
+    _tabsRevision = -1;
+    if (catalog.categoriesLoaded) _adoptCategories(catalog);
     _prefetch();
     _notify(structural: true);
+  }
+
+  /// 源分类到达后校正当前页：占位「全部」或已消失的分类切到
+  /// 源的第一个真实分类；源自带 id 为空的分类保留并换成源给的
+  /// 名字；推荐/榜单页不动。
+  void _adoptCategories(SourceCatalog catalog) {
+    if (recommending) return;
+    final categories = catalog.categories;
+    final current = categories
+        .where((category) => category.id == _tab.id)
+        .firstOrNull;
+    if (current != null) {
+      _tab = current;
+      return;
+    }
+    if (tabs.any((tab) => tab.id == _tab.id)) return;
+    _select(categories.first);
   }
 
   void _select(CatalogCategory tab) {

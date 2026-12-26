@@ -21,7 +21,7 @@ import 'player_surface.dart';
 import 'player_video.dart';
 import 'skip_settings.dart';
 
-enum _Menu { speed, quality, fit, skip }
+enum _Menu { speed, quality, fit, skip, line }
 
 enum _SkipItem { intro, outro, clear }
 
@@ -60,6 +60,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _quality = FocusNode();
   final _fit = FocusNode();
   final _skip = FocusNode();
+  final _line = FocusNode();
   final _retry = FocusNode();
   final _options = <FocusNode>[];
   final _links = {for (final menu in _Menu.values) menu: LayerLink()};
@@ -146,6 +147,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _quality,
       _fit,
       _skip,
+      _line,
       _retry,
       ..._options,
     ]) {
@@ -348,6 +350,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _skip,
     _speed,
     _quality,
+    if (_session.hasPlaySources) _line,
     if (!_session.audio) _fit,
   ];
 
@@ -360,6 +363,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _download && _canDownload ||
       node == _fit ||
       node == _skip ||
+      node == _line && _session.hasPlaySources ||
       node == _danmaku;
 
   void _moveInRow(FocusNode from, int direction) {
@@ -382,6 +386,17 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _SkipItem.outro,
       if (_session.skipRange.enabled) _SkipItem.clear,
     ],
+    _Menu.line => [
+      for (
+        var i = 0;
+        i <
+            (_session.lines.length > 1
+                ? _session.lines.length
+                : _session.routeCount);
+        i++
+      )
+        i,
+    ],
   };
 
   Object? _selected(_Menu menu) => switch (menu) {
@@ -389,6 +404,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _session.quality,
     _Menu.fit => _session.videoFit,
     _Menu.skip => null,
+    _Menu.line =>
+      _session.lines.length > 1 ? _session.lineIndex : _session.routeIndex,
   };
 
   FocusNode _button(_Menu menu) => switch (menu) {
@@ -396,6 +413,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _quality,
     _Menu.fit => _fit,
     _Menu.skip => _skip,
+    _Menu.line => _line,
   };
 
   void _openMenu(_Menu menu) {
@@ -436,6 +454,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           _Menu.quality => _session.setQuality(value as int),
           _Menu.fit => _session.setVideoFit(value as VideoFit),
           _Menu.skip => Future<void>.value(),
+          _Menu.line =>
+            _session.lines.length > 1
+                ? _session.switchLine(value as int)
+                : _session.switchRoute(value as int),
         },
       ),
     );
@@ -813,6 +835,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   () => _openMenu(_Menu.quality),
                 ),
               ),
+              if (_session.hasPlaySources)
+                CompositedTransformTarget(
+                  link: _links[_Menu.line]!,
+                  child: _pill(
+                    _line,
+                    _session.playSourceLabel,
+                    tr('换源'),
+                    () => _openMenu(_Menu.line),
+                  ),
+                ),
               if (!_session.audio)
                 CompositedTransformTarget(
                   link: _links[_Menu.fit]!,
@@ -1262,6 +1294,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _Menu.quality => value == 0 ? tr('自动') : '${value}P',
       _Menu.fit => (value as VideoFit).label,
       _Menu.skip => '',
+      _Menu.line => _session.lines.length > 1
+          ? [
+              _session.lines[value as int].name.isEmpty
+                  ? tr('播放源 {0}', [(value as int) + 1])
+                  : _session.lines[value].name,
+              ?_session.probeOf(_session.lines[value])?.label,
+            ].join(' · ')
+          : _session.routeLabel(value as int),
     };
     return Container(
       padding: const EdgeInsets.all(8),

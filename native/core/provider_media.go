@@ -14,6 +14,8 @@ import (
 
 type ProviderMedia struct {
 	Credentials *MediaCredentials
+	// Name 是这条线路的名字（如 CMS 线路名），源没给时为空。
+	Name        string
 	URL         string
 	Referer     string
 	Duration    time.Duration

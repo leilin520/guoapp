@@ -351,17 +351,118 @@ bool episodesNamed(List<Episode> episodes) {
   return _episodesNamedCache[episodes] = named * 2 > episodes.length;
 }
 
+/// 一条播放源（线路）：有自己的分集列表，集号与其它线路对应。
+class PlayLine {
+  const PlayLine({required this.name, required this.episodes});
+  final String name;
+  final List<Episode> episodes;
+
+  factory PlayLine.fromJson(Map<String, dynamic> json) {
+    final rows = json['chapters'] as List? ?? const [];
+    return PlayLine(
+      name: json['name'] as String? ?? '',
+      episodes: [
+        for (var i = 0; i < rows.length; i++) Episode(_jsonMap(rows[i]), i + 1),
+      ],
+    );
+  }
+
+  /// 同一集在这条线路里的下标：先按集号，再按标题，最后按原下标钳制。
+  int indexForEpisode(Episode episode, int fallbackIndex) {
+    final byNumber = episodes.indexWhere(
+      (item) => item.number == episode.number,
+    );
+    if (byNumber >= 0) return byNumber;
+    final byTitle = episodes.indexWhere((item) => item.title == episode.title);
+    if (byTitle >= 0) return byTitle;
+    if (episodes.isEmpty) return 0;
+    return fallbackIndex.clamp(0, episodes.length - 1);
+  }
+}
+
+enum LineProbeStatus { probing, ok, failed }
+
+/// 一条播放源的探活结果：是否可用 + 延迟/速度（详情页排序与展示用）。
+class LineProbeResult {
+  const LineProbeResult({
+    required this.status,
+    this.latencyMs = 0,
+    this.bytesPerSecond = 0,
+    this.error = '',
+    this.routeCount = 1,
+  });
+  const LineProbeResult.probing() : this(status: LineProbeStatus.probing);
+  const LineProbeResult.failed([String error = ''])
+    : this(status: LineProbeStatus.failed, error: error);
+
+  final LineProbeStatus status;
+  final int latencyMs;
+  final int bytesPerSecond;
+  final String error;
+  final int routeCount;
+
+  bool get ok => status == LineProbeStatus.ok;
+  bool get probing => status == LineProbeStatus.probing;
+  bool get failed => status == LineProbeStatus.failed;
+
+  String get speedLabel {
+    if (bytesPerSecond >= 1024 * 1024) {
+      return '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+    }
+    if (bytesPerSecond >= 1024) {
+      return '${(bytesPerSecond / 1024).round()} KB/s';
+    }
+    return latencyMs > 0 ? '${latencyMs}ms' : tr('可用');
+  }
+
+  String get label => switch (status) {
+    LineProbeStatus.probing => tr('检测中'),
+    LineProbeStatus.ok => speedLabel,
+    LineProbeStatus.failed => tr('不可用'),
+  };
+
+  factory LineProbeResult.fromJson(Map<String, dynamic> json) =>
+      LineProbeResult(
+        status: json['ok'] == true
+            ? LineProbeStatus.ok
+            : LineProbeStatus.failed,
+        latencyMs: intValue(json['latencyMs']),
+        bytesPerSecond: intValue(json['bytesPerSecond']),
+        error: json['error'] as String? ?? '',
+        routeCount: intValue(json['routeCount']) > 0
+            ? intValue(json['routeCount'])
+            : 1,
+      );
+}
+
 class DramaDetail {
   DramaDetail(
     this.drama,
     this.episodes, {
     this.warning = '',
     this.seasons = const [],
+    this.lines = const [],
+    this.lineIndex = 0,
+    this.lineProbes = const [],
   });
   final Drama drama;
   final List<Episode> episodes;
   final String warning;
   final List<DramaSeason> seasons;
+
+  /// 多条播放源（线路）；单线路源为空，[episodes] 即全部分集。
+  /// 多线路时 [episodes] 是当前选中线路（[lineIndex]）的分集。
+  final List<PlayLine> lines;
+  final int lineIndex;
+
+  /// 与 [lines] 同序的探活结果（详情页探活后带入播放页），可为空。
+  final List<LineProbeResult?> lineProbes;
+
+  bool get hasLines => lines.length > 1;
+  PlayLine? get currentLine =>
+      hasLines && lineIndex >= 0 && lineIndex < lines.length
+      ? lines[lineIndex]
+      : null;
 
   DramaSeason? get nextSeason {
     final index = seasons.indexWhere((season) => season.drama.id == drama.id);
@@ -370,9 +471,23 @@ class DramaDetail {
 
   factory DramaDetail.fromJson(Map<String, dynamic> json) {
     final rows = json['chapters'] as List? ?? const [];
-    return DramaDetail(Drama.fromJson(_jsonMap(json['drama'])), [
+    final lines = [
+      for (final row in json['lines'] as List? ?? const [])
+        if (row is Map) PlayLine.fromJson(_jsonMap(row)),
+    ].where((line) => line.episodes.isNotEmpty).toList();
+    final episodes = [
       for (var i = 0; i < rows.length; i++) Episode(_jsonMap(rows[i]), i + 1),
-    ], warning: json['warning'] as String? ?? '');
+    ];
+    return DramaDetail(
+      Drama.fromJson(_jsonMap(json['drama'])),
+      episodes.isNotEmpty
+          ? episodes
+          : lines.isNotEmpty
+          ? lines.first.episodes
+          : episodes,
+      warning: json['warning'] as String? ?? '',
+      lines: lines.length > 1 ? lines : const [],
+    );
   }
 }
 
@@ -444,6 +559,8 @@ class PlaybackPlan {
     this.expiresAt = 0,
     this.routeIndex = 0,
     this.routeCount = 1,
+    this.routeName = '',
+    this.routes = const [],
     this.local = false,
   });
   final String url;
@@ -459,6 +576,10 @@ class PlaybackPlan {
   final int expiresAt;
   final int routeIndex;
   final int routeCount;
+
+  /// 当前线路名（源给了名字才有，如 CMS 线路名）；[routes] 与线路下标同序。
+  final String routeName;
+  final List<String> routes;
   final bool local;
   bool get hasDanmaku => session.isNotEmpty && danmakuId.isNotEmpty;
   bool get hasAlternative => session.isNotEmpty && routeIndex + 1 < routeCount;
@@ -483,6 +604,10 @@ class PlaybackPlan {
     routeCount: intValue(json['routeCount']) > 0
         ? intValue(json['routeCount'])
         : 1,
+    routeName: json['routeName'] as String? ?? '',
+    routes: (json['routes'] as List? ?? const [])
+        .map((value) => value?.toString() ?? '')
+        .toList(),
   );
 }
 

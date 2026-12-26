@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
 
 enum BarAppearance { standard, plain, accent }
 
@@ -42,10 +43,13 @@ class BarButton extends StatelessWidget {
           minimumSize: television ? const Size.square(40) : null,
           shape: standard ? null : const CircleBorder(),
           backgroundColor: switch (appearance) {
-            BarAppearance.standard =>
+            BarAppearance.standard => glassSurface(
+              context,
               television
                   ? colors.surfaceContainerHigh
                   : colors.surfaceContainer,
+              alpha: 0.6,
+            ),
             BarAppearance.plain => Colors.transparent,
             BarAppearance.accent => colors.secondaryContainer,
           },

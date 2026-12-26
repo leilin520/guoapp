@@ -116,7 +116,8 @@ class _FrostedPageHeaderState extends State<FrostedPageHeader> {
     final contrast = MediaQuery.highContrastOf(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final surface = theme.scaffoldBackgroundColor;
+    // 背景图开启时 scaffold 已透明，tint 须取不透明的 surface。
+    final surface = colors.surface;
     final dark = colors.brightness == Brightness.dark;
     final active = TickerMode.valuesOf(context).enabled;
     final opacity = widget.opacity.clamp(headerOpacityMin, headerOpacityMax);

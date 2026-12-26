@@ -38,7 +38,7 @@ import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
 
-enum _Panel { episodes, settings, danmaku, skip, speed, quality, fit }
+enum _Panel { episodes, settings, danmaku, skip, speed, quality, fit, line }
 
 class LandscapePlayerPage extends StatefulWidget {
   const LandscapePlayerPage({
@@ -728,7 +728,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       panel == _Panel.episodes ||
       panel == _Panel.settings ||
       panel == _Panel.danmaku ||
-      panel == _Panel.skip;
+      panel == _Panel.skip ||
+      panel == _Panel.line;
 
   Widget _miniControls(BuildContext context, bool visible) {
     final session = _session;
@@ -776,6 +777,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),
                   onMiniWindow,
+                ),
+              if (session.hasPlaySources)
+                _icon(
+                  Icons.swap_horiz_rounded,
+                  tr('换源 · {0}', [session.playSourceLabel]),
+                  () => unawaited(
+                    _sheet((_) => PlayLineSheet(session: _session)),
+                  ),
                 ),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
@@ -950,6 +959,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),
                   onMiniWindow,
+                ),
+              if (session.hasPlaySources)
+                _icon(
+                  Icons.swap_horiz_rounded,
+                  tr('换源 · {0}', [session.playSourceLabel]),
+                  () => _openPanel(_Panel.line),
                 ),
               _icon(
                 Icons.settings_rounded,
@@ -1343,6 +1358,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   _Panel.episodes => tr('选集'),
                   _Panel.danmaku => tr('弹幕设置'),
                   _Panel.skip => tr('跳过片头片尾'),
+                  _Panel.line => tr('换源'),
                   _ => tr('播放设置'),
                 }, style: sheetTitle),
                 Expanded(
@@ -1385,6 +1401,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   ? DanmakuSettingsList(
                       session: session,
                       onFailure: _saveFailed,
+                    )
+                  : panel == _Panel.line
+                  ? PlayLineSheet(
+                      session: session,
+                      onClose: _closePanel,
+                      showHeader: false,
                     )
                   : panel == _Panel.skip
                   ? SkipSettingsList(

@@ -29,6 +29,7 @@ import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
 import 'users/unlock_page.dart';
+import 'widgets/background_scope.dart';
 import 'widgets/focus_ring.dart';
 
 class DuanjuApp extends StatefulWidget {
@@ -328,13 +329,46 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 
   /// 自定义背景图：垫在所有页面之下，图片不透明度可调；
-  /// 页面底色改透明让背景透出来，卡片等前景不变。
+  /// 页面底色改透明让背景透出来，卡片走毛玻璃（见 GlassCard），
+  /// 弹窗/底栏/菜单/提示条/输入框等主题表面同步半透明，
+  /// 不再有白卡把背景图挡住。文字色不变，靠半透明底色保可读。
   ThemeData _withBackground(ThemeData theme, LocalStore? store) {
     if (store == null || store.backgroundImage.isEmpty) return theme;
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    Color glass(Color color, double light, double darkAlpha) =>
+        color.withValues(alpha: dark ? darkAlpha : light);
     return theme.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
+      canvasColor: glass(colors.surfaceContainer, 0.72, 0.72),
       appBarTheme: theme.appBarTheme.copyWith(
         backgroundColor: Colors.transparent,
+      ),
+      cardTheme: theme.cardTheme.copyWith(
+        color: glass(colors.surfaceContainer, 0.52, 0.55),
+      ),
+      dialogTheme: theme.dialogTheme.copyWith(
+        backgroundColor: glass(colors.surfaceContainer, 0.72, 0.72),
+      ),
+      bottomSheetTheme: theme.bottomSheetTheme.copyWith(
+        backgroundColor: glass(colors.surfaceContainerLow, 0.72, 0.72),
+      ),
+      menuTheme: theme.menuTheme.copyWith(
+        style: theme.menuTheme.style?.copyWith(
+          backgroundColor: WidgetStatePropertyAll(
+            glass(colors.navBar, 0.78, 0.78),
+          ),
+        ),
+      ),
+      snackBarTheme: theme.snackBarTheme.copyWith(
+        backgroundColor: glass(colors.surfaceContainer, 0.85, 0.85),
+      ),
+      inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+        fillColor: glass(
+          theme.inputDecorationTheme.fillColor ?? colors.surfaceContainerHigh,
+          0.55,
+          0.55,
+        ),
       ),
     );
   }
@@ -345,21 +379,36 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     Widget child,
   ) {
     final path = store?.backgroundImagePath ?? '';
-    if (path.isEmpty) return child;
     final colors = Theme.of(context).colorScheme;
+    // 结构恒定（无背景图时图片层透明、作用域关闭），开关背景图
+    // 不会让导航子树重挂载、页面状态丢失。
     return Stack(
       fit: StackFit.expand,
       children: [
         ColoredBox(color: colors.surface),
-        Opacity(
-          opacity: store!.backgroundOpacity,
-          child: Image.file(
-            File(path),
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        // 锚点供每条路由的 PageBackdrop 跟随对齐（见 background_scope）：
+        // 新页自带不透底随转场走，前页不再透过透明 scaffold 残影。
+        CompositedTransformTarget(
+          link: pageBackgroundLink,
+          child: Opacity(
+            opacity: path.isEmpty ? 0 : store!.backgroundOpacity,
+            child: path.isEmpty
+                ? const SizedBox.expand()
+                : Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
           ),
         ),
-        child,
+        // 告诉所有页面卡片走毛玻璃，背景图才能透出来。
+        BackgroundImageScope(
+          enabled: path.isNotEmpty,
+          imagePath: path,
+          opacity: path.isEmpty ? 0 : store!.backgroundOpacity,
+          child: child,
+        ),
       ],
     );
   }

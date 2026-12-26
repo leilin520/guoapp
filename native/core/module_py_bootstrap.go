@@ -40,7 +40,13 @@ def _install_shims():
     import urllib.request, urllib.parse, urllib.error
     import http.cookiejar
 
-    _ctx = ssl.create_default_context()
+    try:
+        _ctx = ssl.create_default_context()
+    except Exception:
+        # Android Chaquopy OpenSSL 无默认 CA 路径时
+        # create_default_context 可能抛错；垫片本来就关校验，
+        # 退到裸上下文即可，不能让它拖垮整个引导。
+        _ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     _ctx.check_hostname = False
     _ctx.verify_mode = ssl.CERT_NONE
 
@@ -282,8 +288,10 @@ def _install_shims():
             return _do_request(_default_session, "POST", url, headers=headers,
                                data=data, timeout=timeout, **kw)
         def getProxyUrl(self, local=False):
-            # 首版未接 localProxy 本地服务；依赖它的源会拿到空串。
-            return ""
+            # TVBox 惯例形态。宿主不监听 9978，而是识别这个
+            # 形态的播放地址并改写到本机随机端口的代理服务
+            # （module_py_localproxy.go），源拼 &url=... 即可。
+            return "http://127.0.0.1:9978/proxy?do=py"
         def log(self, msg):
             print(msg, file=sys.stderr)
 
@@ -337,6 +345,56 @@ def _json_default(obj):
         return bytes(obj).decode("utf-8", "replace")
     return str(obj)
 
+def _normalize_local_proxy(result):
+    # TVBox localProxy 返回 [code, mime, body, headers] 四元组
+    # （body 可 str/bytes，headers 可 dict/None），也有源返回
+    # 三元组或 dict。归一化成 dict，body 走 base64，避免二进制
+    # 分片被 JSON 的 utf-8 替换损坏。
+    code, mime, body, headers = 200, "", b"", {}
+    if result is None:
+        code = 404
+    elif isinstance(result, dict):
+        code = result.get("code") or result.get("status") or 200
+        mime = (result.get("mime") or result.get("content-type")
+                or result.get("contentType") or result.get("type") or "")
+        body = result.get("body")
+        if body is None:
+            body = result.get("content")
+        if body is None:
+            body = result.get("data") or b""
+        headers = result.get("headers") or result.get("header") or {}
+    elif isinstance(result, (list, tuple)):
+        if len(result) > 0 and result[0] is not None:
+            code = result[0]
+        if len(result) > 1 and result[1]:
+            mime = result[1]
+        if len(result) > 2 and result[2] is not None:
+            body = result[2]
+        if len(result) > 3 and result[3]:
+            headers = result[3]
+    elif isinstance(result, (str, bytes, bytearray)):
+        body = result
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    elif isinstance(body, bytearray):
+        body = bytes(body)
+    elif not isinstance(body, bytes):
+        body = str(body).encode("utf-8")
+    if isinstance(headers, (list, tuple)):
+        headers = {str(k): str(v) for k, v in headers}
+    elif isinstance(headers, dict):
+        headers = {str(k): str(v) for k, v in headers.items()
+                   if v is not None}
+    else:
+        headers = {}
+    try:
+        code = int(code)
+    except Exception:
+        code = 200
+    return {"code": code, "mime": str(mime or ""),
+            "bodyB64": base64.b64encode(body).decode(),
+            "headers": headers}
+
 def _handle(request):
     key = request.get("key") or "__default__"
     if request.get("code") and key not in _spiders:
@@ -350,6 +408,8 @@ def _handle(request):
         raise Exception("源未实现 %s" % method)
     args = _trim_args(fn, list(request.get("args") or []))
     result = fn(*args)
+    if method == "localProxy":
+        return _normalize_local_proxy(result)
     if result is None:
         result = {}
     return result
@@ -403,6 +463,8 @@ func pyEmbeddedBootstrapScript() string {
 		chunks.String() +
 		"    ).decode(\"utf-8\"), \"<yingguo-py-bootstrap>\", \"exec\"), globals())\n" +
 		"except BaseException:\n" +
-		"    __yingguo_boot_error = __yingguo_tb.format_exc(limit=8)\n" +
+		// 只保留尾部：C 层错误缓冲有限，异常类型/消息在
+		// traceback 最后一行，截断头部不能截掉它。
+		"    __yingguo_boot_error = __yingguo_tb.format_exc(limit=8)[-1500:]\n" +
 		"    raise\n"
 }

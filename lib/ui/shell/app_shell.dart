@@ -402,6 +402,8 @@ class AppShellState extends State<AppShell>
       },
       child: AnimatedPageStack(
         key: _pagesKey,
+        // 标签页子页是路由，路由转场已垫 PageBackdrop，不再叠一层。
+        pageBackdrop: false,
         fullWidthSlide: AppScope.formFactorOf(context) == FormFactor.window,
         animation: television
             ? PageAnimation.none

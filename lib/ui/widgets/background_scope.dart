@@ -1,0 +1,92 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+/// 自定义背景图是否开启。开启时卡片走毛玻璃（半透明 + 背景模糊），
+/// 让背景图透出来；关闭时卡片保持原样不透明。
+/// 由 app.dart 的背景层在所有页面之上注入，弹窗/底栏同样在作用域内。
+/// [imagePath]/[opacity] 供每条路由的 [PageBackdrop] 复刻同一张背景图。
+class BackgroundImageScope extends InheritedWidget {
+  const BackgroundImageScope({
+    super.key,
+    required this.enabled,
+    this.imagePath = '',
+    this.opacity = 0,
+    required super.child,
+  });
+  final bool enabled;
+  final String imagePath;
+  final double opacity;
+
+  static BackgroundImageScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BackgroundImageScope>();
+
+  static bool enabledOf(BuildContext context) =>
+      maybeOf(context)?.enabled ?? false;
+
+  @override
+  bool updateShouldNotify(BackgroundImageScope oldWidget) =>
+      enabled != oldWidget.enabled ||
+      imagePath != oldWidget.imagePath ||
+      opacity != oldWidget.opacity;
+}
+
+/// app.dart 全局背景图层（Navigator 之下、全屏）的锚点。
+/// 每条路由的 [PageBackdrop] 用 follower 跟随它，背景图在
+/// 每一页里都与全局层像素对齐，静止时看不出是两层。
+final pageBackgroundLink = LayerLink();
+
+/// 路由不透底：垫在每条页面路由内容之下，随页一起转场。
+///
+/// 背景图开启时 scaffold 底色透明、全局背景层在 Navigator 之下，
+/// 新页本身没有不透底：滑动/淡入转场期间前页会透过新页显出来
+/// （残影），转场结束前页被 opaque 路由遮蔽又突然消失（闪一下）。
+/// 这里给新页补一层与全局背景完全一致的不透底（surface +
+/// 同一张背景图同不透明度），转场期间只露出新页本身；
+/// 静止时与全局层对齐，毛玻璃卡片照常透出背景图。
+/// 无背景图时只有 surface 一层，与原 scaffold 底色一致。
+class PageBackdrop extends StatelessWidget {
+  const PageBackdrop({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = BackgroundImageScope.maybeOf(context);
+    final path = scope?.imagePath ?? '';
+    final screen = MediaQuery.sizeOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: Theme.of(context).colorScheme.surface),
+        if (path.isNotEmpty)
+          // 图片跟随全局背景层定位（不随页滑动），Stack 裁剪到
+          // 本页范围：转场时背景图静止、内容滑动，前页不透出；
+          // 宽屏内容区偏离全屏原点时也与侧栏背景连续对齐。
+          Positioned(
+            left: 0,
+            top: 0,
+            width: screen.width,
+            height: screen.height,
+            child: CompositedTransformFollower(
+              link: pageBackgroundLink,
+              showWhenUnlinked: false,
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: Opacity(
+                    opacity: scope!.opacity,
+                    child: Image.file(
+                      File(path),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        child,
+      ],
+    );
+  }
+}

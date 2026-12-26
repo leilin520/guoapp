@@ -8,9 +8,16 @@ package core
 // scripts/build_android.py 在 CI 下载支持包并嵌入 APK：
 //
 //   - jniLibs/<abi>/libpython3.11.so + libssl/libcrypto/libsqlite3
-//     _python.so + lib-dynload 扩展模块 .so（useLegacyPackaging
-//     已开，安装时解压到 nativeLibraryDir，可直接 dlopen；
-//     扩展模块放数据目录会被 W^X 拦，所以必须走 jniLibs）；
+//     _python.so + lib-dynload 扩展模块 .so（扩展模块打包时加
+//     lib 前缀如 lib_ssl.cpython-311.so——Android 安装器只解压
+//     lib/<abi>/lib<name>.so 形态条目到 nativeLibraryDir，原名
+//     _ssl.cpython-311.so 不落盘，import ssl 必失败，这正是
+//     1.0.9 真机「Python 引导失败」的根因；useLegacyPackaging
+//     已开，解压后可直接 dlopen）；首用时在标准库 lib-dynload
+//     里建去前缀符号链接指向 nativeLibraryDir，PYTHONPATH 带上
+//     lib-dynload 供 import；nativeLibraryDir 里找不到扩展时
+//     （旧包/未解压）兜底从 APK 的 lib/<abi>/ 条目解压到
+//     lib-dynload（Chaquopy 本身也是数据目录加载扩展模块）；
 //   - assets/python/stdlib.zip 纯 Python 标准库，首个 PY 调用时
 //     解压到 <数据目录>/python-runtime/3.11.17-0/lib/python3.11
 //     （版本目录 + 完成标记，升级换目录、旧版清理）。
@@ -309,6 +316,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -408,9 +416,12 @@ func pyAndroidInit() error {
 		return err
 	}
 	stdlibDir := filepath.Join(home, "lib", "python3.11")
-	pythonPath := stdlibDir
+	// 扩展模块以 lib 前缀名解压在 nativeLibraryDir，Python
+	// import 按原名（_ssl.cpython-311.so）找文件：先在标准库
+	// lib-dynload 建去前缀符号链接（找不到则从 APK 兜底解压）。
+	dynloadDir := pyAndroidLinkDynload(home, nativeLibDir)
+	pythonPath := stdlibDir + ":" + dynloadDir
 	if nativeLibDir != "" {
-		// 扩展模块 .so 在 nativeLibraryDir，靠 PYTHONPATH 导入。
 		pythonPath += ":" + nativeLibDir
 	}
 	homeDir := filepath.Join(home, "home")
@@ -434,6 +445,94 @@ func pyAndroidInit() error {
 		return pyAndroidInitErr
 	}
 	return nil
+}
+
+// pyAndroidLinkDynload 让扩展模块能被 import 找到，返回
+// lib-dynload 目录。打包时扩展模块加了 lib 前缀才会被安装器
+// 解压到 nativeLibraryDir（见文件头注释），这里在标准库
+// lib-dynload 里建去前缀符号链接指向它们；nativeLibraryDir
+// 里一个扩展都没有时（旧包原名打包未解压、或 extractNativeLibs
+// 被关），从 APK 的 lib/<abi>/ 条目把扩展解压成真文件兜底。
+// 失败不致命：引导 import ssl 时会报具体模块名。
+func pyAndroidLinkDynload(home, nativeLibDir string) string {
+	dynloadDir := filepath.Join(home, "lib", "python3.11", "lib-dynload")
+	_ = os.MkdirAll(dynloadDir, 0o700)
+	linked := 0
+	if nativeLibDir != "" {
+		if entries, err := os.ReadDir(nativeLibDir); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() || !strings.HasSuffix(name, ".cpython-311.so") {
+					continue
+				}
+				linkName := strings.TrimPrefix(name, "lib")
+				if linkName == name || linkName == ".cpython-311.so" {
+					continue
+				}
+				target := filepath.Join(nativeLibDir, name)
+				link := filepath.Join(dynloadDir, linkName)
+				if current, err := os.Readlink(link); err == nil && current == target {
+					linked++
+					continue
+				}
+				_ = os.Remove(link)
+				if err := os.Symlink(target, link); err == nil {
+					linked++
+				}
+			}
+		}
+	}
+	if linked == 0 {
+		pyAndroidExtractDynloadFromAPK(dynloadDir)
+	}
+	return dynloadDir
+}
+
+func pyAndroidExtractDynloadFromAPK(dynloadDir string) {
+	abi := map[string]string{
+		"arm64": "arm64-v8a",
+		"arm":   "armeabi-v7a",
+		"amd64": "x86_64",
+	}[runtime.GOARCH]
+	if abi == "" {
+		return
+	}
+	prefix := "lib/" + abi + "/"
+	for _, apk := range pyAndroidAPKCandidates() {
+		archive, err := zip.OpenReader(apk)
+		if err != nil {
+			continue
+		}
+		extracted := 0
+		for _, file := range archive.File {
+			if !strings.HasPrefix(file.Name, prefix) ||
+				!strings.HasSuffix(file.Name, ".cpython-311.so") {
+				continue
+			}
+			name := strings.TrimPrefix(filepath.Base(file.Name), "lib")
+			if name == ".cpython-311.so" || strings.Contains(name, "/") {
+				continue
+			}
+			reader, err := file.Open()
+			if err != nil {
+				continue
+			}
+			raw, err := io.ReadAll(reader)
+			_ = reader.Close()
+			if err != nil {
+				continue
+			}
+			target := filepath.Join(dynloadDir, name)
+			_ = os.Remove(target)
+			if err := os.WriteFile(target, raw, 0o700); err == nil {
+				extracted++
+			}
+		}
+		_ = archive.Close()
+		if extracted > 0 {
+			return
+		}
+	}
 }
 
 // pyAndroidEnsureStdlib 把 APK assets 里的标准库 zip 解压到数据

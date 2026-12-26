@@ -328,7 +328,11 @@ class _SlotCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Material(
-      color: selected ? colors.secondaryContainer : colors.surfaceContainerHigh,
+      color: glassSurface(
+        context,
+        selected ? colors.secondaryContainer : colors.surfaceContainerHigh,
+        alpha: selected ? 0.8 : 0.6,
+      ),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onSelect,

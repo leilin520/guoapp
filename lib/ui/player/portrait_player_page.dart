@@ -441,6 +441,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     }
   }
 
+  Future<void> _openLines() => _sheet(
+    (_) => PlayLineSheet(session: _session),
+    fitContent: true,
+  );
+
   Future<void> _openSettings() => _sheet(
     (_) => PlaybackSettings(
       session: _session,
@@ -977,6 +982,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
+        if (session.hasPlaySources)
+          IconButton(
+            onPressed: () => unawaited(_openLines()),
+            icon: const Icon(Icons.swap_horiz_rounded),
+            color: Colors.white,
+            tooltip: tr('换源 · {0}', [session.playSourceLabel]),
+            style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          ),
         if (_canDownload && !session.local)
           IconButton(
             onPressed: _downloadCurrent,

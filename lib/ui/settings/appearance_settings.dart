@@ -544,7 +544,11 @@ class _Choice extends StatelessWidget {
         radius: AppRadius.item,
         child: Material(
           color: selected
-              ? colors.accentOn(colors.surfaceContainer)
+              ? glassSurface(
+                  context,
+                  colors.accentOn(colors.surfaceContainer),
+                  alpha: 0.7,
+                )
               : Colors.transparent,
           animationDuration: Duration.zero,
           shape: smoothShape(
@@ -845,7 +849,7 @@ class _DockPreview extends StatelessWidget {
       height: 116,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
+        color: glassSurface(context, colors.surfaceContainerLow, alpha: 0.7),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: colors.outlineVariant),
       ),
@@ -916,7 +920,7 @@ class _DockStylePreview extends StatelessWidget {
       height: 54,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
+        color: glassSurface(context, colors.surfaceContainerLow, alpha: 0.7),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: colors.outlineVariant),
       ),
@@ -967,9 +971,13 @@ class _MaterialButton extends StatelessWidget {
       child: FocusRing(
         radius: AppRadius.item,
         child: Material(
-          color: selected
-              ? colors.accentOn(colors.surfaceContainer)
-              : colors.surfaceContainerLow,
+          color: glassSurface(
+            context,
+            selected
+                ? colors.accentOn(colors.surfaceContainer)
+                : colors.surfaceContainerLow,
+            alpha: 0.65,
+          ),
           animationDuration: Duration.zero,
           shape: smoothShape(
             AppRadius.item,
@@ -1079,7 +1087,8 @@ class _HeaderPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final surface = theme.scaffoldBackgroundColor;
+    // 背景图开启时 scaffold 已透明，预览底色取不透明的 surface。
+    final surface = colors.surface;
     final dark = colors.brightness == Brightness.dark;
     final frosted = preferences.style == HeaderStyle.frostedGradient;
     final cards = [
@@ -1192,7 +1201,7 @@ class _HeaderPreview extends StatelessWidget {
       height: 124,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: surface,
+        color: glassSurface(context, surface, alpha: 0.7),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: colors.outlineVariant),
       ),

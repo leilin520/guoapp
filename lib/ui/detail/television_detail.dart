@@ -70,7 +70,7 @@ TextStyle _text(
   return (stops, colors);
 }
 
-enum _Row { actions, seasons, ranges, grid }
+enum _Row { actions, seasons, lines, ranges, grid }
 
 class TelevisionDetail extends StatefulWidget {
   const TelevisionDetail({
@@ -101,10 +101,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   final _focus = FocusNode();
   final _statusFocus = FocusNode(canRequestFocus: false, skipTraversal: true);
   final _seasonKeys = <GlobalKey>[];
+  final _lineKeys = <GlobalKey>[];
   final _rangeKeys = <GlobalKey>[];
   _Row _row = _Row.actions;
   int _action = 0;
   int? _season;
+  int? _line;
   int _range = 0;
   int _top = 0;
   int? _cell;
@@ -115,6 +117,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   DramaDetails get _details => widget.details;
   List<Episode> get _episodes => _details.episodes;
   bool get _seasoned => _details.seasons.length > 1;
+  bool get _lined => _details.lines.length > 1;
+  int get _lineIndex => _line ?? _details.lineIndex;
   bool get _ranged => _episodes.length > 40;
 
   int get _rangeSize {
@@ -146,6 +150,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   List<_Row> get _available => [
     _Row.actions,
     if (_seasoned) _Row.seasons,
+    if (_lined) _Row.lines,
     if (_ranged) _Row.ranges,
     if (_episodes.isNotEmpty) _Row.grid,
   ];
@@ -299,6 +304,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         _action = (_action + delta).clamp(0, _actionCount - 1);
       case _Row.seasons:
         _season = (_seasonIndex + delta).clamp(0, _details.seasons.length - 1);
+      case _Row.lines:
+        _line = (_lineIndex + delta).clamp(0, _details.lines.length - 1);
       case _Row.ranges:
         final range = (_range + delta).clamp(0, _rangeCount - 1);
         if (range != _range) {
@@ -333,6 +340,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         _actionItems[_action].$5();
       case _Row.seasons:
         widget.onSeason(_details.seasons[_seasonIndex]);
+      case _Row.lines:
+        _details.selectLine(_lineIndex);
+        _line = null;
       case _Row.ranges:
         _move(() => _enter(_Row.grid));
       case _Row.grid:
@@ -348,6 +358,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           _action = index;
         case _Row.seasons:
           _season = index;
+        case _Row.lines:
+          _line = index;
         case _Row.ranges:
           _range = index;
           _top = 0;
@@ -372,6 +384,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (!mounted) return;
     for (final key in [
       if (_seasoned) _key(_seasonKeys, _seasonIndex),
+      if (_lined) _key(_lineKeys, _lineIndex),
       if (_ranged) _key(_rangeKeys, _range),
     ]) {
       final target = key.currentContext;
@@ -504,6 +517,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       ),
       if (_seasoned)
         Padding(padding: const EdgeInsets.only(top: 26), child: _seasonTabs()),
+      if (_lined)
+        Padding(padding: const EdgeInsets.only(top: 14), child: _lineTabs()),
       if (_episodes.isEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(_inset, 24, _inset, 0),
@@ -858,6 +873,74 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _lineTabs() {
+    final focusedRow = _focused(_Row.lines);
+    return _tabStrip(
+      height: 36,
+      lead: _inset - 12,
+      spacing: 6,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Text(
+            tr('播放源'),
+            style: _text(15, 20, Colors.white.withValues(alpha: .6), FontWeight.w700),
+          ),
+        ),
+        for (final (index, line) in _details.lines.indexed)
+          Builder(
+            key: _key(_lineKeys, index),
+            builder: (context) {
+              final focused = focusedRow && _lineIndex == index;
+              final selected = _details.lineIndex == index;
+              final probe = _details.probeOf(line);
+              final failed = probe?.failed == true;
+              final color = focused
+                  ? _focusText
+                  : selected
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: failed ? .35 : .6);
+              final name = line.name.isEmpty
+                  ? tr('播放源 {0}', [index + 1])
+                  : line.name;
+              return _Surface(
+                focused: focused,
+                scale: 1.06,
+                color: Colors.transparent,
+                radius: 17,
+                height: 34,
+                padding: 14,
+                onTap: () => _tap(_Row.lines, index),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 3,
+                  children: [
+                    Text(
+                      probe == null ? name : '$name · ${probe.label}',
+                      style: _text(
+                        15,
+                        20,
+                        color,
+                        selected ? FontWeight.w700 : FontWeight.w400,
+                      ),
+                    ),
+                    Container(
+                      width: 16,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: selected ? _accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
     );
   }
 

@@ -1,36 +1,14 @@
-import 'models.dart';
-
-enum PlaybackRecoveryAction { alternative, refresh, stop }
-
-class PlaybackRecovery {
-  static const maxAttempts = 3;
-  int _attempts = 0;
-  bool _refreshed = false;
-
-  void reset() {
-    _attempts = 0;
-    _refreshed = false;
-  }
-
-  PlaybackRecoveryAction next(PlaybackPlan plan) {
-    if (_attempts >= maxAttempts) {
-      return PlaybackRecoveryAction.stop;
-    }
-    if (plan.hasAlternative) {
-      _attempts++;
-      return PlaybackRecoveryAction.alternative;
-    }
-    if (!_refreshed) {
-      _attempts++;
-      _refreshed = true;
-      return PlaybackRecoveryAction.refresh;
-    }
-    return PlaybackRecoveryAction.stop;
-  }
-}
+/// 自动/手动换源时 play() 的恢复方式：
+/// alternative = 同一集的下一条线路（variants），
+/// line = 切到另一条播放源（分集列表随之换），
+/// refresh = 重新解析当前集（第二轮从头重试），stop = 报错。
+enum PlaybackRecoveryAction { alternative, refresh, stop, line }
 
 class PlaybackHealth {
   static const stallTimeout = Duration(seconds: 20);
+
+  /// 起播后约 6 秒还没有进度，判定这条播放源播不了，自动换源。
+  static const startupTimeout = Duration(seconds: 6);
   Duration? _position;
   DateTime? _lastProgress;
 

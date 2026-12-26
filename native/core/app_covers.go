@@ -808,6 +808,9 @@ func nativeDecodeCoverWith(data []byte, decrypts []CoverDecrypt) []byte {
 			return image
 		}
 	}
+	if image, ok := nativeDecodeKnownFamilyAESCover(data); ok {
+		return image
+	}
 	if image, ok := nativeDecodeSingleByteXORCover(data); ok {
 		return image
 	}
@@ -815,6 +818,25 @@ func nativeDecodeCoverWith(data []byte, decrypts []CoverDecrypt) []byte {
 		return image
 	}
 	return data
+}
+
+// nativeDecodeKnownFamilyAESCover 试解已知加密封面家族（沉浸式短剧 /
+// 51吃瓜等同后端站点）：封面是 AES-128-CBC 整包密文，key/IV 为
+// ASCII 串 f5d965df75336270 / 97b60394abc2fbe1（下面是其 hex 编码）。
+// 这类 JS 源不声明 coverDecrypt（转换源也过不了模块门禁声明），
+// 映果插件版内置同一兜底试解；解密结果须通过图片魔数校验才接受，
+// 普通图片与其它密文不会误伤。51cg 的新封面不在其静态图库
+// （IMG_BASE 指纹镜像）里时会回落原站密文地址，靠这里出图。
+func nativeDecodeKnownFamilyAESCover(data []byte) ([]byte, bool) {
+	if len(data) == 0 || len(data)%aes.BlockSize != 0 {
+		return nil, false
+	}
+	rule := &CoverDecrypt{
+		Type: "aes-cbc",
+		Key:  "66356439363564663735333336323730",
+		IV:   "39376236303339346162633266626531",
+	}
+	return nativeDecodeDeclaredCover(data, rule)
 }
 
 // nativeDecodeAutoTextXORCover handles modules that return XOR-obfuscated

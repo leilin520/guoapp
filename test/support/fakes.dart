@@ -150,8 +150,8 @@ Future<LocalStore> restartStore(LocalStore store) async {
 }
 
 class FakeRepository extends AppRepository {
+  // 源本身的分类（核心不再合成「全部」打头）。
   List<CatalogCategory> categoryList = const [
-    CatalogCategory.all,
     CatalogCategory('short_play', '真人剧'),
   ];
   List<Drama> recommended = [

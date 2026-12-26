@@ -525,8 +525,8 @@ if options.platform == 'android':
                          # OpenSSL 依赖、常用扩展模块与标准库缺一不可，
                          # 缺了真机 dlopen/import 才报错，CI 先拦。
                          'libpython3.11.so', 'libssl_python.so', 'libcrypto_python.so',
-                         'libsqlite3_python.so', '_ssl.cpython-311.so',
-                         '_hashlib.cpython-311.so', '_socket.cpython-311.so']]
+                         'libsqlite3_python.so', 'lib_ssl.cpython-311.so',
+                         'lib_hashlib.cpython-311.so', 'lib_socket.cpython-311.so']]
             required.append('assets/python/stdlib.zip')
             missing = set(required) - names
             if missing:

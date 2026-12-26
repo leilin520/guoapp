@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
+import '../widgets/background_scope.dart';
 
 abstract final class Motion {
   static const short = Duration(milliseconds: 150);
@@ -45,8 +46,11 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     final reduced = Motion.reduced(context);
+    // PageBackdrop 给新页补不透底（背景图开启时 scaffold 透明，
+    // 否则转场期间前页透出残影、结束时又突然消失）。
+    final page = PageBackdrop(child: child);
     Widget transition() {
-      if (reduced) return child;
+      if (reduced) return page;
       final enter = CurvedAnimation(
         parent: animation,
         curve: Motion.enter,
@@ -56,7 +60,7 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
         opacity: enter,
         child: ScaleTransition(
           scale: Tween(begin: 0.92, end: 1.0).animate(enter),
-          child: child,
+          child: page,
         ),
       );
     }
@@ -239,12 +243,35 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (Motion.reduced(context)) return child;
+    final page = PageBackdrop(child: child);
+    if (Motion.reduced(context)) return page;
     return FadeTransition(
       opacity: CurvedAnimation(parent: animation, curve: Motion.standard),
-      child: child,
+      child: page,
     );
   }
+}
+
+/// iOS/macOS 滑动转场同样先给新页垫不透底再滑动，
+/// 否则透明 scaffold 让前页透过新页残影、转场结束闪一下消失。
+class _CupertinoPageTransitionsBuilder
+    extends CupertinoPageTransitionsBuilder {
+  const _CupertinoPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => super.buildTransitions(
+    route,
+    context,
+    animation,
+    secondaryAnimation,
+    PageBackdrop(child: child),
+  );
 }
 
 PageTransitionsTheme pageTransitions({required bool television}) {
@@ -265,8 +292,8 @@ PageTransitionsTheme pageTransitions({required bool television}) {
   return const PageTransitionsTheme(
     builders: {
       TargetPlatform.android: scale,
-      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-      TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+      TargetPlatform.iOS: _CupertinoPageTransitionsBuilder(),
+      TargetPlatform.macOS: _CupertinoPageTransitionsBuilder(),
       TargetPlatform.windows: scale,
       TargetPlatform.linux: scale,
       TargetPlatform.fuchsia: scale,
@@ -277,17 +304,22 @@ PageTransitionsTheme pageTransitions({required bool television}) {
 Route<T> fadeRoute<T>(WidgetBuilder builder, {RouteSettings? settings}) =>
     PageRouteBuilder<T>(
       settings: settings,
+      // opaque 与 MaterialPageRoute 一致：转场结束前页被遮蔽，
+      // 配合 PageBackdrop 不透底，前页不在转场中透出、结束不闪。
+      opaque: true,
       transitionDuration: Motion.medium,
       reverseTransitionDuration: Motion.short,
       pageBuilder: (context, _, _) => builder(context),
-      transitionsBuilder: (context, animation, _, child) =>
-          Motion.reduced(context)
-          ? child
-          : FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: Motion.standard,
-              ),
-              child: child,
-            ),
+      transitionsBuilder: (context, animation, _, child) {
+        final page = PageBackdrop(child: child);
+        return Motion.reduced(context)
+            ? page
+            : FadeTransition(
+                opacity: CurvedAnimation(
+                  parent: animation,
+                  curve: Motion.standard,
+                ),
+                child: page,
+              );
+      },
     );

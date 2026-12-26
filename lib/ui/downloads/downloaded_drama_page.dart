@@ -25,6 +25,7 @@ import '../player/playback_page.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import 'download_actions.dart';
@@ -1207,15 +1208,12 @@ class _EpisodeCard extends StatelessWidget {
       excludeSemantics: true,
       child: FocusRing(
         radius: 14,
-        child: Material(
-          color: colors.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: selected == true
-                ? BorderSide(color: colors.primary, width: 2)
-                : BorderSide.none,
-          ),
-          clipBehavior: Clip.antiAlias,
+        child: GlassCard(
+          radius: 14,
+          smooth: false,
+          side: selected == true
+              ? BorderSide(color: colors.primary, width: 2)
+              : BorderSide.none,
           child: InkWell(
             onTap: onTap,
             onLongPress: onLongPress,

@@ -333,6 +333,9 @@ var pyCallMethods = map[string]bool{
 	"detailContent":    true,
 	"searchContent":    true,
 	"playerContent":    true,
+	// localProxy 由本机代理服务转调（module_py_localproxy.go），
+	// 不经生成的 JS。
+	"localProxy": true,
 }
 
 // pyFriendlyError 把 Python traceback 收成一行可读错误，保留
@@ -395,6 +398,12 @@ func pyHostCall(ctx context.Context, moduleID, requestJSON string) (string, erro
 	}
 	if len(result) == 0 {
 		result = json.RawMessage("null")
+	}
+	if request.Method == "playerContent" {
+		// localProxy 形态的播放地址（127.0.0.1:9978/proxy?do=py
+		// 等）改写到本机代理服务，播放器请求时转调源的
+		// localProxy 解密/改写（module_py_localproxy.go）。
+		result = rewritePyLocalProxyPlayerResult(moduleID, code, request.Extend, result)
 	}
 	return string(result), nil
 }
@@ -574,10 +583,11 @@ module.exports = {
     drama.desc = drama.intro;
 
     const flags = text(item.vod_play_from).split("$$$");
-    const lines = text(item.vod_play_url).split("$$$");
-    const chapters = [];
-    lines.forEach((line, lineIndex) => {
+    const rawLines = text(item.vod_play_url).split("$$$");
+    const playLines = [];
+    rawLines.forEach((line, lineIndex) => {
       const flag = text(flags[lineIndex]) || ("线路" + (lineIndex + 1));
+      const chapters = [];
       line.split("#").forEach((episode) => {
         const cut = episode.lastIndexOf("$");
         if (cut < 0) return;
@@ -587,13 +597,19 @@ module.exports = {
         chapters.push({
           id: host.chapterId(drama.sourceId, chapterKey(flag, episodeId)),
           source: host.source,
-          title: lines.length > 1 ? flag + " · " + title : title,
+          title: title,
           currentEpisode: chapters.length + 1,
           pageUrl: /^https?:\/\//.test(episodeId) ? episodeId : "",
         });
       });
+      if (chapters.length > 0) playLines.push({ name: flag, chapters: chapters });
     });
-    return { drama: drama, chapters: chapters };
+    const detail = {
+      drama: drama,
+      chapters: playLines.length > 0 ? playLines[0].chapters : [],
+    };
+    if (playLines.length > 1) detail.lines = playLines;
+    return detail;
   },
 
   resolveMedia(task) {
@@ -610,7 +626,20 @@ module.exports = {
     }
     const result = pyCall("playerContent", [flag, episodeId, []]);
     let url = result.url;
-    if (Array.isArray(url)) url = url.length > 1 ? url[1] : url[0];
+    const variants = [];
+    if (Array.isArray(url)) {
+      // TVBox 形态：[名称, 地址, 名称, 地址...] 或 [地址...]
+      const urls = [];
+      url.forEach((entry, index) => {
+        if (/^https?:\/\//i.test(text(entry))) {
+          const label = index > 0 && !/^https?:\/\//i.test(text(url[index - 1]))
+            ? text(url[index - 1]) : "";
+          urls.push({ name: label, url: text(entry) });
+        }
+      });
+      url = urls.length > 0 ? urls[0].url : "";
+      urls.slice(1, 4).forEach((item) => variants.push(item));
+    }
     url = text(url);
     const direct = /\.(m3u8|mp4|mkv|flv|ts|mov)(\?|#|$)/i.test(url);
     if (!url || ((result.parse === 1 || result.jx === 1) && !direct)) {
@@ -630,7 +659,9 @@ module.exports = {
     };
     const referer = pick(["referer", "referrer"]);
     return {
+      name: flag,
       url: url,
+      variants: variants,
       referer: referer,
       credentials: {
         referer: referer,

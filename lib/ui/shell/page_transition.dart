@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../page_animation.dart';
+import '../widgets/background_scope.dart';
 
 // Adapted from LimbusCalc's lib/shell/page_transition.dart (GPL-3.0).
 
@@ -59,6 +60,7 @@ class AnimatedPageStack extends StatefulWidget {
     this.keepAlive = true,
     this.fullWidthSlide = false,
     this.fadeLeadingEdge = false,
+    this.pageBackdrop = true,
   });
 
   final int index;
@@ -68,6 +70,11 @@ class AnimatedPageStack extends StatefulWidget {
   final bool keepAlive;
   final bool fullWidthSlide;
   final bool fadeLeadingEdge;
+
+  /// 每页垫不透底（PageBackdrop）：背景图开启时页面透明，
+  /// 滑动切换时滑出页会透过滑入页残影。子页本身是路由时
+  /// （外壳标签页）路由转场已垫底，关掉避免叠两层。
+  final bool pageBackdrop;
 
   @override
   State<AnimatedPageStack> createState() => _AnimatedPageStackState();
@@ -178,12 +185,14 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
                 mode: widget.animation,
                 direction: _direction,
                 distance: widget.keepAlive ? PageMotion.entranceDistance : 12,
-                child:
-                    widget.keepAlive ||
-                        i == widget.index ||
-                        i == _outgoing?.index
-                    ? child
-                    : const SizedBox.shrink(),
+                child: switch (i) {
+                  _ when !widget.keepAlive &&
+                          i != widget.index &&
+                          i != _outgoing?.index =>
+                    const SizedBox.shrink(),
+                  _ when widget.pageBackdrop => PageBackdrop(child: child),
+                  _ => child,
+                },
               ),
             ),
           if (widget.fadeLeadingEdge && _outgoing != null)
@@ -195,10 +204,14 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
+                    // 背景图开启时 scaffold 底色透明，用 surface
+                    // 才能遮住滑出页的左缘残影（与 PageBackdrop 底色一致）。
                     gradient: LinearGradient(
                       colors: [
-                        Theme.of(context).scaffoldBackgroundColor,
-                        Theme.of(context).scaffoldBackgroundColor.withAlpha(0),
+                        Theme.of(context).colorScheme.surface,
+                        Theme.of(
+                          context,
+                        ).colorScheme.surface.withAlpha(0),
                       ],
                     ),
                   ),

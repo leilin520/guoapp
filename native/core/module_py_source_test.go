@@ -117,7 +117,8 @@ func TestPythonSourceNameFallback(t *testing.T) {
 	}
 }
 
-// 未接线 host.pyCall 时（当前状态），模块可加载但入口报明确错误。
+// host.pyCall 已接线：有 Python 运行时时入口真跑；没有时
+// 报明确的运行时错误而不是静默空结果。
 func TestPythonModulePlaceholderError(t *testing.T) {
 	manifest, code, ok, err := convertPythonSource([]byte(pyTestSource))
 	if !ok || err != nil {
@@ -128,13 +129,15 @@ func TestPythonModulePlaceholderError(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := module.provider(&moduleTestHost{state: map[string][]byte{}})
-	if _, err := p.Categories(context.Background(), false); err == nil ||
-		!strings.Contains(err.Error(), "PY 运行时未内置") {
-		t.Fatalf("categories err = %v", err)
+	categories, err := p.Categories(context.Background(), false)
+	if _, lookErr := exec.LookPath("python3"); lookErr == nil {
+		if err != nil || len(categories) != 1 || categories[0].Name != "电影" {
+			t.Fatalf("categories = %v err = %v", categories, err)
+		}
+		return
 	}
-	if _, _, err := p.Detail(context.Background(), "1"); err == nil ||
-		!strings.Contains(err.Error(), "PY 运行时未内置") {
-		t.Fatalf("detail err = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Python") {
+		t.Fatalf("categories err = %v", err)
 	}
 }
 
@@ -221,13 +224,21 @@ func TestPythonModuleJSMapping(t *testing.T) {
 	}
 	detail := call("detail", "42").Export().(map[string]any)
 	chapters := detail["chapters"].([]any)
-	if len(chapters) != 3 || chapters[0].(map[string]any)["title"] != "线路A · 第1集" {
+	if len(chapters) != 2 || chapters[0].(map[string]any)["title"] != "第1集" {
 		t.Fatalf("detail chapters = %v", chapters)
+	}
+	lines := detail["lines"].([]any)
+	if len(lines) != 2 ||
+		lines[0].(map[string]any)["name"] != "线路A" ||
+		lines[1].(map[string]any)["name"] != "线路B" ||
+		len(lines[1].(map[string]any)["chapters"].([]any)) != 1 {
+		t.Fatalf("detail lines = %v", lines)
 	}
 	media := call("resolveMedia", map[string]any{
 		"chapter": map[string]any{"id": chapters[1].(map[string]any)["id"]},
 	}).Export().(map[string]any)
 	if media["url"] != "https://cdn.example.net/ep2.m3u8" ||
+		media["name"] != "线路A" ||
 		media["referer"] != "https://www.example.net/" {
 		t.Fatalf("resolveMedia = %v", media)
 	}

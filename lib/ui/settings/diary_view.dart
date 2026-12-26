@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../diary_service.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import '../widgets/status_view.dart';
 
 final _failure = RegExp('err|fail|exception|异常|失败', caseSensitive: false);
@@ -108,15 +109,12 @@ class _DiaryViewState extends State<DiaryView> {
                   onFocusChange: (focused) =>
                       setState(() => _focused = focused),
                   onKeyEvent: (_, event) => _onKey(event),
-                  child: Material(
-                    color: colors.surfaceContainer,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      side: focusVisible(_focused)
-                          ? BorderSide(color: colors.onSurface, width: 2)
-                          : BorderSide.none,
-                    ),
-                    clipBehavior: Clip.antiAlias,
+                  child: GlassCard(
+                    radius: 20,
+                    smooth: false,
+                    side: focusVisible(_focused)
+                        ? BorderSide(color: colors.onSurface, width: 2)
+                        : BorderSide.none,
                     child: SelectionArea(
                       child: ListView.builder(
                         controller: _scroll,
