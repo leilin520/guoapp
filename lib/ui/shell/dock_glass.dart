@@ -90,6 +90,7 @@ class _DockGlassState extends State<DockGlass> {
     if (widget.material != DockMaterial.liquidGlass ||
         _base != null ||
         _loading ||
+        Platform.isAndroid ||
         !ui.ImageFilter.isShaderFilterSupported) {
       return;
     }
@@ -293,6 +294,7 @@ class _DockGlassState extends State<DockGlass> {
     final dark = colors.brightness == Brightness.dark;
     final active = TickerMode.valuesOf(context).enabled;
     final glass =
+        !Platform.isAndroid &&
         widget.material == DockMaterial.liquidGlass &&
         active &&
         !contrast &&

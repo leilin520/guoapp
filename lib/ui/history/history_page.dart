@@ -376,11 +376,13 @@ class _HistoryPageState extends State<HistoryPage> {
         ? FadeSwitcher(
             child: selection == null
                 ? PageHeader(
+                    height: 52,
                     key: const ValueKey(false),
                     title: tr('观看记录'),
                     actions: _browseActions(view, icons: false),
                   )
                 : PageHeader(
+                    height: 52,
                     key: const ValueKey(true),
                     title: tr('已选择 {0} 部', [selection.length]),
                     actions: [
@@ -393,7 +395,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final Widget body;
     if (frosted) {
       final topInset = MediaQuery.paddingOf(context).top;
-      final headerHeight = root ? PageHeader.phoneHeight : kToolbarHeight;
+      final headerHeight = root ? 52.0 : kToolbarHeight;
       final headerExtent = topInset + headerHeight;
       final headerChild = root
           ? titleHeader!

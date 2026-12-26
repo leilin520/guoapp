@@ -9,8 +9,10 @@ class PageHeader extends StatelessWidget {
     this.actions = const [],
     this.onTitleTap,
     this.titleTooltip,
+    this.height,
   });
   static const phoneHeight = 68.0;
+  final double? height;
   final String title;
   final List<Widget> actions;
 
@@ -24,9 +26,11 @@ class PageHeader extends StatelessWidget {
       horizontal: AppScope.formFactorOf(context) == FormFactor.phone ? 16 : 32,
     ),
     child: SizedBox(
-      height: AppScope.formFactorOf(context) == FormFactor.phone
-          ? phoneHeight
-          : 80,
+      height:
+          height ??
+          (AppScope.formFactorOf(context) == FormFactor.phone
+              ? phoneHeight
+              : 80),
       child: Row(
         children: [
           Expanded(

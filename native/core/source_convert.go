@@ -83,6 +83,12 @@ func convertSourcePackage(raw []byte, origin string) ([]byte, error) {
 // 模块，批量安装。origin 是本地文件路径或下载地址，仅用于名称
 // 提取与裸 CMS 接口识别。
 func convertSourcePackages(raw []byte, origin string) ([][]byte, error) {
+	return convertSourcePackagesNamed(raw, origin, "")
+}
+
+// convertSourcePackagesNamed 同 convertSourcePackages，manualName 非空时
+// 作为手动添加 CMS 源的名称（覆盖接口域名兜底名）。
+func convertSourcePackagesNamed(raw []byte, origin, manualName string) ([][]byte, error) {
 	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 	if text == "" {
 		return nil, errors.New("文件为空，无法转换安装")
@@ -115,11 +121,16 @@ func convertSourcePackages(raw []byte, origin string) ([][]byte, error) {
 		}
 	}
 	if converted, err := convertBareCMSText(text); err == nil {
+		if manualName != "" && len(converted) == 1 {
+			if pkg, err := buildCMSModule(manualName, text, "手动添加的 CMS 源。", nil, nil); err == nil {
+				return [][]byte{pkg}, nil
+			}
+		}
 		return converted, nil
 	}
 	if strings.HasPrefix(text, "<") {
 		if isHTTPOrigin(origin) {
-			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule(manualName, origin, "由 CMS 接口地址转换安装。", nil, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -783,14 +794,14 @@ func convertJSONSource(text, origin string) ([][]byte, error) {
 			return [][]byte{pkg}, nil
 		}
 		if _, hasList := value["list"]; hasList && isHTTPOrigin(origin) {
-			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule(manualName, origin, "由 CMS 接口地址转换安装。", nil, nil)
 			if err != nil {
 				return nil, err
 			}
 			return [][]byte{pkg}, nil
 		}
 		if _, hasClass := value["class"]; hasClass && isHTTPOrigin(origin) {
-			pkg, err := buildCMSModule("", origin, "由 CMS 接口地址转换安装。", nil, nil)
+			pkg, err := buildCMSModule(manualName, origin, "由 CMS 接口地址转换安装。", nil, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -1945,6 +1956,7 @@ function __dramaFromVod(vod, baseURL) {
   var sourceId = __str(vod.vod_id !== undefined ? vod.vod_id : (vod.id !== undefined ? vod.id : vod.url));
   var title = __trim(vod.vod_name || vod.name || vod.title || "未命名");
   var cover = __absURL(baseURL || __config.baseURL || "", __str(vod.vod_pic || vod.pic || vod.cover || vod.img || vod.image || ""));
+  if (cover) __ensureHost(cover);
   var desc = __stripHTML(vod.vod_content || vod.desc || vod.intro || "");
   var extras = [];
   if (vod.vod_director) extras.push("导演：" + __stripHTML(vod.vod_director));
@@ -1990,7 +2002,12 @@ function __pageResult(result, page, baseURL) {
     .filter(function (drama) { return drama.sourceId !== ""; });
   var pageCount = __isObject(result) ? Number(result.pagecount || result.pageCount || result.totalPage || 0) : 0;
   var hasMore = pageCount > 0 ? page < pageCount : items.length >= 20;
-  var warning = __isObject(result) ? __str(result.warning || result.msg || "") : "";
+  var warning = __isObject(result) ? __str(result.warning || "") : "";
+  if (!warning && __isObject(result) && result.msg) {
+    var msg = __str(result.msg);
+    var code = Number(result.code);
+    if (code !== 1 && msg !== "数据列表" && msg !== "成功" && msg !== "success") warning = msg;
+  }
   var out = { items: items, hasMore: hasMore };
   if (warning && items.length) out.warning = warning;
   return out;
@@ -2041,6 +2058,11 @@ function __detailFromVod(vod, sourceId, baseURL) {
   if (vod.vod_id === undefined && vod.id === undefined) vod.vod_id = sourceId;
   var drama = __dramaFromVod(vod, baseURL);
   var lines = __parsePlayLines(vod);
+  lines.forEach(function (line) {
+    line.episodes.forEach(function (episode) {
+      if (/^https?:\/\//i.test(episode.id)) __ensureHost(episode.id);
+    });
+  });
   var chapters = [];
   if (lines.length) {
     var primary = lines[0];

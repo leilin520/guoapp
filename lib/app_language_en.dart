@@ -1431,4 +1431,9 @@ const englishTexts = <String, String>{
   '背景图设置失败：{0}': 'Could not set background: {0}',
   '可多选，多个源一起添加；支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装':
       'Select multiple files to add sources together; .zip modules, .js/.py sources and CMS JSON supported',
+  '手动添加 CMS 源': 'Add CMS source manually',
+  '填名称和采集接口地址（api.php/provide/vod/ 一类）':
+      'Enter a name and the CMS API URL (api.php/provide/vod/)',
+  '名称': 'Name',
+  '如：牛牛资源': 'e.g. My CMS',
 };

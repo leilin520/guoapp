@@ -414,6 +414,7 @@ class _FollowPageState extends State<FollowPage> {
     final titleHeader = FadeSwitcher(
       child: selection == null
           ? PageHeader(
+              height: 52,
               key: const ValueKey(false),
               title: tr('收藏'),
               actions: [
@@ -422,6 +423,7 @@ class _FollowPageState extends State<FollowPage> {
               ],
             )
           : PageHeader(
+              height: 52,
               key: const ValueKey(true),
               title: tr('已选择 {0} 部', [selection.length]),
               actions: [
@@ -433,7 +435,7 @@ class _FollowPageState extends State<FollowPage> {
     final Widget body;
     if (frosted) {
       final topInset = MediaQuery.paddingOf(context).top;
-      final headerExtent = topInset + PageHeader.phoneHeight;
+      final headerExtent = topInset + 52;
       body = SafeArea(
         top: false,
         bottom: false,

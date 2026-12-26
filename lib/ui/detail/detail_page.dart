@@ -624,16 +624,36 @@ class _DetailPageState extends State<DetailPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: 340,
-                width: double.infinity,
-                child: DramaCover(drama: drama, radius: 0),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Transform.translate(
-                offset: const Offset(0, -24),
-                child: Container(
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    height: 340,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        DramaCover(drama: drama, radius: 0),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.55, 1],
+                              colors: [
+                                Colors.transparent,
+                                colors.surface.withValues(alpha: 0.55),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 316),
+                    child: Container(
                   margin: EdgeInsets.fromLTRB(12 + left, 0, 12 + right, 0),
                   padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
                   decoration: BoxDecoration(
@@ -688,7 +708,9 @@ class _DetailPageState extends State<DetailPage> {
                       ),
                     ],
                   ),
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
             if (details.seasons.isNotEmpty)

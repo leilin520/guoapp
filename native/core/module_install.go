@@ -130,7 +130,7 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 	return items, nil
 }
 
-func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool) (nativeModuleInfo, error) {
+func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool, names ...string) (nativeModuleInfo, error) {
 	if indexed == hongguoID && bundled {
 		// 内置红果是原生 provider，重新加入只需清停用标记
 		// 并重新注册，token 用固定哨兵值。
@@ -162,7 +162,11 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		if address != "" {
 			origin = address
 		}
-		converted, convertErr := convertSourcePackages(raw, origin)
+		manualName := ""
+		if len(names) > 0 {
+			manualName = names[0]
+		}
+		converted, convertErr := convertSourcePackagesNamed(raw, origin, manualName)
 		if convertErr != nil {
 			return nativeModuleInfo{}, convertErr
 		}

@@ -299,6 +299,19 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  Future<void> _installManualCMS() async {
+    final input = await showDialog<({String name, String api})>(
+      context: context,
+      builder: (_) => const _ManualCMSDialog(),
+    );
+    if (input == null || input.api.isEmpty) return;
+    await _run(
+      () async => _install(
+        await _repository.prepareModule(url: input.api, name: input.name),
+      ),
+    );
+  }
+
   Future<void> _installLan() async {
     final payload = await showLanTransferDialog(context);
     if (payload == null || !mounted) return;
@@ -629,6 +642,16 @@ class _ModulesPageState extends State<ModulesPage>
             subtitle: tr('模块包、.js 源、CMS 接口或订阅地址，转换后安装'),
             enabled: enabled,
             onTap: enabled ? _installAddress : null,
+          ),
+        ],
+      ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            title: tr('手动添加 CMS 源'),
+            subtitle: tr('填名称和采集接口地址（api.php/provide/vod/ 一类）'),
+            enabled: enabled,
+            onTap: enabled ? _installManualCMS : null,
           ),
         ],
       ),
@@ -1656,6 +1679,72 @@ class _AddressDialogState extends State<_AddressDialog> {
         hintText: 'https://…/module.zip、source.js 或 CMS 接口',
       ),
       onSubmitted: (_) => _submit(),
+    ),
+    actions: [
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: FilledButton(onPressed: _submit, child: Text(tr('下一步'))),
+      ),
+    ],
+  );
+}
+
+class _ManualCMSDialog extends StatefulWidget {
+  const _ManualCMSDialog();
+
+  @override
+  State<_ManualCMSDialog> createState() => _ManualCMSDialogState();
+}
+
+class _ManualCMSDialogState extends State<_ManualCMSDialog> {
+  final _name = TextEditingController();
+  final _api = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _api.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final api = _api.text.trim();
+    if (api.isEmpty) return;
+    Navigator.pop(context, (name: _name.text.trim(), api: api));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('手动添加 CMS 源')),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 12,
+      children: [
+        FormTextField(
+          controller: _name,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: tr('名称'),
+            hintText: tr('如：牛牛资源'),
+          ),
+        ),
+        FormTextField(
+          controller: _api,
+          url: true,
+          decoration: const InputDecoration(
+            labelText: 'CMS 接口地址',
+            hintText: 'https://…/api.php/provide/vod/',
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
+      ],
     ),
     actions: [
       FocusRing(

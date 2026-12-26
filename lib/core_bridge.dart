@@ -286,6 +286,7 @@ abstract class AppRepository {
     String url = '',
     String indexed = '',
     bool bundled = false,
+    String name = '',
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
   Future<String> installModule(String token) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
@@ -1213,6 +1214,7 @@ class NativeRepository extends AppRepository {
     String url = '',
     String indexed = '',
     bool bundled = false,
+    String name = '',
   }) async {
     _adminPermission();
     return SourceModule.fromJson(
@@ -1222,6 +1224,7 @@ class NativeRepository extends AppRepository {
         'url': url,
         'source': indexed,
         'bundled': bundled,
+        'name': name,
       }),
     );
   }

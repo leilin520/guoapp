@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -43,7 +44,10 @@ class _FrostedPageHeaderState extends State<FrostedPageHeader> {
   }
 
   void _ensureShaderLoaded() {
-    if (_pass != null || _loading || !ui.ImageFilter.isShaderFilterSupported) {
+    if (_pass != null ||
+        _loading ||
+        Platform.isAndroid ||
+        !ui.ImageFilter.isShaderFilterSupported) {
       return;
     }
     _loading = true;
