@@ -11,8 +11,8 @@ Pod::Spec.new do |spec|
   spec.public_header_files = 'Sources/*.h'
   spec.vendored_frameworks = 'DuanjuCore.xcframework'
   spec.static_framework = true
-  spec.frameworks = 'Foundation', 'CoreFoundation', 'Security'
-  spec.libraries = 'resolv'
+  spec.frameworks = 'Foundation', 'CoreFoundation', 'Security', 'SystemConfiguration'
+  spec.libraries = 'resolv', 'iconv'
   spec.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   spec.user_target_xcconfig = {
     'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_DuanjuRequest -Wl,-u,_DuanjuFree -Wl,-export_dynamic',

@@ -210,21 +210,35 @@ def build_core(simulator=False, bundles=()):
         headers = directory / 'Headers'
         headers.mkdir(parents=True, exist_ok=True)
         output = directory / 'libDuanjuCore.a'
-        flags = shlex.join(['-isysroot', sdk_path, '-target', triple])
+        # 编译参数与链接参数必须分开：链接输入（.a/-l/-framework）
+        # 塞进 CGO_CFLAGS 会在编译 runtime/cgo 时触发 clang
+        # -Werror=unused-command-line-argument（1.0.5 CI 实测）。
+        cflags = shlex.join(['-isysroot', sdk_path, '-target', triple])
+        ldflags = cflags
         tag_args = []
-        if lvguo_library is not None and sdk == 'iphoneos':
-            flags += ' ' + shlex.join([str(lvguo_library), '-liconv', '-lresolv',
-                                        '-framework', 'Security',
-                                        '-framework', 'SystemConfiguration',
-                                        '-framework', 'CoreFoundation'])
+        link_lvguo = lvguo_library is not None and sdk == 'iphoneos'
+        if link_lvguo:
+            ldflags += ' ' + shlex.join([str(lvguo_library), '-liconv', '-lresolv',
+                                         '-framework', 'Security',
+                                         '-framework', 'SystemConfiguration',
+                                         '-framework', 'CoreFoundation'])
             tag_args = ['-tags', 'lvguo']
         build_env = environment | {
             'GOOS': 'ios', 'GOARCH': architecture, 'CC': compiler,
-            'CGO_CFLAGS': flags, 'CGO_LDFLAGS': flags,
+            'CGO_CFLAGS': cflags, 'CGO_LDFLAGS': ldflags,
         }
         run([go, 'build', '-trimpath', '-buildmode=c-archive', *tag_args,
              *app.go_arguments, '-o', str(output), './bridge'],
             cwd=root / 'native', env=build_env)
+        if link_lvguo:
+            # c-archive 不会把外部静态库并入产物，最终 App 链接会
+            # 缺 lvguo 符号；用 libtool 把 lvguo-core 合并进核心库。
+            # iconv/resolv/Security/SystemConfiguration 由
+            # DuanjuCore.podspec 声明给最终链接。
+            merged = directory / 'libDuanjuCore-merged.a'
+            run(['xcrun', '--sdk', sdk, 'libtool', '-static', '-o', str(merged),
+                 str(output), str(lvguo_library)])
+            merged.replace(output)
         shutil.copy2(output.with_suffix('.h'), headers / 'DuanjuCore.h')
         libraries.append((sdk, output, headers))
     arguments = ['xcodebuild', '-create-xcframework']
