@@ -11,7 +11,9 @@ import (
 )
 
 func init() {
-	if runtime.GOOS == "android" {
+	// Mobile only: keep the Go heap bounded so the resident footprint stays
+	// small in the background (iOS jetsam pressure affects other apps too).
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		debug.SetGCPercent(150)
 		debug.SetMemoryLimit(96 << 20)
 		if cores := runtime.NumCPU(); cores > 4 {

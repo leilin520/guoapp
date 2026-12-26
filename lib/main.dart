@@ -28,7 +28,9 @@ import 'windows_data_migration.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  // iOS 与其他应用共享内存压力，图片缓存上限收紧，进后台还会整体清空。
+  final imageCacheBytes = Platform.isIOS ? 64 << 20 : 128 << 20;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = imageCacheBytes;
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
       onExitRequested: () async {
@@ -124,6 +126,7 @@ class _AppBootstrapState extends State<AppBootstrap>
   final repository = NativeRepository();
   LocalStore? store;
   Object? error;
+  bool _backgroundTrimmed = false;
   late AppDevice device = widget.device;
 
   @override
@@ -140,16 +143,42 @@ class _AppBootstrapState extends State<AppBootstrap>
     super.dispose();
   }
 
+  // 进后台或收到内存压力时释放可重建的缓存，降低常驻内存，
+  // 避免系统因内存压力回收本应用或其他应用。播放中的缓冲不在这里动：
+  // 非后台播放时播放会话自己暂停并缩小缓冲，后台播放/画中画继续播。
+  void _trimMemory(String reason) {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    unawaited(repository.trimMemory().catchError((Object _) {}));
+    DiaryService.add('[App] 释放内存缓存：$reason');
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    _trimMemory('内存压力');
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     DiaryService.add('[App] 生命周期：${state.name}');
     if (state == AppLifecycleState.resumed) {
+      _backgroundTrimmed = false;
       if (Platform.isAndroid) {
         unawaited(_refreshDevice());
       }
       if (Platform.isAndroid || Platform.isIOS) {
         unawaited(repository.resetNetwork().catchError((Object _) {}));
       }
+    }
+    final backgrounded =
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused;
+    if ((Platform.isIOS || Platform.isAndroid) &&
+        backgrounded &&
+        !_backgroundTrimmed) {
+      _backgroundTrimmed = true;
+      _trimMemory('进入后台');
     }
     if (!Platform.isIOS) return;
     if (state == AppLifecycleState.paused ||

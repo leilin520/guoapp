@@ -200,6 +200,9 @@ class CoverAsset {
 abstract class AppRepository {
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
+
+  /// 释放可重建的内存缓存（进后台/内存压力时调用），不影响磁盘缓存与下载。
+  Future<void> trimMemory() async {}
   Future<void> recordVideoDiagnostic(
     String message, {
     String source = '',
@@ -759,6 +762,13 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<void> trimMemory() async {
+    _memoryCovers.clear();
+    if (!_initialized) return;
+    await _call({'action': 'trimMemory'});
+  }
+
+  @override
   Future<List<String>> deleteAllData() async {
     if (access != null && !access!.profile.admin) {
       throw AppFailure(tr('仅管理员可删除全部数据'));
@@ -991,6 +1001,7 @@ class NativeRepository extends AppRepository {
     'cancelRead',
     'updateSystemProxy',
     'resetNetwork',
+    'trimMemory',
     'recordVideoDiagnostic',
     'setIncognito',
   };

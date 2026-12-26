@@ -25,6 +25,18 @@ import MediaPlayer
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     ZgjEnsureCoreLinked()
+    // 后台/内存压力时释放可重建缓存，缩小常驻内存，避免系统回收其他应用。
+    // Flutter 图片缓存与 Go 核心缓存由 Dart 侧生命周期处理，这里只清 URLCache。
+    for name in [
+      UIApplication.didEnterBackgroundNotification,
+      UIApplication.didReceiveMemoryWarningNotification,
+    ] {
+      NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main
+      ) { _ in
+        URLCache.shared.removeAllCachedResponses()
+      }
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -254,9 +266,17 @@ final class MediaControls {
   private func clear() {
     for (command, token) in targets { command.removeTarget(token) }
     targets.removeAll()
+    let wasPlaying = playing
     playing = false
     resumeAfterInterruption = false
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
+    // 不再需要后台音频时停用会话，让系统能正常挂起本应用；
+    // 正在播放（如画中画）时不动，避免打断声音。audio 后台模式只服务
+    // 用户开启的后台播放，Info.plist 里也只有这一个后台模式。
+    if !wasPlaying {
+      try? AVAudioSession.sharedInstance().setActive(
+        false, options: .notifyOthersOnDeactivation)
+    }
   }
 }

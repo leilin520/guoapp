@@ -2564,6 +2564,18 @@ class PlaybackSession extends ChangeNotifier {
     if (!visible && _backgroundPlayback) {
       _diary('[Play] 应用不可见，后台继续播放');
     }
+    if (!visible && (!_backgroundPlayback || !_playIntent)) {
+      // 后台没有在播：缩小解复用缓冲并丢掉待机/预载，释放常驻内存；
+      // 回前台在下面恢复缓冲上限，进度与已打开的集不受影响。
+      unawaited(_limitCache(player, true));
+      _cancelStandbyIdle();
+      _dropStandby();
+      _dropQueuedNext();
+      _preloader.clear();
+    }
+    if (visible) {
+      unawaited(_limitCache(player, !_engaged));
+    }
     if (!Platform.isIOS) return;
     if (visible) {
       _dropStandby();

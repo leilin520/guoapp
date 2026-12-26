@@ -440,6 +440,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "resetNetwork":
 		engine.resetNetwork()
 		return true, nil
+	case "trimMemory":
+		engine.trimMemory()
+		return true, nil
 	case "resourceSettings":
 		return engine.resourceSettings(), nil
 	case "saveResourceSettings":

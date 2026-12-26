@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"time"
 )
 
@@ -62,6 +63,25 @@ func (engine *nativeEngine) resetNetwork() {
 		return
 	}
 	engine.downloader.resetNetwork()
+}
+
+// trimMemory releases rebuildable in-memory state when the app goes to the
+// background or receives memory pressure: in-memory covers, the search-text
+// cache and idle (including proxied) connections, then returns freed heap
+// pages to the OS so the resident footprint actually shrinks. Disk caches,
+// downloads and in-flight requests are untouched.
+func (engine *nativeEngine) trimMemory() {
+	if engine == nil {
+		return
+	}
+	if engine.covers != nil {
+		engine.covers.clearMemory()
+	}
+	engine.searchCacheMu.Lock()
+	clear(engine.searchCache)
+	engine.searchCacheMu.Unlock()
+	engine.resetNetwork()
+	debug.FreeOSMemory()
 }
 
 func (d *Downloader) resetNetwork() {

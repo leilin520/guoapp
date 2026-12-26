@@ -429,3 +429,45 @@ module.exports = {
 		}
 	})
 }
+
+func TestTrimMemoryClearsInMemoryCaches(t *testing.T) {
+	engine, err := newNativeEngine(t.TempDir(), t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.covers.mu.Lock()
+	engine.covers.memory["cover"] = nativeMemoryCover{data: []byte("x")}
+	engine.covers.memorySize = 1
+	engine.covers.mu.Unlock()
+	engine.searchCacheMu.Lock()
+	engine.searchCache = map[string]nativeSearchEntry{"drama": {text: "x"}}
+	engine.searchCacheMu.Unlock()
+
+	nativeState.Lock()
+	previousEngine := nativeState.engine
+	nativeState.engine = engine
+	nativeState.Unlock()
+	t.Cleanup(func() {
+		nativeState.Lock()
+		nativeState.engine = previousEngine
+		nativeState.Unlock()
+	})
+
+	data, err := nativeDispatch(nativeInput{Action: "trimMemory"})
+	if err != nil || data != true {
+		t.Fatalf("trimMemory = %v, %v", data, err)
+	}
+	engine.covers.mu.RLock()
+	memoryCount := len(engine.covers.memory)
+	memorySize := engine.covers.memorySize
+	engine.covers.mu.RUnlock()
+	if memoryCount != 0 || memorySize != 0 {
+		t.Fatalf("cover memory cache = %d entries, %d bytes", memoryCount, memorySize)
+	}
+	engine.searchCacheMu.RLock()
+	searchCount := len(engine.searchCache)
+	engine.searchCacheMu.RUnlock()
+	if searchCount != 0 {
+		t.Fatalf("search cache = %d entries", searchCount)
+	}
+}
