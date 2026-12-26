@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 from app_build import app, prepare_bundled_modules
+from build_lvguo import build_ios as build_lvguo_ios
 
 root = Path(__file__).resolve().parents[1]
 
@@ -198,6 +199,9 @@ def build_core(simulator=False, bundles=()):
             ('iphonesimulator', 'arm64', 'arm64-apple-ios15.5-simulator'),
             ('iphonesimulator', 'amd64', 'x86_64-apple-ios15.5-simulator'),
         ])
+    # 内置红果 lvguo-core 静态库（GPL-3.0，CI 拉取构建）；
+    # 模拟器切片不链接（红果取流仅真机），用 stub 兜底。
+    lvguo_library = build_lvguo_ios() if not simulator else None
     libraries = []
     for sdk, architecture, triple in slices:
         sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
@@ -207,12 +211,20 @@ def build_core(simulator=False, bundles=()):
         headers.mkdir(parents=True, exist_ok=True)
         output = directory / 'libDuanjuCore.a'
         flags = shlex.join(['-isysroot', sdk_path, '-target', triple])
+        tag_args = []
+        if lvguo_library is not None and sdk == 'iphoneos':
+            flags += ' ' + shlex.join([str(lvguo_library), '-liconv', '-lresolv',
+                                        '-framework', 'Security',
+                                        '-framework', 'SystemConfiguration',
+                                        '-framework', 'CoreFoundation'])
+            tag_args = ['-tags', 'lvguo']
         build_env = environment | {
             'GOOS': 'ios', 'GOARCH': architecture, 'CC': compiler,
             'CGO_CFLAGS': flags, 'CGO_LDFLAGS': flags,
         }
-        run([go, 'build', '-trimpath', '-buildmode=c-archive', *app.go_arguments,
-             '-o', str(output), './bridge'], cwd=root / 'native', env=build_env)
+        run([go, 'build', '-trimpath', '-buildmode=c-archive', *tag_args,
+             *app.go_arguments, '-o', str(output), './bridge'],
+            cwd=root / 'native', env=build_env)
         shutil.copy2(output.with_suffix('.h'), headers / 'DuanjuCore.h')
         libraries.append((sdk, output, headers))
     arguments = ['xcodebuild', '-create-xcframework']

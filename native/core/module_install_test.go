@@ -99,7 +99,13 @@ func TestModuleInstallUpdateAndUninstall(t *testing.T) {
 	}
 
 	items, err := engine.modules()
-	if err != nil || len(items) != 1 || items[0].ID != "jsexample" || items[0].Error != "" {
+	foundExample := false
+	for _, item := range items {
+		if item.ID == "jsexample" && item.Error == "" {
+			foundExample = true
+		}
+	}
+	if err != nil || !foundExample {
 		t.Fatalf("modules = %+v, %v", items, err)
 	}
 	if _, err := engine.uninstallModule("../jsexample"); err == nil {

@@ -107,7 +107,7 @@ func (d *Downloader) removedBundledModules() map[string]bool {
 
 func (d *Downloader) markBundledRemoved(id string, removed bool) error {
 	set := d.removedBundledModules()
-	if !isBundledModule(id) || set[id] == removed {
+	if (!isBundledModule(id) && id != hongguoID) || set[id] == removed {
 		return nil
 	}
 	if removed {
@@ -157,6 +157,9 @@ func bundledIndexEntries() []moduleIndexEntry {
 		entries = append(entries, moduleIndexEntry{ID: module.manifest.ID, Name: module.manifest.Name, Version: module.manifest.Version,
 			Description: module.manifest.Description, API: module.manifest.API, Adult: *module.manifest.Adult, Bundled: true})
 	}
+	// 内置红果短剧是原生 provider，不是 JS 模块，
+	// 同样列在「内置」区，停用后可在此重新加入。
+	entries = append(entries, hongguoIndexEntry())
 	sort.Slice(entries, func(a, b int) bool { return entries[a].ID < entries[b].ID })
 	return entries
 }

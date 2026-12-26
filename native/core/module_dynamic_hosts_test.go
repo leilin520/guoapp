@@ -645,7 +645,7 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].ID != "alpha" || entries[0].API != 2 || entries[0].Version != "2.0.0" || entries[1].ID != "legacy" || entries[1].API != 1 {
+	if len(entries) != 3 || entries[0].ID != "alpha" || entries[0].API != 2 || entries[0].Version != "2.0.0" || entries[1].ID != "legacy" || entries[1].API != 1 || entries[2].ID != "future" || !entries[2].Unsupported {
 		t.Fatalf("entries = %+v", entries)
 	}
 }
@@ -709,7 +709,12 @@ func TestDynamicHostsDirectoryIgnoredByModuleScanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := engine.modules()
-	if err != nil || len(items) != 0 {
-		t.Fatalf("modules() exposed hidden dynamic hosts directory: %+v, %v", items, err)
+	for _, item := range items {
+		if item.ID != hongguoID {
+			t.Fatalf("modules() exposed hidden dynamic hosts directory: %+v, %v", items, err)
+		}
+	}
+	if err != nil {
+		t.Fatalf("modules() error: %v", err)
 	}
 }

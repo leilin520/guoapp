@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from app_build import app, prepare_bundled_modules
+from build_lvguo import build_android as build_lvguo_android
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -30,15 +31,16 @@ toolchain_root = subprocess.check_output([go, 'env', 'GOROOT'], cwd=root / 'nati
     env=bootstrap_env, text=True).strip()
 go = str(Path(toolchain_root) / 'bin' / ('go.exe' if platform.system() == 'Windows' else 'go'))
 
-def build(goos, architecture, compiler, output, extra=None):
+def build(goos, architecture, compiler, output, extra=None, tags=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     build_env = environment.copy()
     build_env.update(GOOS=goos, GOARCH=architecture, CC=str(compiler))
     if extra:
         build_env.update(extra)
     print('Building ' + str(output.relative_to(root)), flush=True)
+    tag_args = ['-tags', tags] if tags else []
     subprocess.run([go, 'build', '-trimpath', '-buildvcs=false', '-buildmode=c-shared',
-                    *app.go_arguments, '-o', str(output), './bridge'],
+                    *tag_args, *app.go_arguments, '-o', str(output), './bridge'],
                    cwd=root / 'native', env=build_env, check=True)
 
 if options.platform == 'android':
@@ -59,15 +61,18 @@ if options.platform == 'android':
         if not compiler.exists():
             raise SystemExit('缺少 Android NDK 编译器：' + str(compiler))
         output = root / 'android' / 'app' / 'src' / 'main' / 'jniLibs' / abi / 'libduanju_core.so'
+        # 内置红果 lvguo-core 静态库（GPL-3.0，CI 拉取构建）
+        lvguo_library = build_lvguo_android(abi, compilers)
         extra = {
             'CGO_CFLAGS': '-O2 -ffunction-sections -fdata-sections',
-            'CGO_LDFLAGS': '-Wl,-z,max-page-size=16384 -Wl,--pack-dyn-relocs=android -Wl,--gc-sections -Wl,--as-needed',
+            'CGO_LDFLAGS': '-Wl,-z,max-page-size=16384 -Wl,--pack-dyn-relocs=android -Wl,--gc-sections -Wl,--as-needed '
+                           + str(lvguo_library) + ' -lm -ldl -llog',
         }
         if architecture == 'arm':
             extra['GOARM'] = '7'
         elif architecture == 'amd64':
             extra['GOAMD64'] = 'v2'
-        build('android', architecture, compiler, output, extra)
+        build('android', architecture, compiler, output, extra, tags='lvguo')
 elif options.platform == 'windows':
     compiler = shutil.which('x86_64-w64-mingw32-gcc') or (shutil.which('gcc') if platform.system() == 'Windows' else None)
     if not compiler:

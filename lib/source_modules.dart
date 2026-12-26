@@ -145,6 +145,9 @@ class ModuleIndexEntry {
     this.repo = '',
     this.adult = false,
     this.bundled = false,
+    this.category = '',
+    this.kind = '',
+    this.unsupported = false,
   });
   factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) =>
       ModuleIndexEntry(
@@ -155,6 +158,9 @@ class ModuleIndexEntry {
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
+        category: json['category'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        unsupported: json['unsupported'] == true,
       );
   final String id;
   final String name;
@@ -163,7 +169,40 @@ class ModuleIndexEntry {
   final String repo;
   final bool adult;
   final bool bundled;
+  final String category;
+  final String kind;
+  final bool unsupported;
+
+  /// 在线仓库分组名（新索引 category 字段；旧索引无
+  /// 字段时按影视）。
+  String get categoryTitle => switch (category) {
+    'video' => tr('影视'),
+    'drama' => tr('短剧'),
+    'comic' => tr('漫画'),
+    'live' => tr('直播'),
+    'novel' => tr('小说'),
+    'anime' => tr('动漫'),
+    'gallery' => tr('图集'),
+    'service' => tr('服务'),
+    'audio' => tr('音频'),
+    '' => tr('影视'),
+    _ => tr('其他'),
+  };
 }
+
+/// 在线仓库分类显示顺序。
+List<String> get moduleCategoryOrder => [
+  tr('影视'),
+  tr('短剧'),
+  tr('动漫'),
+  tr('直播'),
+  tr('漫画'),
+  tr('小说'),
+  tr('图集'),
+  tr('音频'),
+  tr('服务'),
+  tr('其他'),
+];
 
 class ModuleStore {
   const ModuleStore(this.entries, {this.warning = ''});

@@ -438,6 +438,7 @@ func (d *Downloader) loadModules() {
 	}
 	clear(loadedModules.ids)
 	d.installBundledModulesLocked()
+	d.registerHongguoLocked()
 	entries, err := os.ReadDir(d.moduleRoot())
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -569,6 +570,9 @@ func (d *Downloader) registerModuleLocked(name string) {
 }
 
 func moduleConflict(manifest ModuleManifest) error {
+	if manifest.ID == hongguoID {
+		return errors.New("模块标识 hongguo 与内置红果短剧重复")
+	}
 	for _, name := range append([]string{manifest.ID}, manifest.Aliases...) {
 		if owner, taken := registeredStaticSource(name); taken && owner != manifest.ID {
 			return fmt.Errorf("模块标识或别名 %q 与已有站源 %q 重复", name, owner)

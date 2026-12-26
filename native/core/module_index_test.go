@@ -58,15 +58,16 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	addresses, patterns := moduleIndexAddresses, moduleFileAddresses
+	addresses, legacy, patterns := moduleIndexAddresses, moduleLegacyIndexAddresses, moduleFileAddresses
 	moduleIndexAddresses = []string{server.URL + "/broken/index.json", server.URL + "/index.json"}
+	moduleLegacyIndexAddresses = nil
 	moduleFileAddresses = []string{server.URL + "/stale/%s/%s/%s", server.URL + "/files/%s/%s/%s"}
-	t.Cleanup(func() { moduleIndexAddresses, moduleFileAddresses = addresses, patterns })
+	t.Cleanup(func() { moduleIndexAddresses, moduleLegacyIndexAddresses, moduleFileAddresses = addresses, legacy, patterns })
 
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	ctx := context.Background()
 	entries, mirror, err := engine.moduleIndex(ctx)
-	if err != nil || mirror != 1 || len(entries) != 3 || entries[0].ID != "jsexample" || entries[1].ID != "renamed" || entries[2].ID != "tampered" {
+	if err != nil || mirror != 1 || len(entries) != 4 || entries[0].ID != "jsexample" || entries[1].ID != "future" || !entries[1].Unsupported || entries[2].ID != "renamed" || entries[3].ID != "tampered" {
 		t.Fatalf("index = %+v, %v", entries, err)
 	}
 	info, err := engine.prepareModule(ctx, "", "", "jsexample", false)
@@ -83,7 +84,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if _, err := engine.prepareModule(ctx, "", "", "tampered", false); err == nil || !strings.Contains(err.Error(), "校验不符") {
 		t.Fatalf("tampered error = %v", err)
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "future", false); err == nil || !strings.Contains(err.Error(), "没有 future") {
+	if _, err := engine.prepareModule(ctx, "", "", "future", false); err == nil || !strings.Contains(err.Error(), "不支持安装") {
 		t.Fatalf("future error = %v", err)
 	}
 
@@ -95,7 +96,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	t.Cleanup(func() { bundledModules = previous })
 	store, err := engine.moduleStore(ctx)
 	items, _ := store["items"].([]moduleIndexEntry)
-	if err != nil || len(items) != 4 || !items[0].Bundled || items[0].Version != "0.9.0" || items[1].Bundled || items[1].ID != "jsexample" {
+	if err != nil || len(items) != 6 || !items[0].Bundled || items[0].ID != hongguoID || !items[1].Bundled || items[1].Version != "0.9.0" || items[2].Bundled || items[2].ID != "jsexample" {
 		t.Fatalf("store with bundled and indexed copies = %+v, %v", items, err)
 	}
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.Version != "0.9.0" {

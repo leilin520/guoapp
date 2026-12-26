@@ -76,6 +76,7 @@ class _ModulesPageState extends State<ModulesPage>
   String? _indexError;
   bool _busy = false;
   var _revision = 0;
+  String? _storeCategory;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -519,26 +520,70 @@ class _ModulesPageState extends State<ModulesPage>
       for (final entry in _index?.entries ?? const <ModuleIndexEntry>[])
         if (entry.bundled == bundled) entry,
     ];
+    final uninstalled = [
+      for (final entry in listed)
+        if (!installed.contains(entry.id)) entry,
+    ];
+    final categories = bundled
+        ? const <String>[]
+        : [
+            for (final title in moduleCategoryOrder)
+              if (listed.any((entry) => entry.categoryTitle == title)) title,
+          ];
+    final selected = categories.contains(_storeCategory)
+        ? _storeCategory
+        : null;
     final entries =
         [
-          for (final entry in listed)
-            if (!installed.contains(entry.id)) entry,
+          for (final entry in uninstalled)
+            if (selected == null || entry.categoryTitle == selected) entry,
         ]..sort(
           (a, b) => (missing.containsKey(a.id) ? 0 : 1).compareTo(
             missing.containsKey(b.id) ? 0 : 1,
           ),
         );
+    final installable = [
+      for (final entry in entries)
+        if (!entry.unsupported) entry,
+    ];
     return _list([
       if (warning.isNotEmpty) _Note(warning),
-      if (!bundled && entries.isNotEmpty)
+      if (bundled)
+        _Note(tr('红果短剧已合并为内置站源（本地核心取流，支持发现、搜索、完整分集、播放与下载），默认启用，可在「已安装」里停用或删除后在此重新加入。')),
+      if (!bundled && categories.isNotEmpty)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: Text(tr('全部 {0}', [listed.length])),
+                selected: selected == null,
+                onSelected: (_) => setState(() => _storeCategory = null),
+              ),
+              for (final title in categories)
+                ChoiceChip(
+                  label: Text(
+                    '$title ${listed.where((entry) => entry.categoryTitle == title).length}',
+                  ),
+                  selected: selected == title,
+                  onSelected: (_) =>
+                      setState(() => _storeCategory = title),
+                ),
+            ],
+          ),
+        ),
+      if (!bundled && installable.isNotEmpty)
         SettingsCard(
           children: [
             SettingsTile(
               icon: Icons.download_rounded,
-              title: tr('安装全部站源'),
-              subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
+              title: selected == null
+                  ? tr('安装全部站源')
+                  : tr('安装本分类全部站源'),
+              subtitle: tr('在线仓库里还有 {0} 个未安装', [installable.length]),
               enabled: enabled,
-              onTap: enabled ? () => _installAll(entries) : null,
+              onTap: enabled ? () => _installAll(installable) : null,
             ),
           ],
         ),
@@ -549,13 +594,15 @@ class _ModulesPageState extends State<ModulesPage>
       else if (listed.isEmpty && warning.isEmpty)
         _Note(bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'))
       else if (entries.isEmpty && listed.isNotEmpty)
-        _Note(bundled ? tr('内置模块都已安装。') : tr('仓库里的模块都已安装。'))
+        _Note(bundled ? tr('内置模块都已安装。') : selected == null ? tr('仓库里的模块都已安装。') : tr('本分类模块都已安装。'))
       else
         for (final entry in entries)
           _IndexCard(
             entry: entry,
             records: missing[entry.id],
-            onInstall: enabled ? () => _installIndexed(entry) : null,
+            onInstall: enabled && !entry.unsupported
+                ? () => _installIndexed(entry)
+                : null,
           ),
     ]);
   }
@@ -1073,6 +1120,11 @@ class _IndexCard extends StatelessWidget {
       id: entry.id,
       body: [
         if (entry.description.isNotEmpty) Text(entry.description),
+        if (entry.unsupported)
+          Text(
+            tr('{0}模块，本应用不支持安装', [entry.categoryTitle]),
+            style: TextStyle(color: colors.error),
+          ),
         if (records != null)
           Text(
             tr('待恢复：{0}', [records]),

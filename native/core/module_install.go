@@ -97,12 +97,18 @@ func (engine *nativeEngine) activeModuleDynamicHosts(module *jsModule) []string 
 func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 	entries, err := os.ReadDir(engine.downloader.moduleRoot())
 	if errors.Is(err, os.ErrNotExist) {
+		if registeredProviderSource(hongguoID) {
+			return []nativeModuleInfo{hongguoModuleInfo()}, nil
+		}
 		return []nativeModuleInfo{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	items := []nativeModuleInfo{}
+	if registeredProviderSource(hongguoID) {
+		items = append(items, hongguoModuleInfo())
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -125,6 +131,14 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 }
 
 func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, indexed string, bundled bool) (nativeModuleInfo, error) {
+	if indexed == hongguoID && bundled {
+		// 内置红果是原生 provider，重新加入只需清停用标记
+		// 并重新注册，token 用固定哨兵值。
+		info := hongguoModuleInfo()
+		info.Token = hongguoInstallToken
+		info.Installed = registeredProviderSource(hongguoID)
+		return info, nil
+	}
 	var raw []byte
 	var err error
 	switch {
@@ -223,7 +237,22 @@ func (engine *nativeEngine) stageModulePackage(folder string, raw []byte, indexe
 	return info, nil
 }
 
+const hongguoInstallToken = "hongguo-builtin"
+
 func (engine *nativeEngine) installModule(token string) (map[string]any, error) {
+	if token == hongguoInstallToken {
+		d := engine.downloader
+		loadedModules.Lock()
+		defer loadedModules.Unlock()
+		if err := d.markBundledRemoved(hongguoID, false); err != nil {
+			return nil, err
+		}
+		d.registerHongguoLocked()
+		if !registeredProviderSource(hongguoID) {
+			return nil, errors.New("红果短剧未能启用，详见诊断日志")
+		}
+		return map[string]any{"source": hongguoID, "sources": engine.sourceList()}, nil
+	}
 	if !modulePackageToken.MatchString(token) {
 		return nil, errors.New("安装包已失效，请重新选择")
 	}

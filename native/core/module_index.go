@@ -21,16 +21,12 @@ const (
 )
 
 var (
-	moduleIndexAddresses = []string{
-		"https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://fastly.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://testingcf.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://gh-proxy.com/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://ghfast.top/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-	}
+	// 在线仓库主索引 zhao-zg/index（带 path 子目录与
+	// category/kind 分类字段）；旧 guoapp-modules/index
+	// 停更但有主索引没有的模块，两份合并去重，任一
+	// 拉不到不影响另一份（与映果插件版一致）。
+	moduleIndexAddresses       = moduleIndexMirrors("zhao-zg/index")
+	moduleLegacyIndexAddresses = moduleIndexMirrors("guoapp-modules/index")
 	moduleFileAddresses = []string{
 		"https://raw.githubusercontent.com/%s/%s/%s",
 		"https://cdn.jsdelivr.net/gh/%s@%s/%s",
@@ -46,6 +42,19 @@ var (
 	moduleIndexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+func moduleIndexMirrors(repo string) []string {
+	return []string{
+		"https://raw.githubusercontent.com/" + repo + "/main/index.json",
+		"https://cdn.jsdelivr.net/gh/" + repo + "@main/index.json",
+		"https://fastly.jsdelivr.net/gh/" + repo + "@main/index.json",
+		"https://testingcf.jsdelivr.net/gh/" + repo + "@main/index.json",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/" + repo + "/main/index.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/" + repo + "/main/index.json",
+		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/" + repo + "/main/index.json",
+		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/main/index.json",
+	}
+}
+
 type moduleIndexEntry struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
@@ -57,12 +66,41 @@ type moduleIndexEntry struct {
 	Tag         string            `json:"tag"`
 	SHA256      map[string]string `json:"sha256"`
 	Bundled     bool              `json:"bundled,omitempty"`
+	// Path 是多模块合集仓里的子目录：安装时
+	// manifest.json/main.js 在 repo/tag/path/ 下。
+	Path string `json:"path,omitempty"`
+	// Category 新索引分类：video/drama/comic/live/
+	// novel/anime/gallery/service/audio；旧索引为空。
+	Category string `json:"category,omitempty"`
+	// Kind 内容类型：video/comic/novel/mixed；空按 video。
+	Kind string `json:"kind,omitempty"`
+	// Unsupported 表示本应用播不了（漫画/小说等非视频
+	// kind，或接口版本超出支持范围），列表里展示但
+	// 不可安装。由 parseModuleIndex 计算，不读索引值。
+	Unsupported bool `json:"unsupported,omitempty"`
 }
 
+var moduleIndexPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+// usable 表示条目本身合法、可在在线仓库列表展示；
+// 不支持的 kind/api 仍展示但标记 Unsupported。
 func (entry moduleIndexEntry) usable() bool {
-	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
+	return entry.API >= 1 && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) &&
-		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
+		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry]) &&
+		(entry.Path == "" || (moduleIndexPath.MatchString(entry.Path) && !strings.Contains(entry.Path, "..")))
+}
+
+func (entry moduleIndexEntry) unsupported() bool {
+	if entry.API < moduleMinAPIVersion || entry.API > moduleAPIVersion {
+		return true
+	}
+	switch entry.Kind {
+	case "", "video", "mixed":
+		return false
+	default:
+		return true
+	}
 }
 
 func prefersIndexEntry(candidate, existing moduleIndexEntry) bool {
@@ -89,6 +127,7 @@ func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
 		if !entry.usable() {
 			continue
 		}
+		entry.Unsupported = entry.unsupported()
 		if pos, exists := positions[entry.ID]; exists {
 			if prefersIndexEntry(entry, entries[pos]) {
 				entries[pos] = entry
@@ -101,8 +140,52 @@ func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
 	return entries, nil
 }
 
+// moduleIndex 拉主索引与旧索引合并去重（主索引优先，
+/// 同 id 取接口/版本较新者）；任一失败不影响另一份，
+/// 两份都失败才报错。mirror 是主索引命中的镜像序号，
+/// 供文件下载优先走同一镜像。
 func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry, int, error) {
-	count := len(moduleIndexAddresses)
+	type indexResult struct {
+		entries []moduleIndexEntry
+		mirror  int
+		err     error
+	}
+	primaryCh := make(chan indexResult, 1)
+	legacyCh := make(chan indexResult, 1)
+	go func() {
+		entries, mirror, err := engine.fetchModuleIndex(ctx, moduleIndexAddresses)
+		primaryCh <- indexResult{entries, mirror, err}
+	}()
+	go func() {
+		entries, mirror, err := engine.fetchModuleIndex(ctx, moduleLegacyIndexAddresses)
+		legacyCh <- indexResult{entries, mirror, err}
+	}()
+	primaryOut, legacyOut := <-primaryCh, <-legacyCh
+	primary, mirror, primaryErr := primaryOut.entries, primaryOut.mirror, primaryOut.err
+	legacy, legacyErr := legacyOut.entries, legacyOut.err
+	if primaryErr != nil && legacyErr != nil {
+		return nil, 0, primaryErr
+	}
+	merged := append([]moduleIndexEntry{}, primary...)
+	positions := map[string]int{}
+	for index, entry := range merged {
+		positions[entry.ID] = index
+	}
+	for _, entry := range legacy {
+		if pos, exists := positions[entry.ID]; exists {
+			if prefersIndexEntry(entry, merged[pos]) {
+				merged[pos] = entry
+			}
+			continue
+		}
+		positions[entry.ID] = len(merged)
+		merged = append(merged, entry)
+	}
+	return merged, mirror, nil
+}
+
+func (engine *nativeEngine) fetchModuleIndex(ctx context.Context, addresses []string) ([]moduleIndexEntry, int, error) {
+	count := len(addresses)
 	if count == 0 {
 		return nil, 0, errors.New("读取模块索引失败：无可用镜像")
 	}
@@ -115,7 +198,7 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 	defer cancel()
 	results := make(chan mirrorResult, count)
 	launch := func(idx int) {
-		address := moduleIndexAddresses[idx]
+		address := addresses[idx]
 		go func() {
 			raw, err := engine.fetchModuleResource(raceCtx, address, moduleIndexBytes)
 			if err == nil {
@@ -215,6 +298,9 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 		if entry.ID != id {
 			continue
 		}
+		if entry.Unsupported {
+			return nil, fmt.Errorf("%s 是%s模块，本应用不支持安装", entry.Name, moduleCategoryTitle(entry))
+		}
 		manifest, err := engine.fetchIndexedFile(ctx, entry, mirror, moduleManifest, moduleManifestBytes)
 		if err != nil {
 			return nil, err
@@ -232,7 +318,11 @@ func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIn
 	var failures []string
 	for offset := range moduleFileAddresses {
 		pattern := moduleFileAddresses[(mirror+offset)%len(moduleFileAddresses)]
-		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, name), limit)
+		file := name
+		if entry.Path != "" {
+			file = entry.Path + "/" + name
+		}
+		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, file), limit)
 		if err == nil {
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) == entry.SHA256[name] {
@@ -249,6 +339,33 @@ func (engine *nativeEngine) fetchModuleResource(ctx context.Context, address str
 	ctx, cancel := context.WithTimeout(ctx, moduleFetchTimeout)
 	defer cancel()
 	return engine.fetchLimited(ctx, address, limit)
+}
+
+func moduleCategoryTitle(entry moduleIndexEntry) string {
+	switch entry.Category {
+	case "video":
+		return "影视"
+	case "drama":
+		return "短剧"
+	case "comic":
+		return "漫画"
+	case "live":
+		return "直播"
+	case "novel":
+		return "小说"
+	case "anime":
+		return "动漫"
+	case "gallery":
+		return "图集"
+	case "service":
+		return "服务"
+	case "audio":
+		return "音频"
+	case "":
+		return "影视"
+	default:
+		return "其他"
+	}
 }
 
 func zipModuleFiles(manifest, code []byte) ([]byte, error) {
