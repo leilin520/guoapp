@@ -6,6 +6,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -36,10 +37,17 @@ subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'), '--pl
 # CI 现下载，仓库不带大文件。更新版本时同步改版本号、sha256 与
 # Go 侧 pyAndroidSupportVersion。
 PYTHON_SUPPORT_VERSION = '3.11.17-0'
-PYTHON_SUPPORT_BASE = (
-    'https://repo1.maven.org/maven2/com/chaquo/python/target/'
-    + PYTHON_SUPPORT_VERSION + '/'
-)
+# Maven Central 对 CI 出口 IP 会 429 限流（1.1.0 首编挂在这里），
+# 多镜像轮换 + 退避重试，sha256 校验兜底，任一镜像下到即止。
+PYTHON_SUPPORT_BASES = [
+    base + 'com/chaquo/python/target/' + PYTHON_SUPPORT_VERSION + '/'
+    for base in (
+        'https://repo1.maven.org/maven2/',
+        'https://maven-central.storage-download.googleapis.com/maven2/',
+        'https://repo.maven.apache.org/maven2/',
+        'https://maven.aliyun.com/repository/public/',
+    )
+]
 PYTHON_SUPPORT_SHA256 = {
     'arm64-v8a': '399b58d04898f2c7d5f0044e141bdf3818552e538e5f36d06d7fe0bebc298582',
     'armeabi-v7a': '7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c',
@@ -103,21 +111,24 @@ def _download_support(classifier):
     expected = PYTHON_SUPPORT_SHA256[classifier]
     if target.is_file() and _sha256(target) == expected:
         return target
-    url = PYTHON_SUPPORT_BASE + name
     last_error = None
-    for _ in range(3):
+    for attempt, base in enumerate(PYTHON_SUPPORT_BASES * 2):
+        url = base + name
         try:
-            with urllib.request.urlopen(url, timeout=120) as response, \
+            request = urllib.request.Request(
+                url, headers={'User-Agent': 'yingguo-ci/1.0'})
+            with urllib.request.urlopen(request, timeout=120) as response, \
                     open(target, 'wb') as handle:
                 shutil.copyfileobj(response, handle)
-            break
-        except Exception as error:  # 网络抖动重试，校验兜底
+            if _sha256(target) == expected:
+                return target
+            last_error = 'sha256 不符'
+        except Exception as error:  # 429/网络抖动换镜像退避重试
             last_error = error
-    else:
-        raise SystemExit(f'Python 支持包下载失败：{url}（{last_error}）')
-    if _sha256(target) != expected:
-        raise SystemExit('Python 支持包 sha256 校验不符，已终止：' + name)
-    return target
+        print(f'Python 支持包下载重试 {attempt + 1}：{url}（{last_error}）')
+        time.sleep(min(5 * (attempt + 1), 30))
+    raise SystemExit(f'Python 支持包下载失败：{name}（{last_error}）')
+
 
 
 def _check_page_alignment(data, name):
