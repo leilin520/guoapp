@@ -125,6 +125,23 @@ class AppShell extends StatefulWidget {
 
 class AppShellState extends State<AppShell>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  /// 当前 Shell 实例：根导航上打开的页面（如平板详情页自带
+  /// 胶囊底栏）不在 Shell 子树里，靠这里读当前标签/切标签。
+  static AppShellState? _current;
+
+  static AppTab? get activeTab => _current?._tab;
+
+  static List<AppTab> get visibleTabs => _current?._tabs ?? AppTab.values;
+
+  /// 切到 [tab]（不可见标签返回 false 不切）。调用方负责
+  /// 把根导航上的页面弹回 Shell。
+  static bool switchTab(AppTab tab) {
+    final shell = _current;
+    if (shell == null || !shell._tabs.contains(tab)) return false;
+    if (shell._tab != tab) shell._select(tab);
+    return true;
+  }
+
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
@@ -161,6 +178,7 @@ class AppShellState extends State<AppShell>
   @override
   void initState() {
     super.initState();
+    _current = this;
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_followFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -218,6 +236,7 @@ class AppShellState extends State<AppShell>
 
   @override
   void dispose() {
+    if (identical(_current, this)) _current = null;
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeListener(_followFocus);
     for (final node in _tabFocus) {

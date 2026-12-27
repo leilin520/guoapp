@@ -8,6 +8,63 @@ import (
 	"strings"
 )
 
+const comicPageLimit = 2000
+
+// ComicPages 调模块 comicPages(task)，返回 {pages:[...]}
+// （也容忍直接返回数组、页为纯字符串 URL）。页数与 bands
+// 钳制，非法 URL 的页丢弃；全空报错。
+func (p *jsProvider) ComicPages(ctx context.Context, task Task) ([]ComicPage, error) {
+	var raw json.RawMessage
+	if err := p.call(ctx, "comicPages", &raw, task); err != nil {
+		return nil, err
+	}
+	var rows []json.RawMessage
+	var wrapped struct {
+		Pages []json.RawMessage `json:"pages"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil && wrapped.Pages != nil {
+		rows = wrapped.Pages
+	} else if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, errors.New("漫画模块返回的页面列表无效")
+	}
+	pages := make([]ComicPage, 0, min(len(rows), comicPageLimit))
+	for _, row := range rows {
+		if len(pages) >= comicPageLimit {
+			break
+		}
+		var page ComicPage
+		var plain string
+		if json.Unmarshal(row, &plain) == nil {
+			page.URL = plain
+		} else if json.Unmarshal(row, &page) != nil {
+			continue
+		}
+		page.URL = strings.TrimSpace(page.URL)
+		parsed, err := url.Parse(page.URL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			continue
+		}
+		page.Referer = strings.TrimSpace(page.Referer)
+		if strings.ContainsAny(page.Referer, "\r\n") {
+			page.Referer = ""
+		}
+		if page.Bands < 0 || page.Bands > 64 {
+			page.Bands = 0
+		}
+		if page.Width < 0 {
+			page.Width = 0
+		}
+		if page.Height < 0 {
+			page.Height = 0
+		}
+		pages = append(pages, page)
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("这一话没有可读的图片页")
+	}
+	return pages, nil
+}
+
 type jsRecommendationPage struct {
 	Items   []Drama         `json:"items"`
 	Cursor  json.RawMessage `json:"cursor"`

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -65,6 +67,24 @@ List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
 
 List<String> get _tabLabels => [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动')];
 
+/// 已安装分类：SourceModule 没有类型/origin 字段，只能按模块 id
+/// 前缀判（CMS cms-、JS js-、DRpy rule-、PY py+12 位哈希，
+/// 其余 guo 模块与内置红果算 guo，js/py 合并为 js-py 一类）。
+/// 与 explore/source_actions.dart 的 sourceGroupOf 同规则——那边
+/// import 本页，无法反向引用，只能复刻；改判定规则两处一起改。
+String _moduleGroupOf(String id) {
+  if (id.startsWith('cms-')) return 'cms';
+  if (id.startsWith('js-') ||
+      id.startsWith('rule-') ||
+      RegExp(r'^py[0-9a-f]{12}$').hasMatch(id)) {
+    return 'js-py';
+  }
+  return 'guo';
+}
+
+/// 已安装分类行：null 为全部。
+const _installedCategories = <String?>[null, 'guo', 'cms', 'js-py'];
+
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: _tabLabels.length, vsync: this)
@@ -77,6 +97,10 @@ class _ModulesPageState extends State<ModulesPage>
   bool _busy = false;
   var _revision = 0;
   String? _storeCategory;
+  String? _installedCategory;
+  var _gridView = false;
+  var _selecting = false;
+  final _checked = <String>{};
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -100,6 +124,7 @@ class _ModulesPageState extends State<ModulesPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
       _loadIndex();
+      _loadGridView();
     });
   }
 
@@ -388,6 +413,254 @@ class _ModulesPageState extends State<ModulesPage>
       ? (value) => _toggle(module, value)
       : null;
 
+  /// 图册/列表选择只存本机 SharedPreferences（同 liveGridView 的
+  /// 界面偏好定位），不进备份；LocalStore 不在本组改动范围，
+  /// 故在此直存直读。
+  Future<void> _loadGridView() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _gridView = preferences.getBool('modulesGridView') ?? false);
+    }
+  }
+
+  void _toggleGridView() {
+    final value = !_gridView;
+    setState(() => _gridView = value);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (preferences) => preferences.setBool('modulesGridView', value),
+      ),
+    );
+  }
+
+  bool _toggleable(SourceModule module) =>
+      module.error.isEmpty && SourceSite.isAvailable(module.id);
+
+  /// 批量启用/停用：targets 已按当前分类（或勾选）圈定；
+  /// 出错/不可用的源跳过（同单个开关的禁用条件），逐个执行，
+  /// 失败的不中断其余，最后汇总。
+  Future<void> _batchToggle(List<SourceModule> targets, bool value) async {
+    final usable = [
+      for (final module in targets)
+        if (_toggleable(module)) module,
+    ];
+    if (usable.isEmpty) {
+      _show(value ? tr('没有可启用的站源') : tr('没有可停用的站源'));
+      return;
+    }
+    await _run(() async {
+      var done = 0;
+      var failed = 0;
+      for (final (index, module) in usable.indexed) {
+        if (!_store.profile.admin || _store.locked) {
+          failed += usable.length - index;
+          break;
+        }
+        try {
+          await _store.setSourceEnabled(module.id, value);
+          if (!value && _repository.supportsDownloads) {
+            await _repository.controlDownloads('pauseSource', id: module.id);
+          }
+          done++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      _show(
+        [
+          tr('已{0} {1} 个站源', [value ? tr('启用') : tr('停用'), done]),
+          if (failed > 0) tr('{0} 个失败', [failed]),
+        ].join(tr('，')),
+        kind: failed == 0 ? NoticeKind.success : NoticeKind.info,
+      );
+    });
+  }
+
+  /// 批量删除（一键删除与勾选删除共用）：先确认，再逐个卸载，
+  /// 失败跳过汇总；删掉的从勾选里清掉。
+  Future<void> _batchDelete(List<SourceModule> targets) async {
+    if (targets.isEmpty) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('删除 {0} 个站源？', [targets.length])),
+        content: Text(tr('该站源的收藏、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('删除')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    await _run(() async {
+      var done = 0;
+      var failed = 0;
+      for (final (index, module) in targets.indexed) {
+        if (!_store.profile.admin || _store.locked) {
+          failed += targets.length - index;
+          break;
+        }
+        try {
+          if (_repository.supportsDownloads &&
+              SourceSite.isAvailable(module.id)) {
+            await _repository.controlDownloads('pauseSource', id: module.id);
+          }
+          await _repository.uninstallModule(module.id);
+          done++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (mounted) {
+        setState(
+          () => _checked.removeAll([for (final module in targets) module.id]),
+        );
+      }
+      _show(
+        [
+          tr('已{0} {1} 个站源', [tr('删除'), done]),
+          if (failed > 0) tr('{0} 个失败', [failed]),
+        ].join(tr('，')),
+        kind: failed == 0 ? NoticeKind.success : NoticeKind.info,
+      );
+    });
+  }
+
+  /// 已安装分类行：全部/guo/cms/js-py 在左（可横滑），右边
+  /// 图册/列表切换与选择按钮。切分类清勾选，避免勾选跨分类。
+  Widget _categoryRow(List<SourceModule> modules) => Row(
+    children: [
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 8,
+            children: [
+              for (final category in _installedCategories)
+                ChoiceChip(
+                  label: Text(
+                    category == null
+                        ? tr('全部 {0}', [modules.length])
+                        : '$category ${modules.where((module) => _moduleGroupOf(module.id) == category).length}',
+                  ),
+                  selected: _installedCategory == category,
+                  onSelected: (_) => setState(() {
+                    _installedCategory = category;
+                    _checked.clear();
+                  }),
+                ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      BarButton(
+        icon: _gridView
+            ? Icons.view_list_rounded
+            : Icons.grid_view_rounded,
+        tooltip: _gridView ? tr('列表') : tr('图册'),
+        onPressed: _toggleGridView,
+      ),
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: _canInstall
+              ? () => setState(() {
+                  _selecting = !_selecting;
+                  if (!_selecting) _checked.clear();
+                })
+              : null,
+          child: Text(_selecting ? tr('完成') : tr('选择')),
+        ),
+      ),
+    ],
+  );
+
+  /// 选择模式批量栏：一键三钮对当前分类全部源，启用/停用/删除
+  /// 只对当前分类里勾选的源。
+  Widget _batchBar(List<SourceModule> filtered) {
+    final checked = [
+      for (final module in filtered)
+        if (_checked.contains(module.id)) module,
+    ];
+    final enabled = _canInstall;
+    Widget button(String label, VoidCallback? onPressed) => FocusRing(
+      radius: 20,
+      child: FilledButton.tonal(
+        style: _cardButton(Theme.of(context).colorScheme),
+        onPressed: onPressed,
+        child: Text(label),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text(
+          tr('已选 {0} 个', [checked.length]),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            button(
+              tr('一键启用'),
+              enabled && filtered.isNotEmpty
+                  ? () => _batchToggle(filtered, true)
+                  : null,
+            ),
+            button(
+              tr('一键停用'),
+              enabled && filtered.isNotEmpty
+                  ? () => _batchToggle(filtered, false)
+                  : null,
+            ),
+            button(
+              tr('一键删除'),
+              enabled && filtered.isNotEmpty
+                  ? () => _batchDelete(filtered)
+                  : null,
+            ),
+            button(
+              tr('启用'),
+              enabled && checked.isNotEmpty
+                  ? () => _batchToggle(checked, true)
+                  : null,
+            ),
+            button(
+              tr('停用'),
+              enabled && checked.isNotEmpty
+                  ? () => _batchToggle(checked, false)
+                  : null,
+            ),
+            button(
+              tr('删除'),
+              enabled && checked.isNotEmpty
+                  ? () => _batchDelete(checked)
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
     builder: (_) => _ModuleDialog(module: module, install: false),
@@ -491,6 +764,9 @@ class _ModulesPageState extends State<ModulesPage>
         latest[entry.id] = entry;
       }
     }
+    void check(SourceModule module, bool value) => setState(
+      () => value ? _checked.add(module.id) : _checked.remove(module.id),
+    );
     Widget card(SourceModule module) => _InstalledCard(
       key: ValueKey(module.id),
       module: module,
@@ -499,29 +775,100 @@ class _ModulesPageState extends State<ModulesPage>
       onToggle: _toggleFor(module),
       admin: _store.profile.admin,
       revision: _revision,
+      selecting: _selecting,
+      checked: _checked.contains(module.id),
+      onCheck: (value) => check(module, value),
       onDetails: AppScope.of(context).television
           ? () => _menu(module, _updateFor(module, latest[module.id]))
           : () => _details(module),
       onUpdate: enabled ? () => _installIndexed(latest[module.id]!) : null,
       onUninstall: enabled ? () => _uninstall(module) : null,
     );
-    final header = [if (_error case final error?) _Note(error)];
-    if (modules != null &&
-        modules.length > 1 &&
+    Widget gridCard(SourceModule module) => _InstalledGridCard(
+      key: ValueKey(module.id),
+      module: module,
+      update: _updateFor(module, latest[module.id]),
+      enabled: _store.sourceEnabled(module.id),
+      onToggle: _toggleFor(module),
+      selecting: _selecting,
+      checked: _checked.contains(module.id),
+      onCheck: (value) => check(module, value),
+      onTap: AppScope.of(context).television
+          ? () => _menu(module, _updateFor(module, latest[module.id]))
+          : () => _details(module),
+      onUninstall: enabled ? () => _uninstall(module) : null,
+    );
+    if (modules == null) {
+      return _list([
+        if (_error case final error?) _Note(error),
+        if (_error == null) const _Loading(),
+      ]);
+    }
+    final filtered = [
+      for (final module in modules)
+        if (_installedCategory == null ||
+            _moduleGroupOf(module.id) == _installedCategory)
+          module,
+    ];
+    final header = <Widget>[
+      if (_error case final error?) _Note(error),
+      _categoryRow(modules),
+      if (_selecting) _batchBar(filtered),
+    ];
+    if (filtered.isEmpty) {
+      return _list([
+        ...header,
+        _Note(
+          modules.isEmpty
+              ? tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')
+              : tr('本分类还没有站源。'),
+        ),
+      ]);
+    }
+    if (_gridView) {
+      final television = AppScope.of(context).television;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: television
+                ? const EdgeInsets.fromLTRB(24, 8, televisionInset, 12)
+                : const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: header,
+            ),
+          ),
+          Expanded(
+            child: GridView.builder(
+              padding: television
+                  ? const EdgeInsets.fromLTRB(24, 0, televisionInset, 27)
+                  : const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 280,
+                mainAxisExtent: 176,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+              ),
+              itemCount: filtered.length,
+              itemBuilder: (_, index) => gridCard(filtered[index]),
+            ),
+          ),
+        ],
+      );
+    }
+    // 拖拽排序只在全部+列表+非选择时：分类子集/图册/勾选下
+    // 排序会把子集顺序写回，语义不清，直接禁用。
+    if (modules.length > 1 &&
+        _installedCategory == null &&
+        !_selecting &&
         _store.profile.admin &&
         !_store.locked &&
         !AppScope.of(context).television) {
       return _reorderable(modules, header, card);
     }
-    return _list([
-      ...header,
-      if (modules == null && _error == null)
-        const _Loading()
-      else if (modules != null && modules.isEmpty)
-        _Note(tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。'))
-      else if (modules != null)
-        for (final module in modules) card(module),
-    ]);
+    return _list([...header, for (final module in filtered) card(module)]);
   }
 
   Widget _catalogTab({required bool bundled}) {
@@ -1035,6 +1382,9 @@ class _InstalledCard extends StatelessWidget {
     required this.onDetails,
     required this.onUpdate,
     required this.onUninstall,
+    this.selecting = false,
+    this.checked = false,
+    this.onCheck,
   });
   final SourceModule module;
   final ModuleIndexEntry? update;
@@ -1042,6 +1392,9 @@ class _InstalledCard extends StatelessWidget {
   final ValueChanged<bool>? onToggle;
   final bool admin;
   final int revision;
+  final bool selecting;
+  final bool checked;
+  final ValueChanged<bool>? onCheck;
   final VoidCallback onDetails;
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
@@ -1067,15 +1420,23 @@ class _InstalledCard extends StatelessWidget {
             ),
         ],
       ],
-      trailing: television
+      trailing: selecting
+          ? FocusRing(
+              radius: 20,
+              child: Checkbox(
+                value: checked,
+                onChanged: (value) => onCheck?.call(value ?? false),
+              ),
+            )
+          : television
           ? null
           : FocusRing(
               radius: 20,
               child: Switch(value: enabled, onChanged: onToggle),
             ),
-      onTap: onDetails,
+      onTap: selecting ? () => onCheck?.call(!checked) : onDetails,
       leading: [
-        if (!television && sourceAccountAvailable(module.id))
+        if (!selecting && !television && sourceAccountAvailable(module.id))
           SourceAccountButton(
             key: ValueKey(module.id),
             source: module.id,
@@ -1085,7 +1446,7 @@ class _InstalledCard extends StatelessWidget {
             style: _cardButton(colors),
           ),
       ],
-      actions: television
+      actions: television || selecting
           ? const []
           : [
               if (update != null) ...[
@@ -1118,6 +1479,136 @@ class _InstalledCard extends StatelessWidget {
                   ),
                 ),
             ],
+    );
+    return television && !enabled ? Opacity(opacity: 0.4, child: card) : card;
+  }
+}
+
+/// 已安装图册（网格）紧凑卡：名称/版本标识/简介或错误/更新提示，
+/// 底行分类徽标 + 开关（选择模式换勾选框）+ 卸载；点卡看详情，
+/// 选择模式点卡切换勾选。
+class _InstalledGridCard extends StatelessWidget {
+  const _InstalledGridCard({
+    super.key,
+    required this.module,
+    required this.update,
+    required this.enabled,
+    required this.onToggle,
+    required this.selecting,
+    required this.checked,
+    required this.onCheck,
+    required this.onTap,
+    required this.onUninstall,
+  });
+  final SourceModule module;
+  final ModuleIndexEntry? update;
+  final bool enabled;
+  final ValueChanged<bool>? onToggle;
+  final bool selecting;
+  final bool checked;
+  final ValueChanged<bool> onCheck;
+  final VoidCallback onTap;
+  final VoidCallback? onUninstall;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final television = AppScope.of(context).television;
+    final meta = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    final card = GroupCard(
+      children: [
+        // Expanded 必须是 GroupCard 内 Column 的直接子级，
+        // 否则卡内 Expanded 拿到无界高度直接报错。
+        Expanded(
+          child: InkWell(
+            onTap: selecting ? () => onCheck(!checked) : onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DefaultTextStyle.merge(
+                    style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
+                    child: _ModuleTitle(
+                      module.name,
+                      adult: module.adult,
+                      maxLines: 2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${module.version.isEmpty ? tr('未标注') : module.version} · ${module.id}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: meta,
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: Text(
+                      module.error.isNotEmpty
+                          ? module.error
+                          : update != null
+                          ? tr('可更新到 {0}', [update!.version])
+                          : module.description,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: module.error.isNotEmpty
+                          ? TextStyle(color: colors.error)
+                          : update != null
+                          ? TextStyle(color: colors.primary)
+                          : theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          _moduleGroupOf(module.id),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (!selecting)
+                        FocusRing(
+                          radius: 20,
+                          child: IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: tr('卸载'),
+                            onPressed: onUninstall,
+                            icon: const Icon(Icons.delete_outline_rounded),
+                          ),
+                        ),
+                      FocusRing(
+                        radius: 20,
+                        child: selecting
+                            ? Checkbox(
+                                value: checked,
+                                onChanged: (value) => onCheck(value ?? false),
+                              )
+                            : Switch(value: enabled, onChanged: onToggle),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              ),
+            ),
+        ),
+      ],
     );
     return television && !enabled ? Opacity(opacity: 0.4, child: card) : card;
   }
@@ -1168,19 +1659,32 @@ class _IndexCard extends StatelessWidget {
 }
 
 class _ModuleTitle extends StatelessWidget {
-  const _ModuleTitle(this.text, {required this.adult});
+  const _ModuleTitle(this.text, {required this.adult, this.maxLines});
   final String text;
   final bool adult;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
-    if (!adult) return Text(text);
+    if (!adult) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      );
+    }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Row(
       spacing: 8,
       children: [
-        Flexible(child: Text(text)),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: maxLines,
+            overflow: maxLines == null ? null : TextOverflow.ellipsis,
+          ),
+        ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(

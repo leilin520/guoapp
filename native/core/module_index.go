@@ -27,7 +27,7 @@ var (
 	// 拉不到不影响另一份（与映果插件版一致）。
 	moduleIndexAddresses       = moduleIndexMirrors("zhao-zg/index")
 	moduleLegacyIndexAddresses = moduleIndexMirrors("guoapp-modules/index")
-	moduleFileAddresses = []string{
+	moduleFileAddresses        = []string{
 		"https://raw.githubusercontent.com/%s/%s/%s",
 		"https://cdn.jsdelivr.net/gh/%s@%s/%s",
 		"https://fastly.jsdelivr.net/gh/%s@%s/%s",
@@ -74,9 +74,11 @@ type moduleIndexEntry struct {
 	Category string `json:"category,omitempty"`
 	// Kind 内容类型：video/comic/novel/mixed；空按 video。
 	Kind string `json:"kind,omitempty"`
-	// Unsupported 表示本应用播不了（漫画/小说等非视频
+	// Unsupported 表示本应用读不了（小说等非视频非漫画
 	// kind，或接口版本超出支持范围），列表里展示但
-	// 不可安装。由 parseModuleIndex 计算，不读索引值。
+	// 不可安装。漫画/图集同为 kind=comic（category
+	// 区分 comic/gallery），已支持安装与阅读。
+	// 由 parseModuleIndex 计算，不读索引值。
 	Unsupported bool `json:"unsupported,omitempty"`
 }
 
@@ -96,7 +98,7 @@ func (entry moduleIndexEntry) unsupported() bool {
 		return true
 	}
 	switch entry.Kind {
-	case "", "video", "mixed":
+	case "", "video", "mixed", "comic":
 		return false
 	default:
 		return true
@@ -141,9 +143,9 @@ func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
 }
 
 // moduleIndex 拉主索引与旧索引合并去重（主索引优先，
-/// 同 id 取接口/版本较新者）；任一失败不影响另一份，
-/// 两份都失败才报错。mirror 是主索引命中的镜像序号，
-/// 供文件下载优先走同一镜像。
+// / 同 id 取接口/版本较新者）；任一失败不影响另一份，
+// / 两份都失败才报错。mirror 是主索引命中的镜像序号，
+// / 供文件下载优先走同一镜像。
 func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry, int, error) {
 	type indexResult struct {
 		entries []moduleIndexEntry

@@ -374,7 +374,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
     if (item.cover.isEmpty) return placeholder;
     return Image.network(
       item.cover,
+      // 刷新后同一条目封面 URL 不变命中缓存同步出图；URL 变了
+      // 也先保留旧图到新图首帧，不闪占位图标。
+      key: ValueKey('discover-cover-${item.id}-$decodeWidth'),
       fit: BoxFit.cover,
+      gaplessPlayback: true,
       cacheWidth: decodeWidth,
       // 豆瓣图床无 Referer 返回 418，必须带。
       headers: const {

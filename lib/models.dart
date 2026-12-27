@@ -31,6 +31,8 @@ class SourceSite {
     this.seasons = false,
     this.adult = false,
     this.vipPrompt = true,
+    this.comic = false,
+    this.image = false,
   });
   factory SourceSite.fromJson(Map<String, dynamic> json) => SourceSite(
     json['id'] as String? ?? '',
@@ -55,6 +57,8 @@ class SourceSite {
     seasons: json['seasons'] == true,
     adult: json['adult'] == true,
     vipPrompt: json['vipPrompt'] != false,
+    comic: json['comic'] == true,
+    image: json['image'] == true,
   );
   final String id;
   final String name;
@@ -74,6 +78,11 @@ class SourceSite {
   final bool seasons;
   final bool adult;
   final bool vipPrompt;
+
+  /// 漫画/图集源：详情进章节列表 + 图片阅读器，不走播放器。
+  /// [image] 为图集（单图阅读）。
+  final bool comic;
+  final bool image;
   bool get onlineSearch => pagedSearch;
   String get groupId => group.isEmpty ? id : group;
   String get groupName => groupLabel.isEmpty ? name : groupLabel;
@@ -611,6 +620,31 @@ class PlaybackPlan {
     routes: (json['routes'] as List? ?? const [])
         .map((value) => value?.toString() ?? '')
         .toList(),
+  );
+}
+
+/// 漫画/图集一章里的一页图片；[bands] > 1 表示图片横向
+/// 切条乱序（条序颠倒），阅读器还原后显示。
+class ComicPage {
+  const ComicPage({
+    required this.url,
+    this.referer = '',
+    this.bands = 0,
+    this.width = 0,
+    this.height = 0,
+  });
+  final String url;
+  final String referer;
+  final int bands;
+  final int width;
+  final int height;
+
+  factory ComicPage.fromJson(Map<String, dynamic> json) => ComicPage(
+    url: json['url'] as String? ?? '',
+    referer: json['referer'] as String? ?? '',
+    bands: intValue(json['bands']),
+    width: intValue(json['width']),
+    height: intValue(json['height']),
   );
 }
 

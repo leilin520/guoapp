@@ -72,6 +72,11 @@ type SourceDescriptor struct {
 	MatchesHost        func(host string) bool
 	BaseURL            string
 	AllowEmptyCatalog  bool
+	// Comic 表示漫画/图集源（manifest comic:true 或声明
+	// comic 能力）：详情章节进图片阅读器而非播放器。
+	// Image 表示图集源（manifest image:true，单图阅读）。
+	Comic              bool
+	Image              bool
 	NoHostRotation     bool
 	KeepDetailEpisodes bool
 	ContinuousFeed     bool
@@ -215,6 +220,23 @@ type SeasonProvider interface {
 
 type CoverDecryptProvider interface {
 	CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error)
+}
+
+// ComicPage 是漫画/图集一章里的一页图片。Bands>1 表示图片
+// 被横向切成 Bands 条乱序（条序颠倒），阅读器须还原。
+type ComicPage struct {
+	URL     string `json:"url"`
+	Referer string `json:"referer,omitempty"`
+	Bands   int    `json:"bands,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+}
+
+// ComicProvider 是漫画/图集源：分类/列表/详情与视频源同构
+// （章节即 Episode），点章节调 ComicPages 取图片页列表
+// （模块导出 comicPages(task) -> {pages:[{url,referer?,bands?}]}）。
+type ComicProvider interface {
+	ComicPages(ctx context.Context, task Task) ([]ComicPage, error)
 }
 
 var ErrCategoriesIncomplete = errors.New("categories incomplete")

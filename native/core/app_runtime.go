@@ -562,6 +562,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareCover(ctx, input.Drama)
 	case "detail":
 		return engine.nativeDetail(ctx, input.Drama)
+	case "comicPages":
+		return engine.nativeComicPages(ctx, input)
 	case "seasons":
 		return engine.nativeSeasons(ctx, input.Drama)
 	case "metadata":
@@ -781,6 +783,9 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 		chapters = lines[0].Chapters
 	}
 	if len(chapters) == 0 {
+		if p.Descriptor().Comic {
+			return nil, errors.New("该漫画暂时没有可读的章节")
+		}
 		return nil, errors.New("该剧暂时没有可播放的分集")
 	}
 	if raw.ID == drama.ID {

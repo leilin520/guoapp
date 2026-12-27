@@ -15,7 +15,9 @@ import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../reader/comic_detail_page.dart';
 import '../shell/app_shell.dart';
+import '../shell/navigation_dock.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
@@ -162,8 +164,10 @@ Future<void> openDramaDetail(
   Drama drama, {
   bool autoplay = false,
 }) {
-  Widget page(BuildContext context) =>
-      DetailPage(store: store, drama: drama, autoplay: autoplay);
+  // 漫画/图集源进章节+图片阅读器，不走视频详情/播放器。
+  Widget page(BuildContext context) => SourceSite.byId(drama.source).comic
+      ? ComicDetailPage(store: store, drama: drama, autoplay: autoplay)
+      : DetailPage(store: store, drama: drama, autoplay: autoplay);
 
   // macOS 左侧竖栏常驻，详情开在右侧内容区，不走根导航盖住侧栏。
   if (AppScope.formFactorOf(context) == FormFactor.window &&
@@ -1249,7 +1253,7 @@ class _DetailPageState extends State<DetailPage> {
               inset + left,
               clearTop,
               inset + right,
-              40 + bottom,
+              40 + bottom + _padDockExtent,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1268,7 +1272,7 @@ class _DetailPageState extends State<DetailPage> {
                   inset + left,
                   top + clearTop,
                   0,
-                  40 + bottom,
+                  40 + bottom + _padDockExtent,
                 ),
                 child: info,
               ),
@@ -1276,7 +1280,7 @@ class _DetailPageState extends State<DetailPage> {
             SizedBox(width: gap),
             Expanded(
               child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(0, top + 4, inset + right, 40 + bottom),
+                padding: EdgeInsets.fromLTRB(0, top + 4, inset + right, 40 + bottom + _padDockExtent),
                 child: episodes,
               ),
             ),
@@ -1285,8 +1289,10 @@ class _DetailPageState extends State<DetailPage> {
       },
     );
     return Scaffold(
+      extendBody: true,
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, 64),
+      bottomNavigationBar: _padDockBar(),
       body: _DetailSplitScope(
         split: split,
         child: Stack(
@@ -1300,6 +1306,58 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// 平板（移动端）详情走根导航全屏打开，Shell 底栏被盖住；
+  /// lei 要求详情页下面也要有胶囊底栏可点切换。详情页自带
+  /// 一份同款底栏（点播/直播/发现/收藏/我的），点标签切
+  /// Shell 标签并弹回根路由。电视/桌面侧栏形态不加。
+  bool get _padDock =>
+      mobilePlatform &&
+      AppScope.formFactorOf(context) == FormFactor.pad;
+
+  double get _padDockExtent =>
+      _padDock ? NavigationDock.extentOf(context) : 0;
+
+  void _dockTap(AppTab tab) {
+    AppShellState.switchTab(tab);
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).popUntil((route) => route.isFirst);
+  }
+
+  Widget? _padDockBar() {
+    if (!_padDock) return null;
+    final tabs = AppShellState.visibleTabs;
+    final selected = tabs.indexOf(AppShellState.activeTab ?? tabs.first);
+    // 与 Shell 底栏同位置：SafeArea 托起胶囊，毛玻璃透出
+    // 身后全屏封面背景（Scaffold extendBody）。
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DockedPlaybackBar(store: widget.store),
+          NavigationDock(
+            preferences: capsuleDockPreferences(widget.store.dockPreferences),
+            selectedIndex: selected < 0 ? 0 : selected,
+            onSelected: (index) => _dockTap(tabs[index]),
+            destinations: [
+              for (final tab in tabs)
+                NavigationDestination(
+                  key: ValueKey('detail-nav-${tab.name}'),
+                  icon: Icon(tab.icon),
+                  selectedIcon: Icon(tab.selectedIcon),
+                  label: tab.label,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _televisionPage(DramaDetails details) {
     if (_ready && !_entered && AppScope.of(context).television) {
       _entered = true;
@@ -1307,11 +1365,20 @@ class _DetailPageState extends State<DetailPage> {
         if (mounted) _televisionDetail.currentState?.focusPlay();
       });
     }
+    // 平板横向借电视布局但按触摸用：可滑动返回、内容可
+    // 滚动、补下载/刷新入口、底部胶囊底栏；真电视不变。
+    final touch = AppScope.formFactorOf(context) == FormFactor.pad;
     return Scaffold(
+      extendBody: true,
+      bottomNavigationBar: _padDockBar(),
       body: TelevisionDetail(
         key: _televisionDetail,
         details: details,
         store: widget.store,
+        touchMode: touch,
+        bottomInset: _padDockExtent,
+        onDownload: touch && _canDownload && _ready ? _download : null,
+        onRefresh: touch && !details.loading ? _refresh : null,
         status: _episodeStatus(details, autofocus: true),
         onResume: _ready
             ? () => _play(details.resumeIndex, resume: true)
@@ -1397,6 +1464,10 @@ class _DetailPageState extends State<DetailPage> {
         drama: drama,
         radius: m.coverRadius,
         details: m != _phone || drama.vip || drama.badge.isNotEmpty,
+        // 首帧防闪：同色占位无图标，低清（默认 decodeWidth
+        // 命中列表缓存）同步出图。
+        placeholderColor: Theme.of(context).colorScheme.surface,
+        placeholderIcon: false,
       ),
     ),
   );

@@ -80,7 +80,9 @@ class DramaCover extends StatelessWidget {
     );
     Widget image = !imagesDisabled && drama.id.isNotEmpty
         ? CoverImage(
-            key: ValueKey('${drama.id}\u0000${drama.cover}'),
+            // 稳定身份作 key：签名 URL 轮换（红果刷新）不重建
+            // State，不闪占位、不重播淡入。
+            key: ValueKey(CoverLoader.stableKey(drama)),
             drama: drama,
             repository: AppScope.of(context).repository,
             placeholder: placeholder,
@@ -126,13 +128,20 @@ class DramaCover extends StatelessWidget {
                 ),
               ),
             ),
-          if (details && (drama.badge.isNotEmpty || drama.episodes > 0))
+          if (details &&
+              (drama.badge.isNotEmpty ||
+                  drama.episodes > 0 &&
+                      !SourceSite.byId(drama.source).image))
             Positioned(
               left: 9,
               bottom: 9,
               child: Text(
                 drama.badge.isNotEmpty
                     ? drama.badge
+                    : SourceSite.byId(drama.source).image
+                    ? ''
+                    : SourceSite.byId(drama.source).comic
+                    ? tr('共 {0} 话', [drama.episodes])
                     : tr('共 {0} 集', [drama.episodes]),
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
@@ -237,6 +246,10 @@ class _CoverImageState extends State<CoverImage>
   bool _cacheRecovered = false;
   CoverAsset? _failedAsset;
 
+  /// 同步命中已加载资产（滚动回收/刷新重建）：首帧直接出图，
+  /// 解码未就绪也不闪占位图标、不重播淡入。
+  bool _instant = false;
+
   @override
   void initState() {
     super.initState();
@@ -268,10 +281,11 @@ class _CoverImageState extends State<CoverImage>
         _metadataChanged,
       );
     }
+    // 只换了签名参数的封面 URL（稳定身份不变）不重载：
+    // 继续显示已出图的封面，刷新不闪。
     if (oldWidget.repository != widget.repository ||
-        oldWidget.drama.source != widget.drama.source ||
-        oldWidget.drama.id != widget.drama.id ||
-        oldWidget.drama.cover != widget.drama.cover) {
+        CoverLoader.stableKey(oldWidget.drama) !=
+            CoverLoader.stableKey(widget.drama)) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
       _revision = widget.repository.catalogUpdates.coverRevision(
@@ -333,11 +347,20 @@ class _CoverImageState extends State<CoverImage>
     _request?.cancel();
     _request = null;
     _resetFade();
+    _instant = false;
     if (allowCached) {
+      final peeked = CoverLoader.peek(widget.drama);
+      if (peeked != null) {
+        _direct = peeked;
+        _asset = null;
+        _instant = true;
+        return;
+      }
       final cached = widget.repository.cachedCover(widget.drama);
       if (cached != null) {
         _direct = cached;
         _asset = null;
+        _instant = true;
         return;
       }
       _direct = null;
@@ -391,9 +414,11 @@ class _CoverImageState extends State<CoverImage>
     }
     if (!mounted) return;
     _request?.cancel();
+    CoverLoader.forget(widget.drama);
     setState(() {
       _request = null;
       _direct = null;
+      _instant = false;
       _resetFade();
       _failed = _retryOnFailure = false;
       _failedAsset = null;
@@ -410,6 +435,7 @@ class _CoverImageState extends State<CoverImage>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         widget.repository.forgetCover(widget.drama);
+        CoverLoader.forget(widget.drama);
         setState(() => _load(allowCached: false));
       });
       return widget.placeholder;
@@ -443,6 +469,9 @@ class _CoverImageState extends State<CoverImage>
     bool wasSynchronouslyLoaded,
   ) {
     if (wasSynchronouslyLoaded || _fadeComplete) return child;
+    // 已加载过的封面重建：不闪占位图标、不重播淡入，
+    // 解码完成直接上图（gaplessPlayback 保旧帧）。
+    if (_instant) return child;
     if (frame == null) {
       _asyncDecoding = true;
       return widget.placeholder;
@@ -476,6 +505,7 @@ class _CoverImageState extends State<CoverImage>
       return Image.memory(
         bytes,
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         cacheWidth: widget.decodeWidth,
         opacity: opacity,
         excludeFromSemantics: true,
@@ -486,6 +516,7 @@ class _CoverImageState extends State<CoverImage>
     return Image.file(
       File(asset.path!),
       fit: BoxFit.cover,
+      gaplessPlayback: true,
       cacheWidth: widget.decodeWidth,
       opacity: opacity,
       excludeFromSemantics: true,

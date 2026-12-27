@@ -399,6 +399,10 @@ abstract class AppRepository {
   CoverAsset? cachedCover(Drama drama) => null;
   void forgetCover(Drama drama) {}
   Future<DramaDetail> detail(Drama drama);
+
+  /// 漫画/图集一章的图片页列表（模块 comicPages）。
+  Future<List<ComicPage>> comicPages(Drama drama, Episode episode) async =>
+      throw AppFailure(tr('当前环境不支持漫画阅读'));
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> fallback(PlaybackPlan current);
   Future<void> cancelPlayback();
@@ -1057,6 +1061,7 @@ class NativeRepository extends AppRepository {
     'cover',
     'prepareCover',
     'detail',
+    'comicPages',
     'seasons',
     'metadata',
     'resolve',
@@ -1097,6 +1102,7 @@ class NativeRepository extends AppRepository {
     'danmaku',
     'preload',
     'detail',
+    'comicPages',
     'seasons',
     'followCheck',
     'followSeasons',
@@ -1563,6 +1569,20 @@ class NativeRepository extends AppRepository {
   Future<DramaDetail> detail(Drama drama) async => DramaDetail.fromJson(
     await _call({'action': 'detail', 'drama': drama.toJson()}),
   );
+
+  @override
+  Future<List<ComicPage>> comicPages(Drama drama, Episode episode) async {
+    final result = await _call({
+      'action': 'comicPages',
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+    });
+    return [
+      for (final row in result['pages'] as List? ?? const [])
+        if (row is Map) ComicPage.fromJson(Map<String, dynamic>.from(row)),
+    ].where((page) => page.url.isNotEmpty).toList();
+  }
 
   @override
   Future<List<DramaSeason>> seasons(Drama drama) async {

@@ -19,6 +19,8 @@ type nativeSourceInfo struct {
 	Seasons          bool       `json:"seasons"`
 	Adult            bool       `json:"adult"`
 	VIPPrompt        bool       `json:"vipPrompt"`
+	Comic            bool       `json:"comic,omitempty"`
+	Image            bool       `json:"image,omitempty"`
 }
 
 func (engine *nativeEngine) sourceList() []nativeSourceInfo {
@@ -34,6 +36,7 @@ func (engine *nativeEngine) sourceList() []nativeSourceInfo {
 			ID: id, Name: descriptor.Name, Description: descriptor.Description,
 			Group: descriptor.Group, GroupName: descriptor.GroupName, EntryName: descriptor.EntryName,
 			Available: nativeSourceAvailable(id), VIPPrompt: !descriptor.SkipVIPPrompt, Adult: descriptor.Adult,
+			Comic: descriptor.Comic, Image: descriptor.Image,
 		}
 		_, search := providerAs[Searcher](p)
 		_, warningSearch := providerAs[WarningSearcher](p)

@@ -18,7 +18,9 @@ const _boxHeight = 1080.0;
 const _width = 384;
 const _height = 216;
 const _sigma = 108.0;
-const _opacity = .5;
+// 封面毛玻璃铺满全屏：不透明度拉高，配合详情页暗化渐变
+// 保可读性；旧 .5 叠暗化后近纯色，看不出封面。
+const _opacity = .9;
 const _sampleWidth = 32;
 
 class PosterGlow extends StatefulWidget {
@@ -131,14 +133,53 @@ class _PosterGlowState extends State<PosterGlow> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (_image) {
-    final image? => RawImage(
-      image: image,
-      fit: BoxFit.fill,
-      filterQuality: FilterQuality.medium,
-    ),
-    null => const SizedBox.expand(),
-  };
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      // 首帧垫底：列表已解码的低清封面（默认 decodeWidth
+      // 命中图片缓存同步出图）模糊铺满，同色无图标占位，
+      // 不先闪纯底色再跳出毛玻璃。渲染尺寸压到 160x90
+      // 再放大，模糊成本低（同 CoverBackdrop 口径）。
+      ClipRect(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: 160,
+            height: 90,
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: 7,
+                  sigmaY: 7,
+                  tileMode: ui.TileMode.clamp,
+                ),
+                child: DramaCover(
+                  drama: widget.drama,
+                  radius: 0,
+                  details: false,
+                  placeholderColor: widget.background,
+                  placeholderIcon: false,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      // 精修毛玻璃（色调/噪点/渐弱）就绪后淡入盖住垫底。
+      AnimatedOpacity(
+        opacity: _image == null ? 0 : 1,
+        duration: const Duration(milliseconds: 250),
+        child: switch (_image) {
+          final image? => RawImage(
+            image: image,
+            fit: BoxFit.fill,
+            filterQuality: FilterQuality.medium,
+          ),
+          null => const SizedBox.expand(),
+        },
+      ),
+    ],
+  );
 }
 
 Uint8List _render((Uint8List, int, int, int) job) {
@@ -293,12 +334,12 @@ double _fade(int x, int y) {
   final dy = (y + .5) * _boxHeight / _height;
   final distance =
       math.sqrt(dx * dx + dy * dy) / (1.4 * math.min(_boxWidth, _boxHeight));
-  // 右上最亮、向左下渐弱，但保留五成五底量铺满全屏，
+  // 右上最亮、向左下渐弱，但保留八成底量铺满全屏，
   // 不再淡到纯底色（可读性由详情页暗化渐变保证）。
   if (distance <= .45) return 1;
-  if (distance >= 1) return .55;
+  if (distance >= 1) return .8;
   final t = (distance - .45) / .55;
-  return .55 + .45 * (1 - t * t * (3 - 2 * t));
+  return .8 + .2 * (1 - t * t * (3 - 2 * t));
 }
 
 Float64List _blur(Float64List values, int width, int height, double sigma) {

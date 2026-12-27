@@ -47,6 +47,10 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"metadata":        {reflect.TypeFor[MetadataEnricher]()},
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
+	"comic":           {reflect.TypeFor[ComicProvider]()},
+	// library（站源账号收藏同步）暂未实现：容忍声明，
+	// 不映射接口，模块其余功能照常（如 jmcomic）。
+	"library": {},
 }
 
 type ModuleRanking struct {
@@ -68,6 +72,12 @@ type ModuleManifest struct {
 	Adult             *bool               `json:"adult"`
 	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
+	// Comic/Image/CoverAspect 是漫画/图集模块声明：
+	// comic:true 进图片阅读器，image:true 为图集单图，
+	// coverAspect 如 portrait（仅记录，暂不驱动布局）。
+	Comic              bool     `json:"comic"`
+	Image              bool     `json:"image"`
+	CoverAspect        string   `json:"coverAspect"`
 	Group              string   `json:"group"`
 	GroupName          string   `json:"groupName"`
 	EntryName          string   `json:"entryName"`
@@ -407,6 +417,8 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		Name:              module.manifest.Name,
 		Description:       module.manifest.Description,
 		AllowEmptyCatalog: module.manifest.AllowEmptyCatalog,
+		Comic:             module.manifest.Comic || module.capabilities[reflect.TypeFor[ComicProvider]()],
+		Image:             module.manifest.Image,
 		ValidCategory:     module.validCategory,
 
 		Group:              module.manifest.Group,

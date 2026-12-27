@@ -83,6 +83,10 @@ class TelevisionDetail extends StatefulWidget {
     required this.onSeason,
     required this.onDescription,
     this.onOtherFollows,
+    this.touchMode = false,
+    this.bottomInset = 0,
+    this.onDownload,
+    this.onRefresh,
   });
   final DramaDetails details;
   final LocalStore store;
@@ -92,6 +96,16 @@ class TelevisionDetail extends StatefulWidget {
   final ValueChanged<DramaSeason> onSeason;
   final VoidCallback onDescription;
   final VoidCallback? onOtherFollows;
+
+  /// 平板横向借用本布局时为 true：触摸操作（可滑动返回、
+  /// 内容可滚动、选集可翻行），并补下载/刷新入口。
+  /// 真电视为 false，遥控焦点逻辑不变。
+  final bool touchMode;
+
+  /// 底部胶囊底栏占高，内容滚动到底时留白不被遮住。
+  final double bottomInset;
+  final VoidCallback? onDownload;
+  final VoidCallback? onRefresh;
 
   @override
   State<TelevisionDetail> createState() => TelevisionDetailState();
@@ -136,7 +150,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _actionCount =>
       2 +
       (widget.onOtherFollows == null ? 0 : 1) +
-      (_details.drama.description.isEmpty ? 0 : 1);
+      (_details.drama.description.isEmpty ? 0 : 1) +
+      (widget.touchMode && widget.onDownload != null ? 1 : 0) +
+      (widget.touchMode && widget.onRefresh != null ? 1 : 0);
 
   int get _seasonIndex =>
       _season ??
@@ -414,7 +430,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (!_available.contains(_row)) _row = _Row.actions;
     _action = _action.clamp(0, _actionCount - 1);
     return PopScope(
-      canPop: widget.onResume == null || (_row == _Row.actions && _action == 0),
+      // 电视：先把焦点收回播放键再返回。平板横向是触摸，
+      // 点过选集/收藏后也要能滑动/按键返回，不能禁 pop。
+      canPop:
+          widget.touchMode ||
+          widget.onResume == null ||
+          (_row == _Row.actions && _action == 0),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) focusPlay();
       },
@@ -441,8 +462,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 ..._backdrop(),
                 Positioned.fill(
                   child: SingleChildScrollView(
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.only(top: 36),
+                    // 小平板横向高度不够时内容可滚动，不裁切；
+                    // 电视保持不可滚动（遥控选集翻行）。
+                    physics: widget.touchMode
+                        ? const ClampingScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.only(
+                      top: 36,
+                      bottom: 24 + widget.bottomInset,
+                    ),
                     child: _content(),
                   ),
                 ),
@@ -459,15 +487,17 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   /// 两层暗化渐变。左上竖版封面在 _header 里，不受影响；
   /// 无封面时 PosterGlow 为空，退回纯底色。
   List<Widget> _backdrop() {
+    // 封面毛玻璃铺满全屏：暗化只保可读性，不压成纯色/暗色
+    // （旧值横竖两层叠加后封面几乎看不见）。
     final (sideStops, sideColors) = _eased(_background, const [
-      (0, .85),
-      (.45, .62),
-      (1, .38),
+      (0, .68),
+      (.45, .42),
+      (1, .18),
     ]);
     final (verticalStops, verticalColors) = _eased(_background, const [
-      (0, .3),
-      (.5, .45),
-      (1, .85),
+      (0, .08),
+      (.5, .22),
+      (1, .55),
     ]);
     return [
       Positioned.fill(
@@ -548,9 +578,61 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           padding: const EdgeInsets.fromLTRB(_inset, 12, _inset, 0),
           child: _grid(),
         ),
+        // 平板触摸没有遥控翻行：网格只露两行+渐隐第三行，
+        // 给上下翻行按钮，否则第 3 行以后的集数够不到。
+        if (widget.touchMode && _maxTop > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(_inset, 4, _inset, 0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                Text(
+                  '${_episodes[_start + _top * _columns].number}'
+                  '-${_episodes[math.min(_start + (_top + 2) * _columns, _end) - 1].number}',
+                  style: _text(12, 16, const Color(0xFF9A9AAA)),
+                ),
+                _pageButton(
+                  Icons.keyboard_arrow_up_rounded,
+                  tr('上一行'),
+                  _top > 0 ? () => setState(() => _top--) : null,
+                ),
+                _pageButton(
+                  Icons.keyboard_arrow_down_rounded,
+                  tr('下一行'),
+                  _top < _maxTop ? () => setState(() => _top++) : null,
+                ),
+              ],
+            ),
+          ),
       ],
     ],
   );
+
+  Widget _pageButton(IconData icon, String tooltip, VoidCallback? onTap) =>
+      Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          onTap: onTap,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: onTap == null ? .04 : .12),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: SizedBox(
+              width: 52,
+              height: 36,
+              child: Icon(
+                icon,
+                size: 22,
+                color: Colors.white.withValues(
+                  alpha: onTap == null ? .3 : .9,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _header() {
     final drama = _details.drama;
@@ -594,7 +676,29 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             child: SizedBox(
               width: 150,
               height: 225,
-              child: DramaCover(drama: drama, radius: 10, details: false),
+              // 首帧防闪（同手机详情）：低清垫底同步出图，
+              // 高清层透明占位淡入；占位同背景色、无图标，
+              // 不闪浅灰块+图标。左上竖版封面保留。
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DramaCover(
+                    drama: drama,
+                    radius: 10,
+                    details: false,
+                    placeholderColor: _background,
+                    placeholderIcon: false,
+                  ),
+                  DramaCover(
+                    drama: drama,
+                    radius: 10,
+                    details: false,
+                    decodeWidth: 750,
+                    placeholderColor: Colors.transparent,
+                    placeholderIcon: false,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -753,12 +857,29 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           widget.onDescription,
         ),
+      // 平板横向补下载/刷新（追加在末尾，不打乱已有顺序）。
+      if (widget.touchMode && widget.onDownload case final onDownload?)
+        (
+          Icons.download_rounded,
+          tr('下载选集'),
+          FontWeight.w500,
+          20.0,
+          onDownload,
+        ),
+      if (widget.touchMode && widget.onRefresh case final onRefresh?)
+        (
+          Icons.refresh_rounded,
+          tr('刷新'),
+          FontWeight.w500,
+          20.0,
+          onRefresh,
+        ),
     ];
   }
 
   Widget _actions() {
     final buttons = _actionItems;
-    return Row(
+    final row = Row(
       spacing: 12,
       children: [
         for (final (index, (icon, label, weight, padding, _))
@@ -788,6 +909,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           ),
       ],
     );
+    // 小平板横向动作行可能超宽（补了下载/刷新后）：横滑不裁切。
+    return widget.touchMode
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: row,
+          )
+        : row;
   }
 
   Widget _tabStrip({

@@ -33,12 +33,18 @@ class CoverDecoder {
     final directory = Directory(
       path.join(path.dirname(original), 'compatible-v1'),
     );
-    final key =
-        '${path.basenameWithoutExtension(original)}-${stat.modified.microsecondsSinceEpoch}-${stat.size}';
+    // 转换产物路径只按原图名定（原图名本身是源+封面地址的
+    // 哈希）：旧 key 带原图 mtime/大小，原图被重新下载一次
+    // 路径就变，Image.file 换 provider 重新解码，列表里闪
+    // 一下占位。原图比产物新才重转，路径保持不变。
+    final key = path.basenameWithoutExtension(original);
     final target = File(path.join(directory.path, '$key.jpg'));
     if (!force && await _isJPEG(target)) {
-      await target.setLastModified(DateTime.now());
-      return target.path;
+      final converted = await target.stat();
+      if (!converted.modified.isBefore(stat.modified)) {
+        await target.setLastModified(DateTime.now());
+        return target.path;
+      }
     }
     if (_pending.containsKey(key)) return _pending[key]!;
     if (_pending.length >= 96) throw AppFailure(tr('海报正在处理，请稍后重试'));

@@ -5,6 +5,9 @@ import 'models.dart';
 
 class CoverRequest {
   CoverRequest._(this._start);
+  CoverRequest._completed(CoverAsset asset) : _start = (() async => asset) {
+    _result.complete(asset);
+  }
   final Future<CoverAsset> Function() _start;
   final _result = Completer<CoverAsset>();
   Timer? _delay;
@@ -32,16 +35,95 @@ class CoverRequest {
 abstract final class CoverLoader {
   static const _limit = 6;
   static const _delay = Duration(milliseconds: 150);
+  static const _assetLimit = 512;
   static final _waiting = <CoverRequest>[];
   static var _running = 0;
   static var _recent = 0;
   static Timer? _recentTimer;
 
-  static Future<CoverAsset>? cached(AppRepository repository, Drama drama) =>
-      repository.coverCached(drama) ? repository.cover(drama) : null;
+  /// 已完成封面按稳定身份缓存：红果等源的封面 URL 带签名
+  /// 参数（byteimg 的 x-expires/x-signature 一类），每次刷新
+  /// 目录 URL 都变，仓库缓存 key（id+完整 URL）随之失效，
+  /// 列表滚动回收/刷新重建时只能重新走一遍加载，先闪占位
+  /// 图标再淡入。这里按「源+剧 id+去签名参数的封面路径」
+  /// 记已完成资产，重建时同步命中（peek），不再闪。
+  static final _assets = <String, CoverAsset>{};
+  static final _inflight = <String, Future<CoverAsset>>{};
+
+  /// 签名参数轮换的已知图床：去掉 query 后路径即封面身份。
+  /// 其它源保留完整 URL，避免把靠 query 区分图片的封面合并。
+  static const _signedHosts = [
+    'byteimg.com',
+    'bytecdn.cn',
+    'doubanio.com',
+    'pstatp.com',
+  ];
+
+  static String stableKey(Drama drama) =>
+      '${drama.source}\u0000${drama.id}\u0000${_normalizeCover(drama.cover)}';
+
+  static String _normalizeCover(String cover) {
+    final trimmed = cover.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty || uri.query.isEmpty) return trimmed;
+    final signed = _signedHosts.any(
+      (host) => uri.host == host || uri.host.endsWith('.$host'),
+    );
+    if (!signed) return trimmed;
+    return '${uri.scheme}://${uri.host}${uri.path}';
+  }
+
+  /// 同步取已完成资产（无则 null）。控件重建时先查这里，
+  /// 命中直接出图，不经 FutureBuilder 的等待帧。
+  static CoverAsset? peek(Drama drama) {
+    final key = stableKey(drama);
+    final asset = _assets.remove(key);
+    if (asset != null) _assets[key] = asset;
+    return asset;
+  }
+
+  /// 资产失效（文件被清/解码失败）时忘掉稳定缓存，
+  /// 下次重新走仓库加载，不会反复命中坏资产。
+  static void forget(Drama drama) => _assets.remove(stableKey(drama));
+
+  static void _remember(String key, CoverAsset asset) {
+    // 内存资产（无痕源/字节封面）不进长驻缓存，避免无痕
+    // 封面在仓库清理后仍被这里留住；文件资产只记路径。
+    if (asset.path == null) return;
+    _assets.remove(key);
+    _assets[key] = asset;
+    if (_assets.length > _assetLimit) _assets.remove(_assets.keys.first);
+  }
+
+  static Future<CoverAsset> _track(
+    AppRepository repository,
+    Drama drama,
+    String key,
+  ) {
+    final pending = _inflight[key];
+    if (pending != null) return pending;
+    final future = repository.cover(drama).then((asset) {
+      _remember(key, asset);
+      return asset;
+    });
+    _inflight[key] = future;
+    future.whenComplete(() => _inflight.remove(key)).ignore();
+    return future;
+  }
+
+  static Future<CoverAsset>? cached(AppRepository repository, Drama drama) {
+    final hit = peek(drama);
+    if (hit != null) return Future.value(hit);
+    return repository.coverCached(drama)
+        ? _track(repository, drama, stableKey(drama))
+        : null;
+  }
 
   static CoverRequest request(AppRepository repository, Drama drama) {
-    final request = CoverRequest._(() => repository.cover(drama));
+    final hit = peek(drama);
+    if (hit != null) return CoverRequest._completed(hit);
+    final key = stableKey(drama);
+    final request = CoverRequest._(() => _track(repository, drama, key));
     final idle = _recent == 0;
     _recent++;
     (_recentTimer ??= Timer(const Duration(milliseconds: 200), () {

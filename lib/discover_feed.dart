@@ -141,8 +141,7 @@ Future<List<DiscoverItem>> _fetchCollection(String id) async {
       if (entry is! Map) continue;
       final title = '${entry['title'] ?? ''}'.trim();
       if (title.isEmpty) continue;
-      final cover = entry['cover'];
-      final coverUrl = cover is Map ? '${cover['url'] ?? ''}' : '';
+      final coverUrl = _coverUrl(entry);
       final ratingRaw = entry['rating'];
       final rating = ratingRaw is Map
           ? (ratingRaw['value'] as num?)?.toDouble() ?? 0
@@ -168,4 +167,36 @@ Future<List<DiscoverItem>> _fetchCollection(String id) async {
   } finally {
     client.close(force: true);
   }
+}
+
+/// 各集合封面字段不统一（实测 2026-12-27）：
+/// movie_hot_gaia/movie_showing 是 cover.url，tv/show/animation
+/// （tv_domestic/tv_hot/show_hot/tv_animation）只有 pic.large/
+/// pic.normal，movie_weekly_best 是 cover_url + pic。只读
+/// cover.url 会让后几类分区封面全空（占位图标）。逐个候选
+/// 兼容：字符串直取，Map 取 url/large/normal，List 取首个。
+/// pic.large 是 m_ratio_poster（中等尺寸）优先于可能是原图
+/// 的 cover.url，下载更快；s_ratio_poster 升到 m_ratio。
+String _coverUrl(Map entry) {
+  String? pick(Object? value) => switch (value) {
+    String text when text.trim().isNotEmpty => text.trim(),
+    Map map =>
+      pick(map['large']) ?? pick(map['url']) ?? pick(map['normal']),
+    List list => list.isEmpty ? null : pick(list.first),
+    _ => null,
+  };
+  final raw =
+      pick(entry['pic']) ??
+      pick(entry['cover']) ??
+      pick(entry['cover_url']) ??
+      pick(entry['pic_url']) ??
+      pick(entry['image']) ??
+      pick(entry['images']) ??
+      pick(entry['poster']) ??
+      pick(entry['photos']) ??
+      '';
+  var url = raw.replaceFirst('s_ratio_poster', 'm_ratio_poster');
+  if (url.startsWith('//')) url = 'https:$url';
+  if (url.startsWith('http://')) url = 'https://${url.substring(7)}';
+  return url;
 }

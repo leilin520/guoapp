@@ -106,11 +106,15 @@ func TestModuleIndexPathAndUnsupportedKinds(t *testing.T) {
 	raw := []byte(`{"format":1,"modules":[
 		{"id":"sub","name":"Sub","version":"1.0.0","api":1,"adult":false,"repo":"zhao-zg/guoapp-modules","tag":"v1.0.0","sha256":{"manifest.json":"` + hash + `","main.js":"` + hash + `"},"category":"video","kind":"video","path":"sub"},
 		{"id":"comic1","name":"Comic","version":"1.0.0","api":1,"adult":false,"repo":"zhao-zg/guoapp-modules","tag":"v1.0.0","sha256":{"manifest.json":"` + hash + `","main.js":"` + hash + `"},"category":"comic","kind":"comic","path":"comic1"},
+		{"id":"gallery1","name":"Gallery","version":"1.0.0","api":1,"adult":true,"repo":"zhao-zg/guoapp-modules","tag":"v1.0.0","sha256":{"manifest.json":"` + hash + `","main.js":"` + hash + `"},"category":"gallery","kind":"comic","path":"gallery1"},
+		{"id":"novel1","name":"Novel","version":"1.0.0","api":1,"adult":false,"repo":"zhao-zg/guoapp-modules","tag":"v1.0.0","sha256":{"manifest.json":"` + hash + `","main.js":"` + hash + `"},"category":"novel","kind":"novel","path":"novel1"},
 		{"id":"evil","name":"Evil","version":"1.0.0","api":1,"adult":false,"repo":"zhao-zg/guoapp-modules","tag":"v1.0.0","sha256":{"manifest.json":"` + hash + `","main.js":"` + hash + `"},"path":"../evil"}
 	]}`)
 	entries, err := parseModuleIndex(raw)
-	if err != nil || len(entries) != 2 || entries[0].Path != "sub" || entries[0].Unsupported ||
-		entries[1].ID != "comic1" || !entries[1].Unsupported {
+	if err != nil || len(entries) != 4 || entries[0].Path != "sub" || entries[0].Unsupported ||
+		entries[1].ID != "comic1" || entries[1].Unsupported ||
+		entries[2].ID != "gallery1" || entries[2].Unsupported ||
+		entries[3].ID != "novel1" || !entries[3].Unsupported {
 		t.Fatalf("entries = %+v, %v", entries, err)
 	}
 }
