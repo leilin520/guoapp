@@ -303,7 +303,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                           fontSize: 13,
                         ),
                       ),
-                      if (drama.tags.isNotEmpty) ...[
+                      // 图集标签不在封面右侧列里排（会被封面挤到右侧、
+                      // 左边空起），移到封面行下方整行排；漫画仍在标题下。
+                      if (!_gallery && drama.tags.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         _tags(drama),
                       ],
@@ -313,6 +315,14 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               ],
             ),
           ),
+          if (_gallery && drama.tags.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            // 与封面行同左距：整行宽度、左对齐贴边，三列排。
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: _tags(drama),
+            ),
+          ],
           if (drama.description.trim().isNotEmpty) ...[
             const SizedBox(height: 16),
             Padding(
@@ -332,7 +342,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
-  /// 分类标签：图集一行三列等宽排版，漫画按内容宽度 Wrap。
+  /// 分类标签：图集在封面行下方整行宽度三列等宽、左对齐贴边，
+  /// 漫画在标题下按内容宽度 Wrap。
   Widget _tags(Drama drama) {
     final tags = drama.tags.take(12).toList();
     Chip chip(String tag, [double? width]) => Chip(
@@ -365,6 +376,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       builder: (context, box) {
         final width = (box.maxWidth - 12) / 3;
         return Wrap(
+          alignment: WrapAlignment.start,
           spacing: 6,
           runSpacing: 6,
           children: [
@@ -376,6 +388,48 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
+  /// 开始阅读胶囊：文字强制一行不换行，槽位放不下时
+  /// 图标+文字整体等比缩小（FittedBox scaleDown）。
+  Widget _startButton(List<Episode> episodes, int resume, bool started) =>
+      FilledButton(
+        onPressed: episodes.isEmpty ? null : () => _openReader(resume),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 50),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(25),
+          ),
+          iconSize: 22,
+          textStyle: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.menu_book_rounded),
+              const SizedBox(width: 8),
+              Text(
+                _gallery
+                    ? tr('开始阅读')
+                    : started
+                    ? tr('继续阅读')
+                    : tr('开始阅读'),
+                maxLines: 1,
+                softWrap: false,
+              ),
+            ],
+          ),
+        ),
+      );
+
+  /// 开始阅读 / 加入书架（已在书架）/ 收藏三胶囊强制一行：
+  /// 窄屏按三钮自然宽度比例 Expanded 分配，放不下时各钮内容
+  /// 等比缩小、文字不换行；宽屏（平板/横屏/桌面）保持开始阅读
+  /// 撑满剩余、另两钮按内容宽度的原排版。
   Widget _actions(
     Drama drama,
     List<Episode> episodes,
@@ -384,33 +438,48 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   ) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: FilledButton.icon(
-              onPressed: episodes.isEmpty ? null : () => _openReader(resume),
-              icon: const Icon(Icons.menu_book_rounded),
-              label: Text(
-                _gallery
-                    ? tr('开始阅读')
-                    : started
-                    ? tr('继续阅读')
-                    : tr('开始阅读'),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth >= 440) {
+            return Row(
+              children: [
+                Expanded(child: _startButton(episodes, resume, started)),
+                const SizedBox(width: 10),
+                BookshelfPill(store: widget.store, drama: drama, height: 50),
+                const SizedBox(width: 10),
+                FollowPill(store: widget.store, drama: drama, height: 50),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(
+                flex: 37,
+                child: _startButton(episodes, resume, started),
               ),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 50),
-                textStyle: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 34,
+                child: BookshelfPill(
+                  store: widget.store,
+                  drama: drama,
+                  height: 50,
+                  fillWidth: true,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          BookshelfPill(store: widget.store, drama: drama, height: 50),
-          const SizedBox(width: 10),
-          FollowPill(store: widget.store, drama: drama, height: 50),
-        ],
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 30,
+                child: FollowPill(
+                  store: widget.store,
+                  drama: drama,
+                  height: 50,
+                  fillWidth: true,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

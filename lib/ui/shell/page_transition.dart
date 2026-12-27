@@ -93,6 +93,12 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
   _Motion? _incoming;
   _Motion? _outgoing;
 
+  /// 非全宽入场（fadeSlide/fade）期间垫在入场页之下的旧页：
+  /// 入场页只平移 24px 且自带不透底，旧页留着填平移露出的
+  /// 边缘缝，转场中不先露全局背景、内容随后才到。入场结束
+  /// 时缝已闭合，移除旧页不闪。
+  int? _leaving;
+
   Curve get _slideCurve => widget.animation == PageAnimation.nonlinear
       ? PageMotion.nonlinearCurve
       : PageMotion.entranceCurve;
@@ -100,8 +106,12 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
   double get _t => _slideCurve.transform(_controller.value);
 
   void _onStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _outgoing != null) {
-      setState(() => _outgoing = null);
+    if (status == AnimationStatus.completed &&
+        (_outgoing != null || _leaving != null)) {
+      setState(() {
+        _outgoing = null;
+        _leaving = null;
+      });
     }
   }
 
@@ -111,6 +121,7 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
     if (oldWidget.animation != widget.animation ||
         oldWidget.fullWidthSlide != widget.fullWidthSlide) {
       _incoming = _outgoing = null;
+      _leaving = null;
       _controller.value = 1;
     }
     if (oldWidget.index == widget.index) return;
@@ -120,17 +131,22 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
     switch (widget.animation) {
       case PageAnimation.none:
         _incoming = _outgoing = null;
+        _leaving = null;
         _controller.value = 1;
         return;
       case PageAnimation.fadeSlide when widget.fullWidthSlide:
+        _leaving = null;
         _retargetSlide(oldWidget.index, next);
         _controller.duration = PageMotion.entranceDuration;
       case PageAnimation.fadeSlide || PageAnimation.fade:
         _incoming = _outgoing = null;
+        // 旧页垫底到入场结束（见 _leaving），不先露背景。
+        _leaving = oldWidget.index;
         _controller.duration = widget.keepAlive
             ? PageMotion.entranceDuration
             : const Duration(milliseconds: 200);
       case PageAnimation.nonlinear:
+        _leaving = null;
         _retargetSlide(oldWidget.index, next);
         _controller.duration = PageMotion.nonlinearDuration;
     }
@@ -165,14 +181,24 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
 
   @override
   Widget build(BuildContext context) {
+    // 旧页（_leaving）排最底，入场页在其上平移盖住；
+    // 槽位带 key，重排不丢各页状态。
+    final leaving = _leaving != widget.index ? _leaving : null;
+    final order = [
+      if (leaving != null) leaving,
+      for (var i = 0; i < widget.children.length; i++)
+        if (i != leaving) i,
+    ];
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          for (final (i, child) in widget.children.indexed)
+          for (final i in order)
             _PageSlot(
+              key: ValueKey(i),
               active: i == widget.index,
-              visible: i == widget.index || i == _outgoing?.index,
+              visible:
+                  i == widget.index || i == _outgoing?.index || i == _leaving,
               child: _SlotTransition(
                 animation: _controller,
                 slideCurve: _slideCurve,
@@ -186,12 +212,16 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
                 direction: _direction,
                 distance: widget.keepAlive ? PageMotion.entranceDistance : 12,
                 child: switch (i) {
-                  _ when !widget.keepAlive &&
+                  _
+                      when !widget.keepAlive &&
                           i != widget.index &&
-                          i != _outgoing?.index =>
+                          i != _outgoing?.index &&
+                          i != _leaving =>
                     const SizedBox.shrink(),
-                  _ when widget.pageBackdrop => PageBackdrop(child: child),
-                  _ => child,
+                  _ when widget.pageBackdrop => PageBackdrop(
+                    child: widget.children[i],
+                  ),
+                  _ => widget.children[i],
                 },
               ),
             ),
@@ -209,9 +239,7 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
                     gradient: LinearGradient(
                       colors: [
                         Theme.of(context).colorScheme.surface,
-                        Theme.of(
-                          context,
-                        ).colorScheme.surface.withAlpha(0),
+                        Theme.of(context).colorScheme.surface.withAlpha(0),
                       ],
                     ),
                   ),

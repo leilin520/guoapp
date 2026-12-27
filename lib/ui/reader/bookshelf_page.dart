@@ -25,62 +25,85 @@ Future<void> _toggleBookshelf(
 });
 
 /// 加入/移出书架胶囊按钮，与开始阅读、收藏同一行（漫画/图集详情）。
+/// [fillWidth] 时撑满外层给的宽度（Expanded 槽位），文字强制一行
+/// 不换行，槽位放不下时图标+文字整体等比缩小。
 class BookshelfPill extends StatelessWidget {
   const BookshelfPill({
     super.key,
     required this.store,
     required this.drama,
     this.height = 50,
+    this.fillWidth = false,
   });
   final LocalStore store;
   final Drama drama;
   final double height;
+  final bool fillWidth;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
       final shelved = store.isOnBookshelf(drama.id);
+      final style = FilledButton.styleFrom(
+        minimumSize: Size(0, height),
+        padding: fillWidth
+            ? const EdgeInsets.symmetric(horizontal: 10)
+            : EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(height / 2),
+        ),
+        iconSize: height * 0.45,
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontSize: height >= 44 ? 15 : 14,
+          fontWeight: FontWeight.w600,
+        ),
+      );
+      final icon = Icon(
+        shelved ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
+        key: ValueKey(shelved),
+      );
+      final label = Stack(
+        alignment: Alignment.center,
+        children: [
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(tr('加入书架'), maxLines: 1, softWrap: false),
+          ),
+          Text(
+            shelved ? tr('已在书架') : tr('加入书架'),
+            key: ValueKey(shelved),
+            maxLines: 1,
+            softWrap: false,
+          ),
+        ],
+      );
+      void toggle() => unawaited(_toggleBookshelf(context, store, drama));
       return FocusRing(
         radius: height / 2,
-        child: FilledButton.tonalIcon(
-          key: const ValueKey('bookshelf-toggle'),
-          onPressed: () => unawaited(_toggleBookshelf(context, store, drama)),
-          style: FilledButton.styleFrom(
-            minimumSize: Size(0, height),
-            padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(height / 2),
-            ),
-            iconSize: height * 0.45,
-            textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-              fontSize: height >= 44 ? 15 : 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          icon: Icon(
-            shelved
-                ? Icons.bookmark_rounded
-                : Icons.bookmark_add_outlined,
-            key: ValueKey(shelved),
-          ),
-          label: Stack(
-            alignment: Alignment.center,
-            children: [
-              Visibility(
-                visible: false,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: Text(tr('加入书架')),
+        child: fillWidth
+            ? FilledButton.tonal(
+                key: const ValueKey('bookshelf-toggle'),
+                onPressed: toggle,
+                style: style,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [icon, const SizedBox(width: 8), label],
+                  ),
+                ),
+              )
+            : FilledButton.tonalIcon(
+                key: const ValueKey('bookshelf-toggle'),
+                onPressed: toggle,
+                style: style,
+                icon: icon,
+                label: label,
               ),
-              Text(
-                shelved ? tr('已在书架') : tr('加入书架'),
-                key: ValueKey(shelved),
-              ),
-            ],
-          ),
-        ),
       );
     },
   );

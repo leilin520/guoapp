@@ -2,9 +2,28 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// 发现页刮削数据：豆瓣公开榜单接口（rexxar，无需 key）免费取
-/// 封面/评分/年份/演员/简介信息。TMDB 官方接口需要 key，暂不接；
-/// 点条目走全局搜索在已装站源里找播放源。
+/// 发现页刮削数据：免费无 key 的公开榜单接口，数据与封面同源。
+///
+/// 原豆瓣 rexxar 榜单封面在 img*.doubanio.com，防盗链苛刻
+/// （2026-12-27 VM 实测：无 Referer / Dart UA / 仅浏览器 UA
+/// 均 418，浏览器 UA + Referer 才 200），真机经 Go 核心通道
+/// 与直连都出不来。改用封面图床可裸直连的源（同日 VM 实测，
+/// 无 UA 无 Referer / Dart UA 均 200）：
+/// - 爱奇艺 pcw 推荐榜 pcw-api.iqiyi.com（channel 1 电影 /
+///   2 电视剧 / 3 纪录片 / 4 动漫 / 6 综艺），封面
+///   pic*.iqiyipic.com 120x160 竖图；
+/// - B站 PGC 排行榜 api.bilibili.com/pgc/season/rank
+///   （season_type 1 番剧 / 2 电影 / 3 纪录片 / 4 国创 /
+///   5 电视剧 / 7 综艺），封面 i0.hdslb.com，带
+///   @360w_480h_1c.jpg 缩略后缀（36KB，原图 PNG 713KB），
+///   横图 ss_horizontal_cover 带 @720w_405h_1c.jpg；
+/// - 猫眼 m.maoyan.com/ajax（movieOnInfoList 正在热映 /
+///   comingList 即将上映 / mostExpected 最受期待），封面
+///   p0.pipi.cn，imageMogr2 缩略到 360x480（47KB，
+///   原图 899KB）。
+/// 每分区多源顺序回退，任一源有数据即用；条目无封面直接
+/// 丢弃，保证分区里每条都有可直连封面。点条目走全局搜索
+/// 在已装站源里找播放源。
 class DiscoverItem {
   const DiscoverItem({
     required this.id,
@@ -14,22 +33,31 @@ class DiscoverItem {
     required this.year,
     required this.subtitle,
     required this.actors,
+    this.backdrop = '',
+    this.referer = '',
   });
 
   final String id;
   final String title;
+
+  /// 竖版封面（可裸直连图床）。
   final String cover;
 
-  /// 豆瓣评分，0 表示暂无评分。
+  /// 横版图（横幅轮播用），空时横幅回退 [cover]。
+  final String backdrop;
+
+  /// 封面直连/核心通道带上的 Referer（图床不校验，带上更稳）。
+  final String referer;
+
+  /// 评分（源站口径，0 表示暂无评分）。
   final double rating;
   final String year;
 
-  /// 「2026 / 西班牙 / 悬疑」一类信息行。
+  /// 「2026 / 内地 / 更新至22集」一类信息行。
   final String subtitle;
   final List<String> actors;
 
-  String get ratingLabel =>
-      rating > 0 ? rating.toStringAsFixed(1) : '';
+  String get ratingLabel => rating > 0 ? rating.toStringAsFixed(1) : '';
 }
 
 class DiscoverSection {
@@ -48,15 +76,18 @@ class DiscoverFeed {
   bool get isEmpty => banner.isEmpty && sections.every((s) => s.items.isEmpty);
 }
 
-/// 分区标题 → 豆瓣榜单集合 id。
-const _collections = <(String, String)>[
-  ('今日剧集', 'tv_domestic'),
-  ('豆瓣热门电影', 'movie_hot_gaia'),
-  ('豆瓣热门剧集', 'tv_hot'),
-  ('豆瓣热门综艺', 'show_hot'),
-  ('正在热映', 'movie_showing'),
-  ('热门动漫', 'tv_animation'),
-  ('本周趋势', 'movie_weekly_best'),
+typedef _Loader = Future<List<DiscoverItem>> Function();
+
+/// 分区标题 → 候选源（顺序回退，首个有数据者胜出）。
+final _sections = <(String, List<_Loader>)>[
+  ('今日剧集', [() => _iqiyi(2, 1), () => _bili(5)]),
+  ('热门电影', [() => _bili(2), () => _iqiyi(1, 1), _maoyanShowing]),
+  ('热门剧集', [() => _bili(5), () => _iqiyi(2, 2)]),
+  ('正在热映', [_maoyanShowing, _maoyanComing, _maoyanExpected]),
+  ('热门综艺', [() => _iqiyi(6, 1), () => _bili(7)]),
+  ('热门动漫', [() => _bili(4), () => _iqiyi(4, 1)]),
+  ('热门番剧', [() => _bili(1), () => _iqiyi(4, 2)]),
+  ('纪录片', [() => _iqiyi(3, 1), () => _bili(3)]),
 ];
 
 DiscoverFeed? _cache;
@@ -64,7 +95,7 @@ DateTime? _cacheAt;
 Future<DiscoverFeed>? _inflight;
 
 /// 拉取发现页数据；[force] 时绕过 30 分钟内存缓存（刷新按钮）。
-/// 单个分区失败只丢该分区，全部失败才抛错。
+/// 单个分区全部候选源失败只丢该分区，全部失败才抛错。
 Future<DiscoverFeed> loadDiscoverFeed({bool force = false}) {
   final cached = _cache;
   final at = _cacheAt;
@@ -75,32 +106,31 @@ Future<DiscoverFeed> loadDiscoverFeed({bool force = false}) {
     return Future.value(cached);
   }
   if (!force && _inflight != null) return _inflight!;
-  final future = _fetch().then((feed) {
-    if (!feed.isEmpty) {
-      _cache = feed;
-      _cacheAt = DateTime.now();
-    }
-    return feed;
-  }).whenComplete(() => _inflight = null);
+  final future = _fetch()
+      .then((feed) {
+        if (!feed.isEmpty) {
+          _cache = feed;
+          _cacheAt = DateTime.now();
+        }
+        return feed;
+      })
+      .whenComplete(() => _inflight = null);
   _inflight = future;
   return future;
 }
 
 Future<DiscoverFeed> _fetch() async {
   final results = await Future.wait([
-    for (final (_, id) in _collections) _fetchCollection(id),
+    for (final (_, loaders) in _sections) _fetchSection(loaders),
   ]);
   final sections = <DiscoverSection>[];
-  for (var i = 0; i < _collections.length; i++) {
+  for (var i = 0; i < _sections.length; i++) {
     final items = results[i];
     if (items.isNotEmpty) {
-      sections.add(DiscoverSection(title: _collections[i].$1, items: items));
+      sections.add(DiscoverSection(title: _sections[i].$1, items: items));
     }
   }
-  final hot = sections
-      .where((s) => s.title == '豆瓣热门电影')
-      .firstOrNull
-      ?.items;
+  final hot = sections.where((s) => s.title == '热门电影').firstOrNull?.items;
   final banner = (hot ?? sections.firstOrNull?.items ?? const <DiscoverItem>[])
       .take(8)
       .toList();
@@ -111,113 +141,255 @@ Future<DiscoverFeed> _fetch() async {
   return feed;
 }
 
-Future<List<DiscoverItem>> _fetchCollection(String id) async {
-  final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10);
+Future<List<DiscoverItem>> _fetchSection(List<_Loader> loaders) async {
+  // 主源偶发断连（VM 实测爱奇艺 pcw 并行请求偶有空响应）
+  // 时先重试一次主源再落回退源，避免分区与相邻分区同源
+  // 重复；断连失败返回快，重试不显著拖慢。
+  for (final load in [loaders.first, ...loaders]) {
+    try {
+      final items = await load();
+      if (items.isNotEmpty) return items;
+    } catch (_) {
+      // 该源失败，试下一个候选源。
+    }
+  }
+  return const [];
+}
+
+const _userAgent =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+    'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
+    'Mobile/15E148 Safari/604.1';
+
+Future<Map?> _getJson(String url, String referer) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
-    final uri = Uri.parse(
-      'https://m.douban.com/rexxar/api/v2/subject_collection/$id/items'
-      '?start=0&count=24',
-    );
-    final request = await client.getUrl(uri);
-    request.headers.set(
-      HttpHeaders.userAgentHeader,
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
-      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
-      'Mobile/15E148 Safari/604.1',
-    );
-    request.headers.set(HttpHeaders.refererHeader, 'https://m.douban.com/');
-    final response = await request.close().timeout(
-      const Duration(seconds: 15),
-    );
-    if (response.statusCode != 200) return const [];
+    final request = await client.getUrl(Uri.parse(url));
+    request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+    request.headers.set(HttpHeaders.refererHeader, referer);
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    final response = await request.close().timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200) return null;
     final body = await response.transform(utf8.decoder).join();
     final decoded = jsonDecode(body);
-    if (decoded is! Map) return const [];
-    final raw = decoded['subject_collection_items'];
-    if (raw is! List) return const [];
-    final items = <DiscoverItem>[];
-    for (final entry in raw) {
-      if (entry is! Map) continue;
-      final title = '${entry['title'] ?? ''}'.trim();
-      if (title.isEmpty) continue;
-      final coverUrl = _coverUrl(entry);
-      final ratingRaw = entry['rating'];
-      final ratingValue = ratingRaw is Map ? ratingRaw['value'] : null;
-      // value 可能是字符串数字，硬转 num 会抛错吞掉整分区。
-      final rating = ratingValue is num
-          ? ratingValue.toDouble()
-          : double.tryParse('$ratingValue') ?? 0.0;
-      final actorsRaw = entry['actors'];
-      items.add(
-        DiscoverItem(
-          id: '${entry['id'] ?? ''}',
-          title: title,
-          cover: coverUrl,
-          rating: rating,
-          year: '${entry['year'] ?? ''}',
-          subtitle: '${entry['card_subtitle'] ?? entry['info'] ?? ''}',
-          actors: actorsRaw is List
-              ? [for (final a in actorsRaw) '$a']
-              : const [],
-        ),
-      );
-    }
-    return items;
+    return decoded is Map ? decoded : null;
   } catch (_) {
-    return const [];
+    return null;
   } finally {
     client.close(force: true);
   }
 }
 
-/// 各集合封面字段不统一（实测 2026-12-27）：
-/// movie_hot_gaia/movie_showing 是 cover.url，tv/show/animation
-/// （tv_domestic/tv_hot/show_hot/tv_animation）只有 pic.large/
-/// pic.normal，movie_weekly_best 是 cover_url + pic。只读
-/// cover.url 会让后几类分区封面全空（占位图标）。逐个候选
-/// 兼容：字符串直取，Map 取 url/large/normal，List 取首个。
-/// pic.large 是 m_ratio_poster（中等尺寸）优先于可能是原图
-/// 的 cover.url，下载更快；s_ratio_poster 升到 m_ratio。
-String _coverUrl(Map entry) {
-  String? pick(Object? value) => switch (value) {
-    String text when text.trim().isNotEmpty => text.trim(),
-    Map map =>
-      pick(map['large']) ??
-      pick(map['url']) ??
-      pick(map['normal']) ??
-      pick(map['medium']) ??
-      pick(map['small']) ??
-      pick(map['thumb']) ??
-      pick(map['src']) ??
-      pick(map['image']),
-    // 首元素可能为空，逐个找第一个有效封面。
-    List list => list.map(pick).whereType<String>().firstOrNull,
-    _ => null,
-  };
-  final raw =
-      pick(entry['pic']) ??
-      pick(entry['cover']) ??
-      pick(entry['cover_url']) ??
-      pick(entry['coverUrl']) ??
-      pick(entry['pic_url']) ??
-      pick(entry['picUrl']) ??
-      pick(entry['image']) ??
-      pick(entry['image_url']) ??
-      pick(entry['images']) ??
-      pick(entry['poster']) ??
-      pick(entry['poster_url']) ??
-      pick(entry['photos']) ??
-      '';
-  var url = raw.replaceFirst('s_ratio_poster', 'm_ratio_poster');
-  if (url.startsWith('//')) url = 'https:$url';
-  if (url.startsWith('http://')) url = 'https://${url.substring(7)}';
-  // 图床 host 在 img1/img3/img9 间轮换（同一 p 号各 host
-  // 实测均 200），固定 img9 让同一封面跨分区/刷新同一
-  // URL，Go 封面缓存身份不变、同步出图不重下。
-  url = url.replaceFirst(
-    RegExp(r'^https://img\d+\.doubanio\.com/'),
-    'https://img9.doubanio.com/',
+String _text(Object? value) => value == null ? '' : '$value'.trim();
+
+double _number(Object? value) => value is num
+    ? value.toDouble()
+    : double.tryParse(_text(value).replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+
+String _https(String url) {
+  var result = url.trim();
+  if (result.startsWith('//')) result = 'https:$result';
+  if (result.startsWith('http://')) {
+    result = 'https://${result.substring(7)}';
+  }
+  return result;
+}
+
+/// 去重（同 id 或同名）、丢无封面、截断到分区上限。
+List<DiscoverItem> _finish(List<DiscoverItem> items) {
+  final seen = <String>{};
+  final result = <DiscoverItem>[];
+  for (final item in items) {
+    if (item.title.isEmpty || item.cover.isEmpty) continue;
+    if (!seen.add(item.id) || !seen.add('title:${item.title}')) continue;
+    result.add(item);
+    if (result.length >= 24) break;
+  }
+  return result;
+}
+
+// ---- 爱奇艺 pcw 推荐榜 ----
+
+Future<List<DiscoverItem>> _iqiyi(int channel, int page) async {
+  final json = await _getJson(
+    'https://pcw-api.iqiyi.com/search/recommend/list'
+        '?channel_id=$channel&data_type=1&mode=24&page_id=$page&ret_num=24',
+    'https://www.iqiyi.com/',
   );
-  return url;
+  return json == null ? const [] : parseIqiyiItems(json);
+}
+
+/// 解析爱奇艺 pcw 推荐榜响应（data.list）。
+List<DiscoverItem> parseIqiyiItems(Map json) {
+  final data = json['data'];
+  final raw = data is Map ? data['list'] : null;
+  if (raw is! List) return const [];
+  final items = <DiscoverItem>[];
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    final title = _text(entry['name']).isNotEmpty
+        ? _text(entry['name'])
+        : _text(entry['title']);
+    final cover = _https(
+      _text(entry['imageUrl']).isNotEmpty
+          ? _text(entry['imageUrl'])
+          : _text(entry['albumImageUrl']),
+    );
+    final period = _text(entry['period']);
+    final year = period.length >= 4 ? period.substring(0, 4) : '';
+    final categories = entry['categories'];
+    final latest = _number(entry['latestOrder']).toInt();
+    final total = _number(entry['videoCount']).toInt();
+    final subtitle = [
+      if (year.isNotEmpty) year,
+      if (categories is List)
+        ...categories.take(2).map(_text).where((c) => c.isNotEmpty),
+      if (latest > 0) '更新至$latest集' else if (total > 1) '全$total集',
+    ].join(' / ');
+    final people = entry['people'];
+    final cast = people is Map ? people['main_charactor'] : null;
+    items.add(
+      DiscoverItem(
+        id: 'iqiyi-${_text(entry['albumId'])}-$title',
+        title: title,
+        cover: cover,
+        rating: _number(entry['score']),
+        year: year,
+        subtitle: subtitle.isNotEmpty ? subtitle : _text(entry['focus']),
+        actors: cast is List
+            ? [
+                for (final person in cast)
+                  if (person is Map && _text(person['name']).isNotEmpty)
+                    _text(person['name']),
+              ]
+            : const [],
+        referer: 'https://www.iqiyi.com/',
+      ),
+    );
+  }
+  return _finish(items);
+}
+
+// ---- B站 PGC 排行榜 ----
+
+Future<List<DiscoverItem>> _bili(int seasonType) async {
+  final json = await _getJson(
+    'https://api.bilibili.com/pgc/season/rank/web/list'
+        '?season_type=$seasonType&day=3',
+    'https://www.bilibili.com/',
+  );
+  return json == null ? const [] : parseBiliItems(json);
+}
+
+/// hdslb 图床缩略后缀：原图 PNG 动辄 700KB+，缩略 JPEG
+/// 36KB 且可裸直连（VM 实测无 UA/Referer 200）。
+String _hdslb(String url, String suffix) {
+  final https = _https(url);
+  if (https.isEmpty || https.contains('@') || https.contains('?')) {
+    return https;
+  }
+  return '$https$suffix';
+}
+
+/// 解析 B站 PGC 排行榜响应（data.list）。
+List<DiscoverItem> parseBiliItems(Map json) {
+  final data = json['data'];
+  final raw = data is Map ? data['list'] : null;
+  if (raw is! List) return const [];
+  final items = <DiscoverItem>[];
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    final title = _text(entry['title']);
+    final newEp = entry['new_ep'];
+    final indexShow = newEp is Map ? _text(newEp['index_show']) : '';
+    final desc = _text(entry['desc']);
+    items.add(
+      DiscoverItem(
+        id: 'bili-${_text(entry['season_id'])}-$title',
+        title: title,
+        cover: _hdslb(_text(entry['cover']), '@360w_480h_1c.jpg'),
+        backdrop: _hdslb(
+          _text(entry['ss_horizontal_cover']),
+          '@720w_405h_1c.jpg',
+        ),
+        rating: _number(entry['rating']),
+        year: '',
+        subtitle: [
+          if (desc.isNotEmpty) desc,
+          if (indexShow.isNotEmpty && indexShow != desc) indexShow,
+        ].join(' / '),
+        actors: const [],
+        referer: 'https://www.bilibili.com/',
+      ),
+    );
+  }
+  return _finish(items);
+}
+
+// ---- 猫眼 ----
+
+Future<List<DiscoverItem>> _maoyanShowing() =>
+    _maoyan('https://m.maoyan.com/ajax/movieOnInfoList?token=', 'movieList');
+
+Future<List<DiscoverItem>> _maoyanComing() => _maoyan(
+  'https://m.maoyan.com/ajax/comingList?ci=1&token=&limit=24',
+  'coming',
+);
+
+Future<List<DiscoverItem>> _maoyanExpected() => _maoyan(
+  'https://m.maoyan.com/ajax/mostExpected?ci=1&limit=24&offset=0&token=',
+  'coming',
+);
+
+Future<List<DiscoverItem>> _maoyan(String url, String key) async {
+  final json = await _getJson(url, 'https://m.maoyan.com/');
+  return json == null ? const [] : parseMaoyanItems(json, key);
+}
+
+/// pipi.cn 图床 imageMogr2 缩略：原图 2000px+ 近 900KB，
+/// 缩到 360x480 约 47KB 且可裸直连（VM 实测 200）。
+String _pipi(String url) {
+  final https = _https(url);
+  if (!https.contains('imageMogr2')) return https;
+  final base = https.split('?').first;
+  return '$base?imageMogr2/thumbnail/360x480%3E/quality/80';
+}
+
+/// 解析猫眼 ajax 响应（movieList / coming）。
+List<DiscoverItem> parseMaoyanItems(Map json, String key) {
+  final raw = json[key];
+  if (raw is! List) return const [];
+  final items = <DiscoverItem>[];
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    final title = _text(entry['nm']);
+    final release = _text(entry['rt']);
+    final year = release.length >= 4 ? release.substring(0, 4) : '';
+    final star = _text(entry['star']);
+    items.add(
+      DiscoverItem(
+        id: 'maoyan-${_text(entry['id'])}-$title',
+        title: title,
+        cover: _pipi(_text(entry['img'])),
+        rating: _number(entry['sc']),
+        year: year,
+        subtitle: [
+          if (release.isNotEmpty) release,
+          if (_text(entry['showInfo']).isNotEmpty)
+            _text(entry['showInfo'])
+          else if (_text(entry['comingTitle']).isNotEmpty)
+            _text(entry['comingTitle']),
+        ].join(' / '),
+        actors: star.isEmpty
+            ? const []
+            : star
+                  .split(',')
+                  .map((a) => a.trim())
+                  .where((a) => a.isNotEmpty)
+                  .toList(),
+        referer: 'https://m.maoyan.com/',
+      ),
+    );
+  }
+  return _finish(items);
 }

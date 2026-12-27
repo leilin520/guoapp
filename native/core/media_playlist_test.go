@@ -450,3 +450,128 @@ func TestFilterHLSAdsRemovesVodCueWithoutDiscontinuity(t *testing.T) {
 		t.Fatalf("vod cue ad without discontinuity was not stripped:\n%s", filtered)
 	}
 }
+
+func TestFilterHLSAdsLiveStrongSignalSpliceWithoutCue(t *testing.T) {
+	// 直播无 CUE 标记的异源广告拼接：关键词 + 异域名 +
+	// 模板突变，正片占窗口一半以上，删并保留拼接处
+	// DISCONTINUITY，MEDIA-SEQUENCE 不动（中插删除）。
+	raw := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		"#EXT-X-MEDIA-SEQUENCE:50\n" +
+		buildSegments("main_a", 4, 6) +
+		"#EXT-X-DISCONTINUITY\n" +
+		buildSegments("https://ads.example.net/promo/ad", 2, 5) +
+		"#EXT-X-DISCONTINUITY\n" +
+		buildSegments("main_b", 4, 6)
+	filtered := FilterHLSAds(raw, "https://cdn.example/live/index.m3u8")
+	if strings.Contains(filtered, "ads.example.net") ||
+		!strings.Contains(filtered, "main_b_000.ts") {
+		t.Fatalf("live foreign splice ad was not stripped:\n%s", filtered)
+	}
+	if !strings.Contains(filtered, "#EXT-X-MEDIA-SEQUENCE:50") {
+		t.Fatalf("media sequence should not move for midroll removal:\n%s", filtered)
+	}
+	if count := strings.Count(filtered, "#EXT-X-DISCONTINUITY\n"); count != 1 {
+		t.Fatalf("expected one discontinuity at live splice, got %d:\n%s", count, filtered)
+	}
+
+	// 已知广告域名片头（路径无广告词）：删后序号前移。
+	known := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		"#EXT-X-MEDIA-SEQUENCE:100\n" +
+		buildSegments("https://securepubads.g.doubleclick.net/gampad/seg", 2, 5) +
+		"#EXT-X-DISCONTINUITY\n" +
+		buildSegments("main", 6, 6)
+	filtered = FilterHLSAds(known, "https://cdn.example/live/index.m3u8")
+	if strings.Contains(filtered, "doubleclick") ||
+		!strings.Contains(filtered, "#EXT-X-MEDIA-SEQUENCE:102") ||
+		!strings.Contains(filtered, "main_000.ts") {
+		t.Fatalf("live known-ad-host preroll was not stripped:\n%s", filtered)
+	}
+
+	// 误杀防护：异源但无关键词、模板一致（多 CDN 轮换）
+	// 不删；同域名广告目录在直播里也不猜。
+	legit := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		"#EXT-X-MEDIA-SEQUENCE:50\n" +
+		buildSegments("main_a", 4, 6) +
+		buildSegments("https://cdn-b.example/live/main_b", 2, 6) +
+		buildSegments("main_c", 4, 6)
+	if got := FilterHLSAds(legit, "https://cdn.example/live/index.m3u8"); got != legit {
+		t.Fatalf("live multi-CDN segments should not be modified:\n%s", got)
+	}
+	sameHost := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		buildSegments("main_a", 4, 6) +
+		buildSegments("https://cdn.example/ads/ad", 2, 5) +
+		buildSegments("main_b", 4, 6)
+	if got := FilterHLSAds(sameHost, "https://cdn.example/live/index.m3u8"); got != sameHost {
+		t.Fatalf("live same-host splice should not be guessed:\n%s", got)
+	}
+}
+
+func TestFilterHLSAdsCueOutWithoutCueInTrimsAtMainReturn(t *testing.T) {
+	// CUE-OUT 无时长、无 CUE-IN：广告后 DISCONTINUITY 回到
+	// 正片 scope/模板即截断，不连正片一起删（点播）。
+	raw := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		buildSegments("main_a", 20, 6) +
+		"#EXT-X-DISCONTINUITY\n#EXT-X-CUE-OUT\n" +
+		buildSegments("https://ads.example.net/promo/ad", 3, 5) +
+		"#EXT-X-DISCONTINUITY\n" +
+		buildSegments("main_b", 20, 6) +
+		"#EXT-X-ENDLIST\n"
+	filtered := FilterHLSAds(raw, "https://cdn.example/video/index.m3u8")
+	if strings.Contains(filtered, "ads.example.net") ||
+		!strings.Contains(filtered, "main_b_000.ts") ||
+		!strings.Contains(filtered, "main_b_019.ts") {
+		t.Fatalf("cue overrun trim failed:\n%s", filtered)
+	}
+
+	// 直播片头 CUE-OUT 无时长无 CUE-IN：靠全表 dominant
+	// scope 截断，序号前移被删片数。
+	live := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		"#EXT-X-MEDIA-SEQUENCE:100\n" +
+		"#EXT-X-CUE-OUT\n" +
+		buildSegments("https://ads.example.net/promo/ad", 2, 5) +
+		"#EXT-X-DISCONTINUITY\n" +
+		buildSegments("main", 6, 6)
+	filtered = FilterHLSAds(live, "https://cdn.example/live/index.m3u8")
+	if strings.Contains(filtered, "ads.example.net") ||
+		!strings.Contains(filtered, "#EXT-X-MEDIA-SEQUENCE:102") ||
+		!strings.Contains(filtered, "main_000.ts") {
+		t.Fatalf("live cue overrun trim failed:\n%s", filtered)
+	}
+}
+
+func TestFilterHLSAdsInterstitialDaterangeStripsMarkerOnly(t *testing.T) {
+	// interstitial 资产不在主列表分片里：只删 DATERANGE
+	// 标记行，其后正片分片一片不删。
+	raw := "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n" +
+		buildSegments("main_a", 10, 6) +
+		"#EXT-X-DATERANGE:ID=\"ad1\",CLASS=\"com.apple.hls.interstitial\",START-DATE=\"2026-12-27T00:00:00Z\",DURATION=30,X-ASSET-URI=\"https://ads.example/asset.m3u8\"\n" +
+		buildSegments("main_b", 10, 6) +
+		"#EXT-X-ENDLIST\n"
+	filtered := FilterHLSAds(raw, "https://cdn.example/video/index.m3u8")
+	if strings.Contains(filtered, "DATERANGE") ||
+		strings.Contains(filtered, "asset.m3u8") {
+		t.Fatalf("interstitial marker was not stripped:\n%s", filtered)
+	}
+	if !strings.Contains(filtered, "main_b_000.ts") ||
+		M3u8Duration(filtered).Seconds() != 120 {
+		t.Fatalf("main segments after interstitial were dropped:\n%s", filtered)
+	}
+}
+
+func TestFilterHLSAdsSameHostPrerollAdDirectory(t *testing.T) {
+	// 同域名 /ads/ 片头广告（无 DISCONTINUITY、无 KEY 变化）：
+	// 广告词 + 模板突变 + 目录突变，删；同域名 logo 片头
+	// 无广告词，不删（已有 intro/outro 用例覆盖后者）。
+	raw := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n" +
+		buildSegments("https://cdn.example/ads/preroll", 3, 5) +
+		buildSegments("main", 30, 6) +
+		"#EXT-X-ENDLIST\n"
+	filtered := FilterHLSAds(raw, "https://cdn.example/video/index.m3u8")
+	if strings.Contains(filtered, "/ads/") ||
+		!strings.Contains(filtered, "main_000.ts") {
+		t.Fatalf("same-host preroll ad was not stripped:\n%s", filtered)
+	}
+	if got := M3u8Duration(filtered).Seconds(); got != 180 {
+		t.Fatalf("expected 180s after preroll removal, got %v", got)
+	}
+}

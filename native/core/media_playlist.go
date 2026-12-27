@@ -103,6 +103,8 @@ var hlsKnownAdHosts = []string{
 	"triplelift.com", "innovid.com", "media.net", "adcolony.com",
 	"applovin.com", "unityads.unity3d.com", "vungle.com",
 	"chartboost.com", "inmobi.com", "smaato.net", "mopub.com",
+	"adswizz.com", "gdt.qq.com", "pangolin-sdk-toutiao.com",
+	"ads.adfox.ru", "adfox.ru",
 }
 
 func hlsTextHasAdToken(text string) bool {
@@ -254,7 +256,17 @@ func hlsCueMarker(text string) (state int, remaining float64) {
 			return -1, 0
 		}
 		class := strings.ToLower(attributes["CLASS"])
-		if strings.Contains(class, "interstitial") || hlsTextHasAdToken(class) {
+		if strings.Contains(class, "interstitial") ||
+			strings.Contains(upper, "X-ASSET-URI") ||
+			strings.Contains(upper, "X-ASSET-LIST") {
+			// HLS interstitial 的广告资产不在主列表分片里，
+			// 后面的分片仍是正片：不进入广告区间，只由
+			// hlsIsInterstitialLine 识别并删掉标记行本身，
+			// 免得支持 interstitial 的播放器插播资产广告、
+			// 或把正片当广告删掉。
+			return 0, 0
+		}
+		if hlsTextHasAdToken(class) {
 			return 1, duration()
 		}
 		return 0, 0
@@ -293,7 +305,27 @@ func hlsAttrFloat(text, name string) (float64, bool) {
 	return value, err == nil
 }
 
+// interstitial DATERANGE 标记行：不占分片区间，但行本身要删
+// （见 hlsCueMarker 的 DATERANGE 分支）。
+func hlsIsInterstitialLine(text string) bool {
+	if !strings.HasPrefix(text, "#EXT-X-DATERANGE:") {
+		return false
+	}
+	upper := strings.ToUpper(text)
+	if strings.Contains(upper, "SCTE35-OUT") ||
+		strings.Contains(upper, "SCTE35-IN") {
+		return false
+	}
+	class := strings.ToLower(nativeHLSAttributes(text)["CLASS"])
+	return strings.Contains(class, "interstitial") ||
+		strings.Contains(upper, "X-ASSET-URI") ||
+		strings.Contains(upper, "X-ASSET-LIST")
+}
+
 func hlsIsCueMarkerLine(text string) bool {
+	if hlsIsInterstitialLine(text) {
+		return true
+	}
 	state, _ := hlsCueMarker(text)
 	return state != 0
 }
@@ -326,10 +358,17 @@ func normalizeHLSKeyLine(line string) string {
 //   - 显式标记（CUE-OUT/IN、SCTE35、DATERANGE interstitial）：
 //     点播直播都删，直播按 MEDIA-SEQUENCE 前移补序号、拼接处
 //     保留一处 DISCONTINUITY；
-//   - 启发式拼接识别只用于点播（有 ENDLIST）：DISCONTINUITY
+//   - 启发式拼接识别主要用于点播（有 ENDLIST）：DISCONTINUITY
 //     分块的异源短块/中插短块，以及无 DISCONTINUITY 时按
 //     域名/路径/文件名模板突变 + 广告关键词 + KEY/MAP 变化 +
-//     分片时长异常综合打分的拼接段。
+//     分片时长异常综合打分的拼接段；
+//   - 直播无标记时只删强信号拼接段：已知广告域名，或广告
+//     关键词 + 异域名 + 文件名模板突变，且正片 scope 占窗口
+//     一半以上；
+//   - CUE-OUT 无时长又无 CUE-IN（或时长虚报）时，广告区间
+//     在 DISCONTINUITY 处回到正片 scope/模板即截断，不连
+//     正片一起删；
+//   - interstitial DATERANGE 只删标记行，不删其后正片分片。
 //
 // 误杀防护：启发式删除总量 ≤30%、单段 ≤90s 且占比有限、正片
 // 主体须占 ≥70%；显式标记删除后保留时长点播 ≥50%、直播
@@ -341,14 +380,9 @@ func FilterHLSAds(body, base string) string {
 		return body
 	}
 	isLive := !strings.Contains(body, "#EXT-X-ENDLIST")
-	if isLive &&
-		!strings.Contains(body, "#EXT-X-CUE-OUT") &&
-		!strings.Contains(body, "SCTE35") &&
-		!strings.Contains(body, "#EXT-X-DATERANGE:") {
-		// 直播只删显式标记段：滑动窗口里启发式猜测太容易
-		// 误删正片且序号对不齐，没有标记直接放行。
-		return body
-	}
+	// 直播滑动窗口里启发式猜测太容易误删正片：无标记时只认
+	// 强信号拼接段（hlsMarkLiveAdRuns），其余原样放行；
+	// 没删到分片时下面仍逐字返回原文。
 	baseURL, _ := url.Parse(base)
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 
@@ -365,6 +399,7 @@ func FilterHLSAds(body, base string) string {
 	activeMap := ""
 	inCue := false
 	cueRemaining := 0.0
+	sawInterstitial := false
 	mediaSequence := int64(0)
 
 	for index, line := range lines {
@@ -384,6 +419,12 @@ func FilterHLSAds(body, base string) string {
 			continue
 		}
 		if strings.HasPrefix(text, "#") {
+			if hlsIsInterstitialLine(text) {
+				sawInterstitial = true
+				inSegments = true
+				pending = append(pending, line)
+				continue
+			}
 			if state, remaining := hlsCueMarker(text); state != 0 {
 				inCue = state > 0
 				cueRemaining = remaining
@@ -471,8 +512,21 @@ func FilterHLSAds(body, base string) string {
 	}
 	trailing := pending
 	if len(segments) < 2 {
+		if sawInterstitial && len(segments) == 1 {
+			// 只有一片也要把 interstitial 标记行删掉。
+			kept := make([]string, 0, len(header)+len(segments[0].lines))
+			kept = append(kept, header...)
+			for _, line := range segments[0].lines {
+				if !hlsIsCueMarkerLine(strings.TrimSpace(line)) {
+					kept = append(kept, line)
+				}
+			}
+			kept = append(kept, footer...)
+			return strings.Join(kept, "\n")
+		}
 		return body
 	}
+	hlsTrimCueOverrun(segments)
 
 	// DISCONTINUITY 分块（旧启发式以块为单位）。
 	var blocks []hlsBlock
@@ -634,15 +688,28 @@ func FilterHLSAds(body, base string) string {
 		}
 	}
 
+	if isLive {
+		hlsMarkLiveAdRuns(
+			segments, heuristic, mainScope, mainHost, mainTemplate,
+			mainScopeDuration, totalDuration,
+		)
+	}
+
 	// 启发式删除总量上限：猜测信号删掉超过三成大概率是误判
 	// （如多 CDN/多段正片），整批放弃，只保留显式标记删除。
+	// 直播窗口小、广告段占比天然高，上限放宽到五成，最终
+	// 还有保留 ≥40% 时长/≥2 片的把关。
 	heuristicDuration := 0.0
 	for _, segment := range segments {
 		if heuristic[segment.index] && !removed[segment.index] {
 			heuristicDuration += segment.duration
 		}
 	}
-	if heuristicDuration > totalDuration*0.3 {
+	heuristicCap := 0.3
+	if isLive {
+		heuristicCap = 0.5
+	}
+	if heuristicDuration > totalDuration*heuristicCap {
 		heuristic = make([]bool, len(segments))
 	}
 	removedAny := false
@@ -661,7 +728,7 @@ func FilterHLSAds(body, base string) string {
 			firstKept = segment.index
 		}
 	}
-	if !removedAny || keptCount == 0 {
+	if keptCount == 0 || (!removedAny && !sawInterstitial) {
 		return body
 	}
 	if isLive {
@@ -926,6 +993,14 @@ func hlsMarkSpliceRuns(
 		switch {
 		case knownAdHost && foreignHost:
 			remove = true
+		case !sandwiched && keyword && templateDiff &&
+			current.duration <= 60 &&
+			(scopeDiff || keyChange || durationAnomaly):
+			// 同域名片头/片尾广告（/ads/ 目录一类）：不在
+			// 正片之间拿不到夹心分，但广告词 + 模板突变 +
+			// 目录/KEY/时长任一佐证已足够；无广告词的
+			// logo/outro 不受影响。
+			remove = true
 		case foreignHost && hasDominantScope && onlyRunScope &&
 			(current.duration < 30 || keyword):
 			remove = true
@@ -959,6 +1034,152 @@ func hlsMarkSpliceRuns(
 			}
 		}
 		if !remove {
+			continue
+		}
+		for i := current.start; i < current.end; i++ {
+			heuristic[i] = true
+		}
+	}
+}
+
+// CUE 区间超跑截断：CUE-OUT 没写时长又没有 CUE-IN（或时长
+// 虚报超过实际广告）时，标记会一路罩到列表末尾，连回到正片
+// 的分片一起删，比例把关后整表放弃、广告照播。若区间内某处
+// DISCONTINUITY 之后的分片回到正片的 scope + 文件名模板，
+// 就认定正片在那里恢复，截断其后的 cue 标记。正片参照取
+// 区间之前的分片（片头广告无参照时取全表占一半以上的
+// dominant scope/模板）。区间没罩到末尾（有 CUE-IN 正常
+// 收尾）时不处理。
+func hlsTrimCueOverrun(segments []hlsSegment) {
+	last := len(segments) - 1
+	if last < 1 || !segments[last].cue {
+		return
+	}
+	start := last
+	for start > 0 && segments[start-1].cue {
+		start--
+	}
+	if start == 0 && last == 0 {
+		return
+	}
+	reference := segments[:start]
+	if len(reference) == 0 {
+		reference = segments
+	}
+	scopeDurations := map[string]float64{}
+	templateDurations := map[string]float64{}
+	total := 0.0
+	for _, segment := range reference {
+		scopeDurations[segment.scope] += segment.duration
+		templateDurations[segment.scope+"\x00"+segment.template] += segment.duration
+		total += segment.duration
+	}
+	mainScope, mainScopeDuration := "", 0.0
+	for scope, duration := range scopeDurations {
+		if duration > mainScopeDuration {
+			mainScope, mainScopeDuration = scope, duration
+		}
+	}
+	if mainScope == "" || (start == 0 && mainScopeDuration < total*0.5) {
+		return
+	}
+	mainTemplate, mainTemplateDuration := "", 0.0
+	for key, duration := range templateDurations {
+		if strings.HasPrefix(key, mainScope+"\x00") &&
+			duration > mainTemplateDuration {
+			mainTemplate = strings.TrimPrefix(key, mainScope+"\x00")
+			mainTemplateDuration = duration
+		}
+	}
+	for i := start + 1; i <= last; i++ {
+		segment := segments[i]
+		if segment.discBefore == 0 || segment.scope != mainScope ||
+			segment.keyword || segment.knownAdHost {
+			continue
+		}
+		// 模板与正片一致直接认定恢复；模板变了（如正片
+		// 分段改名）则要求其后八成时长都在正片 scope，
+		// 避免把同 scope 的下一条广告误认成正片恢复点。
+		if segment.template != mainTemplate {
+			suffix, suffixMain := 0.0, 0.0
+			for j := i; j <= last; j++ {
+				suffix += segments[j].duration
+				if segments[j].scope == mainScope {
+					suffixMain += segments[j].duration
+				}
+			}
+			if suffix <= 0 || suffixMain < suffix*0.8 {
+				continue
+			}
+		}
+		for j := i; j <= last; j++ {
+			segments[j].cue = false
+		}
+		return
+	}
+}
+
+// 直播无 CUE/SCTE 标记时的强信号拼接段识别：滑动窗口里只删
+// 已知广告域名段，或广告关键词 + 异域名 + 文件名模板突变的
+// 连续段，且正片 scope 须占窗口一半以上、单段 ≤90s。同域名
+// 广告目录、模板相同的异源段在直播里不猜（多 CDN 轮换与
+// 广告拼接无法区分，宁可漏删）。删除后的序号/拼接
+// DISCONTINUITY 修正与显式标记段共用同一套输出逻辑。
+func hlsMarkLiveAdRuns(
+	segments []hlsSegment,
+	heuristic []bool,
+	mainScope, mainHost, mainTemplate string,
+	mainScopeDuration, totalDuration float64,
+) {
+	if mainScope == "" || mainScopeDuration < totalDuration*0.5 {
+		return
+	}
+	type run struct {
+		start, end int
+		duration   float64
+	}
+	var runs []run
+	for i, segment := range segments {
+		key := segment.scope + "\x00" + segment.template
+		if i > 0 {
+			previous := segments[i-1]
+			if previous.scope+"\x00"+previous.template == key {
+				runs[len(runs)-1].end = i + 1
+				runs[len(runs)-1].duration += segment.duration
+				continue
+			}
+		}
+		runs = append(runs, run{start: i, end: i + 1, duration: segment.duration})
+	}
+	for _, current := range runs {
+		first := segments[current.start]
+		if first.scope == mainScope || current.duration <= 0 ||
+			current.duration > 90 {
+			continue
+		}
+		foreignHost := first.host != "" && mainHost != "" &&
+			first.host != mainHost
+		if !foreignHost {
+			continue
+		}
+		keyword, knownAdHost := false, false
+		for i := current.start; i < current.end; i++ {
+			keyword = keyword || segments[i].keyword
+			knownAdHost = knownAdHost || segments[i].knownAdHost
+		}
+		if !knownAdHost && !(keyword && first.template != mainTemplate) {
+			continue
+		}
+		// 窗口里至少留两片正片，否则这一轮不删（最终比例
+		// 把关之外再加一道，防窗口刚滑到广告段时误删）。
+		kept := 0
+		for i, segment := range segments {
+			if segment.scope == mainScope &&
+				(i < current.start || i >= current.end) {
+				kept++
+			}
+		}
+		if kept < 2 {
 			continue
 		}
 		for i := current.start; i < current.end; i++ {

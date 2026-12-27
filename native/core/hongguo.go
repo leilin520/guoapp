@@ -530,14 +530,22 @@ func (p *hongguoProvider) RepairCover(drama LibraryDrama) string {
 	return hongguoCanonicalCover(drama.Cover)
 }
 
-// CoverReferer：豆瓣图床无 Referer 返回 418（实测），
-// 发现页封面借道本源走 Go 封面通道时给豆瓣 Referer；
+// CoverReferer：发现页封面借道本源走 Go 封面通道时，
+// 按图床域名给对应站点 Referer（豆瓣图床无 Referer
+// 返回 418 实测；爱奇艺/B站/猫眼图床不校验，带上更稳）；
 // 红果封面给官网 Referer。
 func (p *hongguoProvider) CoverReferer(address string) string {
 	if parsed, err := url.Parse(address); err == nil {
 		host := strings.ToLower(parsed.Hostname())
-		if host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com") {
+		switch {
+		case host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com"):
 			return "https://movie.douban.com/"
+		case host == "iqiyipic.com" || strings.HasSuffix(host, ".iqiyipic.com"):
+			return "https://www.iqiyi.com/"
+		case host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com"):
+			return "https://www.bilibili.com/"
+		case host == "pipi.cn" || strings.HasSuffix(host, ".pipi.cn"):
+			return "https://m.maoyan.com/"
 		}
 	}
 	return hongguoHost + "/"

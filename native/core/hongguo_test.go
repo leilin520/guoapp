@@ -83,6 +83,16 @@ func TestHongguoCanonicalCoverStableAcrossEntries(t *testing.T) {
 	if got := provider.CoverReferer(douban); got != "https://movie.douban.com/" {
 		t.Fatalf("CoverReferer douban = %q", got)
 	}
+	// 发现页新数据源图床（爱奇艺/B站/猫眼）给对应站点 Referer。
+	for cover, referer := range map[string]string{
+		"https://pic6.iqiyipic.com/image/a.jpg":                 "https://www.iqiyi.com/",
+		"https://i0.hdslb.com/bfs/bangumi/image/a.png@360w_480h_1c.jpg": "https://www.bilibili.com/",
+		"https://p0.pipi.cn/mediaplus/a.jpeg?imageMogr2/thumbnail/360x480%3E/quality/80": "https://m.maoyan.com/",
+	} {
+		if got := provider.CoverReferer(cover); got != referer {
+			t.Fatalf("CoverReferer(%q) = %q, want %q", cover, got, referer)
+		}
+	}
 	if got := provider.CoverReferer(want); got != hongguoHost+"/" {
 		t.Fatalf("CoverReferer hongguo = %q", got)
 	}

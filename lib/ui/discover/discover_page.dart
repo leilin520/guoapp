@@ -16,8 +16,10 @@ import '../widgets/bar_button.dart';
 import '../widgets/page_header.dart';
 import '../widgets/status_view.dart';
 
-/// 发现页（底栏「发现」）：豆瓣榜单刮削的横幅轮播 + 横滑分区
-/// （今日剧集/热门电影/剧集/综艺/正在热映等），评分角标。
+/// 发现页（底栏「发现」）：免费榜单刮削（爱奇艺/B站/猫眼，
+/// 数据与封面同源，见 discover_feed.dart）的横幅轮播 +
+/// 横滑分区（今日剧集/热门电影/剧集/综艺/正在热映等），
+/// 评分角标。
 /// 背景与其它界面一致（全局自定义背景/毛玻璃透出）。
 /// 右上角搜索按钮进全局搜索、旁边刷新按钮；点条目按片名全局搜索播放。
 class DiscoverPage extends StatefulWidget {
@@ -152,9 +154,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
             padding: EdgeInsets.fromLTRB(inset, 22, inset, 12),
             child: Text(
               tr(section.title),
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
           SizedBox(
@@ -193,7 +194,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        _cover(item, decodeWidth: 900),
+                        _cover(item, decodeWidth: 900, backdrop: true),
                         const DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -301,11 +302,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Widget _ratingChip(DiscoverItem item) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
-      color: const Color(0xFF00B51D),
+      color: const Color(0xCC000000),
       borderRadius: BorderRadius.circular(6),
     ),
     child: Text(
-      '${tr('豆')} ${item.ratingLabel}',
+      item.ratingLabel,
       style: const TextStyle(
         color: Colors.white,
         fontSize: 12,
@@ -335,11 +336,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   children: [
                     _cover(item, decodeWidth: 360),
                     if (item.rating > 0)
-                      Positioned(
-                        left: 6,
-                        bottom: 6,
-                        child: _ratingChip(item),
-                      ),
+                      Positioned(left: 6, bottom: 6, child: _ratingChip(item)),
                   ],
                 ),
               ),
@@ -355,7 +352,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
             Text(
               [
                 if (item.year.isNotEmpty) item.year,
-                if (item.rating > 0) '${tr('豆')} ${item.ratingLabel}',
+                if (item.rating > 0) item.ratingLabel,
               ].join(' · '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -367,7 +364,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
-  Widget _cover(DiscoverItem item, {required int decodeWidth}) {
+  Widget _cover(
+    DiscoverItem item, {
+    required int decodeWidth,
+    bool backdrop = false,
+  }) {
     final placeholder = ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Icon(
@@ -375,41 +376,41 @@ class _DiscoverPageState extends State<DiscoverPage> {
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     );
-    if (item.cover.isEmpty) return placeholder;
+    final url = backdrop && item.backdrop.isNotEmpty
+        ? item.backdrop
+        : item.cover;
+    if (url.isEmpty) return placeholder;
     return _DiscoverCover(
       // 刷新后同一条目封面不变命中缓存同步出图，不闪占位。
-      key: ValueKey('discover-cover-${item.id}-$decodeWidth'),
+      key: ValueKey('discover-cover-${item.id}-$decodeWidth-$url'),
       item: item,
+      url: url,
       decodeWidth: decodeWidth,
       placeholder: placeholder,
     );
   }
 }
 
-/// 发现页封面：优先走 Go 核心封面通道（与站源封面同一
-/// 下载/磁盘缓存链路：HTTP/2 + 浏览器传输 + Referer/UA），
-/// 失败回退 Image.network 直连。
+/// 发现页封面：直连优先，失败回退 Go 核心封面通道。
 ///
-/// 豆瓣图床 img*.doubanio.com 防盗链苛刻（2026-12-27 实测：
-/// 无 Referer 418、Dart UA 418，浏览器 UA+Referer 才 200），
-/// 真机直连（Image.network，Dart HTTP/1.1 栈）封面全空白，
-/// 挂代理同样空白；Go 通道是其它站源封面在真机已验证的
-/// 链路，且带磁盘缓存，刷新/重进同步出图。
-///
-/// 借道内置红果源 id 是因为核心 cover 动作只接受已注册
-/// 站源的 drama（nativeDramaAvailable 门禁）；条目 id 带
-/// discover- 前缀与红果剧集隔离，不进收藏/历史/详情，
-/// 点条目仍走全局搜索。红果被停用时核心通道报错，自动
-/// 回退直连。豆瓣 Referer 由红果 provider 的
-/// CoverReferer 按域名给出。
+/// 现数据源封面图床（iqiyipic / hdslb / pipi.cn）可裸直连
+/// （2026-12-27 VM 实测：无 UA 无 Referer、Dart UA 均 200），
+/// Image.network 直连即出图，不再依赖核心通道（原豆瓣图床
+/// 防盗链 418、核心通道真机也不出图，整页封面空白）。
+/// 直连失败（网络/图床策略变化）再借道内置红果源 id 走
+/// 核心通道（带磁盘缓存与按域名 Referer，见
+/// hongguo.go CoverReferer）；条目 id 带 discover- 前缀与
+/// 红果剧集隔离，不进收藏/历史/详情。核心也失败才占位。
 class _DiscoverCover extends StatefulWidget {
   const _DiscoverCover({
     super.key,
     required this.item,
+    required this.url,
     required this.decodeWidth,
     required this.placeholder,
   });
   final DiscoverItem item;
+  final String url;
   final int decodeWidth;
   final Widget placeholder;
 
@@ -420,32 +421,26 @@ class _DiscoverCover extends StatefulWidget {
 class _DiscoverCoverState extends State<_DiscoverCover> {
   CoverRequest? _request;
   CoverAsset? _asset;
-  var _direct = false;
+  var _directFailed = false;
+  var _coreFailed = false;
 
   Drama get _drama => Drama(
     id: 'hongguo:discover-${widget.item.id}',
     source: 'hongguo',
     sourceId: 'discover-${widget.item.id}',
     title: widget.item.title,
-    cover: widget.item.cover,
+    cover: widget.url,
   );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_asset == null && !_direct && _request == null) _load();
-  }
 
   @override
   void didUpdateWidget(covariant _DiscoverCover oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.id != widget.item.id ||
-        oldWidget.item.cover != widget.item.cover) {
+    if (oldWidget.item.id != widget.item.id || oldWidget.url != widget.url) {
       _request?.cancel();
       _request = null;
       _asset = null;
-      _direct = false;
-      _load();
+      _directFailed = false;
+      _coreFailed = false;
     }
   }
 
@@ -455,12 +450,18 @@ class _DiscoverCoverState extends State<_DiscoverCover> {
     super.dispose();
   }
 
-  void _load() {
+  void _loadCore() {
+    if (_asset != null || _request != null || _coreFailed) return;
     final repository = AppScope.of(context).repository;
     final drama = _drama;
     final hit = CoverLoader.peek(drama) ?? repository.cachedCover(drama);
     if (hit != null) {
-      _asset = hit;
+      // 帧后回调里命中缓存也要触发重建，否则占位不刷新。
+      if (mounted) {
+        setState(() => _asset = hit);
+      } else {
+        _asset = hit;
+      }
       return;
     }
     final request = _request = CoverLoader.request(repository, drama);
@@ -471,9 +472,8 @@ class _DiscoverCoverState extends State<_DiscoverCover> {
       },
       onError: (Object _) {
         if (!mounted || !identical(_request, request)) return;
-        // 核心通道失败（如红果被停用）：回退直连，不空白到底。
         CoverLoader.forget(drama);
-        setState(() => _direct = true);
+        setState(() => _coreFailed = true);
       },
     );
   }
@@ -487,24 +487,41 @@ class _DiscoverCoverState extends State<_DiscoverCover> {
       int? frame,
       bool wasSynchronouslyLoaded,
     ) => frame == null && !wasSynchronouslyLoaded ? placeholder : child;
-    if (_direct) {
+    if (!_directFailed) {
       return Image.network(
-        widget.item.cover,
+        widget.url,
         fit: BoxFit.cover,
         gaplessPlayback: true,
         cacheWidth: widget.decodeWidth,
-        // 豆瓣图床无 Referer 或非浏览器 UA 返回 418，必须带全。
-        headers: const {
-          'Referer': 'https://movie.douban.com/',
+        headers: {
           'User-Agent':
               'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
               'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
               'Mobile/15E148 Safari/604.1',
+          if (widget.item.referer.isNotEmpty) 'Referer': widget.item.referer,
           'Accept': 'image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5',
         },
         frameBuilder: frame,
-        errorBuilder: (_, _, _) => placeholder,
+        errorBuilder: (_, _, _) {
+          // 直连失败切核心通道；errorBuilder 在 build 中调用，
+          // 延到帧后 setState。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_directFailed) {
+              setState(() => _directFailed = true);
+              _loadCore();
+            }
+          });
+          return placeholder;
+        },
       );
+    }
+    if (_coreFailed) return placeholder;
+    // 核心通道在 didChangeDependencies 时机外启动：首帧先占位，
+    // 帧后发起请求（_loadCore 内部去重）。
+    if (_asset == null && _request == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadCore();
+      });
     }
     final asset = _asset;
     if (asset == null) return placeholder;

@@ -52,6 +52,9 @@ Future<void> quickFollow(
     );
 }
 
+/// 收藏胶囊按钮。[fillWidth] 时撑满外层给的宽度（Expanded 槽位），
+/// 文字强制一行不换行，槽位放不下时图标+文字整体等比缩小
+/// （漫画/图集详情三按钮一行用）；不传时按内容宽度排版不变。
 class FollowPill extends StatelessWidget {
   const FollowPill({
     super.key,
@@ -61,6 +64,7 @@ class FollowPill extends StatelessWidget {
     this.radius,
     this.onToggled,
     this.focusNode,
+    this.fillWidth = false,
   });
   final LocalStore store;
   final Drama drama;
@@ -68,6 +72,7 @@ class FollowPill extends StatelessWidget {
   final double? radius;
   final VoidCallback? onToggled;
   final FocusNode? focusNode;
+  final bool fillWidth;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -75,53 +80,76 @@ class FollowPill extends StatelessWidget {
     builder: (context, _) {
       final followed = store.isFavorite(drama.id);
       final corner = radius ?? height / 2;
+      final style = FilledButton.styleFrom(
+        minimumSize: Size(0, height),
+        padding: fillWidth
+            ? const EdgeInsets.symmetric(horizontal: 10)
+            : EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(corner),
+        ),
+        iconSize: height * 0.45,
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontSize: height >= 44 ? 15 : 14,
+          fontWeight: FontWeight.w600,
+        ),
+      );
+      final icon = ToggleIconSwitcher(
+        child: Icon(
+          followed ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          key: ValueKey(followed),
+        ),
+      );
+      final label = Stack(
+        alignment: Alignment.center,
+        children: [
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(tr('已收藏'), maxLines: 1, softWrap: false),
+          ),
+          FadeSwitcher(
+            duration: Motion.short,
+            child: Text(
+              followed ? tr('已收藏') : tr('收藏'),
+              key: ValueKey(followed),
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ),
+        ],
+      );
+      void toggle() {
+        _toggle(context, store, drama);
+        onToggled?.call();
+      }
+
       return FocusRing(
         radius: corner,
-        child: FilledButton.tonalIcon(
-          key: const ValueKey('follow-toggle'),
-          focusNode: focusNode,
-          onPressed: () {
-            _toggle(context, store, drama);
-            onToggled?.call();
-          },
-          style: FilledButton.styleFrom(
-            minimumSize: Size(0, height),
-            padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(corner),
-            ),
-            iconSize: height * 0.45,
-            textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-              fontSize: height >= 44 ? 15 : 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          icon: ToggleIconSwitcher(
-            child: Icon(
-              followed ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              key: ValueKey(followed),
-            ),
-          ),
-          label: Stack(
-            alignment: Alignment.center,
-            children: [
-              Visibility(
-                visible: false,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: Text(tr('已收藏')),
-              ),
-              FadeSwitcher(
-                duration: Motion.short,
-                child: Text(
-                  followed ? tr('已收藏') : tr('收藏'),
-                  key: ValueKey(followed),
+        child: fillWidth
+            ? FilledButton.tonal(
+                key: const ValueKey('follow-toggle'),
+                focusNode: focusNode,
+                onPressed: toggle,
+                style: style,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [icon, const SizedBox(width: 8), label],
+                  ),
                 ),
+              )
+            : FilledButton.tonalIcon(
+                key: const ValueKey('follow-toggle'),
+                focusNode: focusNode,
+                onPressed: toggle,
+                style: style,
+                icon: icon,
+                label: label,
               ),
-            ],
-          ),
-        ),
       );
     },
   );

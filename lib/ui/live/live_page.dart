@@ -34,8 +34,8 @@ class LivePage extends StatefulWidget {
   const LivePage({super.key, required this.store, this.embedded = false});
   final LocalStore store;
 
-  /// 嵌在模块页 iptv 标签内：不带自己的标题栏，
-  /// 图册/添加/管理按钮排在内容顶部工具行。
+  /// 嵌在模块页 iptv 标签内：不带自己的标题栏，搜索框与
+  /// 图册/添加/管理按钮同一行排在内容顶部（搜索框占剩余宽度）。
   final bool embedded;
 
   @override
@@ -764,6 +764,27 @@ class _LivePageState extends State<LivePage> {
     return '${time.month}-${time.day} ${two(time.hour)}:${two(time.minute)}';
   }
 
+  /// 频道搜索框：模块 iptv 标签内与图册/添加/管理等按钮同一行
+  /// （占剩余宽度），独立直播页排在标题栏下方整行。
+  Widget _searchField() => SearchField(
+    hint: tr('搜索频道'),
+    controller: _query,
+    height: 40,
+    letterKeyboard: _store.televisionKeyboard,
+    onChanged: (value) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) {
+          setState(() => _appliedQuery = value.trim().toLowerCase());
+        }
+      });
+    },
+    onSubmitted: (value) {
+      _debounce?.cancel();
+      setState(() => _appliedQuery = value.trim().toLowerCase());
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
     if (_store.locked || !_store.canBrowse) {
@@ -810,11 +831,23 @@ class _LivePageState extends State<LivePage> {
         ? const LinearProgressIndicator(minHeight: 2)
         : const SizedBox(height: 2);
     if (widget.embedded) {
+      // 模块 iptv 页：搜索框与图册/添加/管理（及刷新）按钮同一行，
+      // 搜索框 Expanded 占剩余宽度；无直播源时不显示搜索框
+      // （同此前），按钮仍靠右。
       return Column(
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
-            child: Row(children: [const Spacer(), ...actions]),
+            padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
+            child: Row(
+              children: [
+                if (_sources.isNotEmpty) ...[
+                  Expanded(child: _searchField()),
+                  const SizedBox(width: 8),
+                ] else
+                  const Spacer(),
+                ...actions,
+              ],
+            ),
           ),
           progress,
           Expanded(child: _body(context, inset)),
@@ -869,27 +902,13 @@ class _LivePageState extends State<LivePage> {
     final channels = _visibleChannels();
     return Column(
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-          child: SearchField(
-            hint: tr('搜索频道'),
-            controller: _query,
-            height: 40,
-            letterKeyboard: _store.televisionKeyboard,
-            onChanged: (value) {
-              _debounce?.cancel();
-              _debounce = Timer(const Duration(milliseconds: 250), () {
-                if (mounted) {
-                  setState(() => _appliedQuery = value.trim().toLowerCase());
-                }
-              });
-            },
-            onSubmitted: (value) {
-              _debounce?.cancel();
-              setState(() => _appliedQuery = value.trim().toLowerCase());
-            },
+        // 嵌入模块 iptv 标签时搜索框已在顶部按钮行，这里不重复；
+        // 独立直播页仍在标题栏下方整行。
+        if (!widget.embedded)
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
+            child: _searchField(),
           ),
-        ),
         if (_sources.length > 1) _sourceChips(inset),
         if (playlist != null && playlist.groups.length > 1)
           _groupChips(inset, playlist),

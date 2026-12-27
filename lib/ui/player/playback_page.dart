@@ -691,6 +691,23 @@ class _PlaybackPageState extends State<PlaybackPage> {
     final mini = _pip.available && (!Platform.isIOS || !_audio)
         ? () => unawaited(_enterMini())
         : null;
+    // iptv 直播与点播分离：只要横版全屏，不进竖版页（上播放器
+    // 下简介/选集）、平板侧栏页与音频页——竖版流、纯音频频道、
+    // 「宽视频竖版样式」偏好、平板竖握都不例外。电视走电视
+    // 播放器（确认键呼出三栏抽屉）。左边缘右滑抽屉在 build 的
+    // Stack 层，与这里选哪种播放器无关，照常保留。
+    if (widget.liveSwitch != null) {
+      if (form == FormFactor.television) {
+        return TelevisionPlayerPage(handle: widget.handle);
+      }
+      return LandscapePlayerPage(
+        store: widget.store,
+        handle: widget.handle,
+        live: true,
+        followSensor: false,
+        onMiniWindow: mini,
+      );
+    }
     if (_audio && form != FormFactor.television) {
       return AudioPlayerPage(
         store: widget.store,
