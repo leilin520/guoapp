@@ -858,7 +858,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           widget.onDescription,
         ),
       // 平板横向补下载/刷新（追加在末尾，不打乱已有顺序）。
-      if (widget.touchMode && widget.onDownload case final onDownload?)
+      if (widget.onDownload case final onDownload? when widget.touchMode)
         (
           Icons.download_rounded,
           tr('下载选集'),
@@ -866,7 +866,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           onDownload,
         ),
-      if (widget.touchMode && widget.onRefresh case final onRefresh?)
+      if (widget.onRefresh case final onRefresh? when widget.touchMode)
         (
           Icons.refresh_rounded,
           tr('刷新'),
