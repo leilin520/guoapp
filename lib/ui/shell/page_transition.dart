@@ -254,6 +254,7 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
 
 class _PageSlot extends StatelessWidget {
   const _PageSlot({
+    super.key,
     required this.active,
     required this.visible,
     required this.child,

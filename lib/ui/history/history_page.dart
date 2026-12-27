@@ -58,7 +58,11 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   void initState() {
     super.initState();
-    if (!widget.root) _keepFocus(_firstPoster);
+    // 推二级页进入（电视主页历史记录）时强制聚焦入口，
+    // 不能等焦点为空——主页图标还占着焦点。
+    if (!widget.root) {
+      _keepFocus(_firstPoster, fallback: _searchField, force: true);
+    }
   }
 
   @override
@@ -70,11 +74,16 @@ class _HistoryPageState extends State<HistoryPage> {
     super.dispose();
   }
 
-  void _keepFocus(FocusNode target, [FocusNode? fallback]) =>
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+  void _keepFocus(
+    FocusNode target, {
+    FocusNode? fallback,
+    bool force = false,
+  }) => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !AppScope.of(context).television) return;
         final focused = FocusManager.instance.primaryFocus;
-        if (focused != null && focused is! FocusScopeNode) return;
+        if (!force && focused != null && focused is! FocusScopeNode) {
+          return;
+        }
         for (final node in [target, ?fallback]) {
           if (node.context?.mounted ?? false) {
             revealFocus(node);
@@ -138,7 +147,7 @@ class _HistoryPageState extends State<HistoryPage> {
     await saveSetting(context, () => widget.store.removeHistory(ids));
     if (!mounted) return;
     setState(() => _selection = null);
-    _keepFocus(_firstPoster, _searchField);
+    _keepFocus(_firstPoster, fallback: _searchField);
   }
 
   @override

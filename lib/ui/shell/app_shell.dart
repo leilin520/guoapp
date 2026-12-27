@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 
 import '../../page_animation.dart';
 import '../theme/app_theme.dart';
@@ -20,7 +19,6 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../explore/explore_page.dart';
-import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../live/live_page.dart';
 import '../mine/mine_page.dart';
@@ -31,11 +29,11 @@ import '../widgets/page_header.dart';
 import '../modules/module_install.dart';
 import '../modules/modules_page.dart';
 import 'navigation_dock.dart';
+import 'television_home.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/notice_bar.dart';
-import '../widgets/source_bar.dart';
 
 enum AppTab {
   explore('点播', Icons.explore_outlined, Icons.explore),
@@ -147,26 +145,35 @@ class AppShellState extends State<AppShell>
       });
       return true;
     }
+    if (shell._isTelevision) {
+      // 电视只有主页一个一级界面：切标签改为弹回主页，
+      // 直播仍直达播放器（上面分支）。调用方随后也会
+      // popUntil，重复弹到首路由无副作用。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!shell.mounted) return;
+        Navigator.of(
+          shell.context,
+          rootNavigator: true,
+        ).popUntil((route) => route.isFirst);
+      });
+      return true;
+    }
     if (shell._tab != tab) shell._select(tab);
     return true;
   }
 
+  bool get _isTelevision =>
+      mounted && AppScope.formFactorOf(context) == FormFactor.television;
+
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
-  final _tabFocus = [for (final _ in AppTab.values) FocusNode()];
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
-  final _followEntry = FocusNode();
-  final _mineEntry = FocusNode();
-  final _header = FocusNode();
-  final _televisionTabs = GlobalKey();
   final _pagesKey = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
   late final _bars = AnimationController(vsync: this);
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   late final _visitedTabs = <AppTab>{_tab};
-  var _headerFocused = false;
-  FocusNode? _lastFocus;
   Timer? _exitWindow;
   Timer? _startupTimer;
   DownloadOverview? _downloads;
@@ -189,7 +196,6 @@ class AppShellState extends State<AppShell>
     super.initState();
     _current = this;
     WidgetsBinding.instance.addObserver(this);
-    FocusManager.instance.addListener(_followFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       try {
@@ -247,16 +253,9 @@ class AppShellState extends State<AppShell>
   void dispose() {
     if (identical(_current, this)) _current = null;
     WidgetsBinding.instance.removeObserver(this);
-    FocusManager.instance.removeListener(_followFocus);
-    for (final node in _tabFocus) {
-      node.dispose();
-    }
     for (final scroll in _tabScrolls) {
       scroll.dispose();
     }
-    _followEntry.dispose();
-    _mineEntry.dispose();
-    _header.dispose();
     _bars.dispose();
     _exitWindow?.cancel();
     _startupTimer?.cancel();
@@ -386,35 +385,19 @@ class AppShellState extends State<AppShell>
     );
   }
 
-  void _followFocus() {
-    final previous = _lastFocus;
-    final focused = _lastFocus = FocusManager.instance.primaryFocus;
-    final index = _tabFocus.indexWhere((node) => node == focused);
-    if (index < 0) return;
-    if (previous?.ancestors.contains(_header) ?? false) {
-      // 电视顶栏焦点横移只切页面标签；落在直播上不启动
-      // 播放器（横移路过），按确认键点选才进直播。
-      if (AppTab.values[index] != AppTab.live) {
-        _select(AppTab.values[index]);
-      }
-    } else if (index != _tab.index) {
-      _tabFocus[_tab.index].requestFocus();
-    }
-  }
-
   Future<void> _back() async {
+    // 电视主页的返回在 build 的 PopScope 里单独处理
+    // （双击退出）；二级页是根导航路由，逐级弹出回主页。
     final navigator = _navigator;
     if (navigator != null && await navigator.maybePop()) return;
     if (!mounted) return;
-    final television = AppScope.of(context).television;
     final home = _tabs.first;
-    if (_tab == home && (!television || _headerFocused)) {
+    if (_tab == home) {
       _armExit();
       return;
     }
     if (_tab == AppTab.explore) _explore.currentState?.refresh();
     _select(home);
-    if (television) _tabFocus[home.index].requestFocus();
   }
 
   void _armExit() {
@@ -435,8 +418,6 @@ class AppShellState extends State<AppShell>
     AppTab.follow => FollowPage(
       store: widget.store,
       updater: _followUpdater,
-      entryFocus: _followEntry,
-      onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
     // 直播无标签页：底栏直达播放器，源管理在模块 iptv 标签。
     AppTab.live => const SizedBox.shrink(),
@@ -445,14 +426,32 @@ class AppShellState extends State<AppShell>
       downloads: _downloads!,
       converter: _converter!,
       merges: _merges!,
-      entryFocus: _mineEntry,
-      onExitUp: _tabFocus[AppTab.mine.index].requestFocus,
     ),
   };
 
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.of(context).television;
+    final form = AppScope.formFactorOf(context);
+    if (form == FormFactor.television) {
+      // 电视唯一一级界面就是主页：不建标签页栈，点播/收藏/
+      // 历史/我的/书架/搜索/详情都推根导航二级页，返回逐级
+      // 弹回主页；主页上返回第一次提示、第二次（2 秒内）退出。
+      // Shell 服务（下载/合并/收藏更新）下传主页再转二级页。
+      return PopScope(
+        canPop: _exitWindow != null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _armExit();
+        },
+        child: TelevisionHomePage(
+          store: widget.store,
+          downloads: _downloads!,
+          converter: _converter!,
+          merges: _merges!,
+          followUpdater: _followUpdater,
+          onOpenLive: _openLive,
+        ),
+      );
+    }
     final tabs = _tabs;
     final home = tabs.first;
     if (!tabs.contains(_tab)) _tab = home;
@@ -467,9 +466,7 @@ class AppShellState extends State<AppShell>
         // 标签页子页是路由，路由转场已垫 PageBackdrop，不再叠一层。
         pageBackdrop: false,
         fullWidthSlide: AppScope.formFactorOf(context) == FormFactor.window,
-        animation: television
-            ? PageAnimation.none
-            : PageAnimationScope.of(context),
+        animation: PageAnimationScope.of(context),
         fadeLeadingEdge: switch (AppScope.formFactorOf(context)) {
           FormFactor.window || FormFactor.pad => true,
           _ => false,
@@ -504,13 +501,8 @@ class AppShellState extends State<AppShell>
     final foreground = ModalRoute.isCurrentOf(context) ?? true;
     final pages = ShellForeground(foreground: foreground, child: stack);
     final covered = _navigator?.canPop() ?? false;
-    final form = AppScope.formFactorOf(context);
     return PopScope(
-      canPop:
-          _exitWindow != null &&
-          _tab == home &&
-          !covered &&
-          (!television || _headerFocused),
+      canPop: _exitWindow != null && _tab == home && !covered,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
@@ -525,48 +517,8 @@ class AppShellState extends State<AppShell>
           _phone(pages, foreground: foreground, covered: covered),
         FormFactor.window when !widget.store.desktopSidebar => _desktop(pages),
         FormFactor.pad || FormFactor.window => _wide(pages),
-        FormFactor.television => Scaffold(
-          body: SafeArea(
-            child: Column(
-              children: [
-                if (!covered)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      televisionInset,
-                      27,
-                      televisionInset,
-                      8,
-                    ),
-                    child: Focus(
-                      focusNode: _header,
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onFocusChange: (focused) =>
-                          setState(() => _headerFocused = focused),
-                      onKeyEvent: (_, event) {
-                        final entry = switch (_tab) {
-                          AppTab.follow => _followEntry,
-                          AppTab.mine => _mineEntry,
-                          AppTab.explore ||
-                          AppTab.live ||
-                          AppTab.discover => null,
-                        };
-                        if (event is KeyUpEvent ||
-                            event.logicalKey != LogicalKeyboardKey.arrowDown ||
-                            entry?.context == null) {
-                          return KeyEventResult.ignored;
-                        }
-                        revealFocus(entry!);
-                        return KeyEventResult.handled;
-                      },
-                      child: _televisionHeader(),
-                    ),
-                  ),
-                Expanded(child: pages),
-              ],
-            ),
-          ),
-        ),
+        // 电视形态已在 build 开头单独返回主页，不进标签页栈。
+        FormFactor.television => const SizedBox.shrink(),
       },
     );
   }
@@ -624,37 +576,6 @@ class AppShellState extends State<AppShell>
   Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
-
-  Widget _televisionHeader() {
-    final visibleTabs = _tabs;
-    final tabs = Row(
-      key: _televisionTabs,
-      spacing: 6,
-      children: [
-        for (final tab in visibleTabs)
-          _TelevisionTab(
-            tab: tab,
-            selected: tab == _tab,
-            autofocus: tab == visibleTabs.first,
-            focusNode: _tabFocus[tab.index],
-            onTap: () => _select(tab),
-          ),
-      ],
-    );
-    final store = widget.store;
-    if (!store.canBrowse || store.source.isEmpty) {
-      return SizedBox(height: 48, child: tabs);
-    }
-    final source = SourceSite.byId(store.source);
-    return SourceBar(
-      source: source.name,
-      televisionLeading: tabs,
-      onSwitchSource: (anchor) => pickSource(anchor, store),
-      onOpenSearch: () => openSearch(context, store, source),
-      onSearchSubmitted: (query) =>
-          openSearch(context, store, source, query: query),
-    );
-  }
 
   Widget _desktop(Widget pages) {
     final line = Theme.of(context).colorScheme.onSurface;
@@ -1537,49 +1458,4 @@ class _DownloadBadge extends StatelessWidget {
     },
     child: child,
   );
-}
-
-class _TelevisionTab extends StatelessWidget {
-  const _TelevisionTab({
-    required this.tab,
-    required this.selected,
-    required this.autofocus,
-    required this.focusNode,
-    required this.onTap,
-  });
-  final AppTab tab;
-  final bool selected;
-  final bool autofocus;
-  final FocusNode focusNode;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Semantics(
-      selected: selected,
-      child: FocusPill(
-        focusNode: focusNode,
-        selected: selected,
-        textStyle: theme.textTheme.titleMedium?.copyWith(
-          fontSize: 16,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-        child: InkWell(
-          key: ValueKey('nav-${tab.name}'),
-          focusNode: focusNode,
-          autofocus: autofocus,
-          focusColor: Colors.transparent,
-          onTap: onTap,
-          child: Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            alignment: Alignment.center,
-            child: Text(tab.label),
-          ),
-        ),
-      ),
-    );
-  }
 }

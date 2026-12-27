@@ -20,11 +20,16 @@ import 'appearance_settings.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
 
-Future<void> openSettings(BuildContext context, LocalStore store) =>
-    Navigator.of(
-      context,
-      rootNavigator: true,
-    ).push<void>(MaterialPageRoute(builder: (_) => SettingsPage(store: store)));
+/// 打开设置页，默认落在外观分组（电视主页主题按钮同走这里）。
+Future<void> openSettings(
+  BuildContext context,
+  LocalStore store, {
+  SettingsGroup initialGroup = SettingsGroup.appearance,
+}) => Navigator.of(context, rootNavigator: true).push<void>(
+  MaterialPageRoute(
+    builder: (_) => SettingsPage(store: store, initialGroup: initialGroup),
+  ),
+);
 
 typedef _Subpage = ({String title, WidgetBuilder body});
 

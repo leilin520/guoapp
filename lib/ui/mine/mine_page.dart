@@ -27,15 +27,22 @@ class MinePage extends StatelessWidget {
     required this.downloads,
     required this.converter,
     required this.merges,
-    required this.entryFocus,
-    required this.onExitUp,
+    this.entryFocus,
+    this.onExitUp,
+    this.autofocusEntry = false,
   });
   final LocalStore store;
   final DownloadOverview downloads;
   final DownloadConverter converter;
   final MergeQueue merges;
-  final FocusNode entryFocus;
-  final VoidCallback onExitUp;
+
+  /// 电视顶栏时代的入口焦点/上移退出回调；电视主页推二级页
+  /// 时不传，上移停在页内。
+  final FocusNode? entryFocus;
+  final VoidCallback? onExitUp;
+
+  /// 推二级页进入时自动聚焦入口（最近观看首张/用户入口）。
+  final bool autofocusEntry;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -100,6 +107,7 @@ class MinePage extends StatelessWidget {
     WatchEntry entry,
     double? width, {
     FocusNode? focusNode,
+    bool autofocus = false,
   }) {
     final drama = entry.drama;
     final total = drama.episodes;
@@ -107,6 +115,7 @@ class MinePage extends StatelessWidget {
       drama: drama,
       width: width,
       focusNode: focusNode,
+      autofocus: autofocus,
       progress: total > 0 ? entry.episode / total : 0,
       caption: total > 0 && entry.episode >= total && entry.finished
           ? tr('已看完')
@@ -241,6 +250,7 @@ class MinePage extends StatelessWidget {
                               entry,
                               tile,
                               focusNode: index == 0 ? entryFocus : null,
+                              autofocus: autofocusEntry && index == 0,
                             ),
                           SizedBox(
                             width: tile,
@@ -261,6 +271,7 @@ class MinePage extends StatelessWidget {
                         icon: Icons.person_rounded,
                         primary: true,
                         focusNode: recent.isEmpty ? entryFocus : null,
+                        autofocus: autofocusEntry && recent.isEmpty,
                         title: store.profile.name,
                         subtitle: tr('{0} · 切换用户', [
                           store.profile.admin ? tr('管理员') : tr('普通用户'),
@@ -302,7 +313,7 @@ class MinePage extends StatelessWidget {
             final moved = FocusManager.instance.primaryFocus?.focusInDirection(
               TraversalDirection.up,
             );
-            if (moved != true) onExitUp();
+            if (moved != true) onExitUp?.call();
             return KeyEventResult.handled;
           },
           child: page,
@@ -554,6 +565,7 @@ class _TelevisionEntry extends StatelessWidget {
     required this.onTap,
     this.primary = false,
     this.focusNode,
+    this.autofocus = false,
   });
   final IconData icon;
   final String title;
@@ -561,6 +573,7 @@ class _TelevisionEntry extends StatelessWidget {
   final VoidCallback onTap;
   final bool primary;
   final FocusNode? focusNode;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -571,6 +584,7 @@ class _TelevisionEntry extends StatelessWidget {
       child: GlassCard(
         child: InkWell(
           focusNode: focusNode,
+          autofocus: autofocus,
           focusColor: Colors.transparent,
           onTap: onTap,
           child: SizedBox(

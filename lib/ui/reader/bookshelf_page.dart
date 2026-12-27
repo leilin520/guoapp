@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../app_scope.dart';
 import '../shell/app_shell.dart' show openPage;
 import '../widgets/bar_button.dart';
 import '../widgets/cover_image.dart';
@@ -176,6 +177,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   BarButton(
                     icon: Icons.arrow_back_rounded,
                     tooltip: tr('返回'),
+                    // 电视推二级页进入先落焦点，方向键才可达书目。
+                    autofocus: AppScope.of(context).television,
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
                   const SizedBox(width: 8),

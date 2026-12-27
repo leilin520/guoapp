@@ -130,6 +130,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 hint: tr('在所有站源中搜索'),
                 controller: _controller,
                 focusNode: _focus,
+                // 电视推二级页：无初始关键词先落搜索框；
+                // 有关键词（点海报）等结果首条 autofocus。
+                autofocus:
+                    AppScope.of(context).television &&
+                    widget.initialQuery.trim().isEmpty,
                 onSubmitted: _submit,
                 letterKeyboard: widget.store.televisionKeyboard,
               ),
@@ -194,7 +199,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       slivers: [
         if (_pending > 0)
           const SliverToBoxAdapter(child: LinearProgressIndicator()),
-        for (final (source, items) in _groups) ...[
+        for (final (groupIndex, (source, items)) in _groups.indexed) ...[
           SliverPadding(
             padding: EdgeInsets.fromLTRB(inset, 16, inset, 8),
             sliver: SliverToBoxAdapter(
@@ -209,6 +214,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: inset),
             sliver: DramaSliverGrid(
+              autofocus:
+                  AppScope.of(context).television && groupIndex == 0,
               items: items,
               watchedOf: (drama) => widget.store.watched(drama.id) != null,
               onOpen: _open,

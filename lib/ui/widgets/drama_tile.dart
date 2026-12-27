@@ -269,6 +269,7 @@ class ProgressPoster extends StatelessWidget {
     this.tag,
     this.onMore,
     this.focusNode,
+    this.autofocus = false,
     this.width,
     this.selected,
     this.badge,
@@ -284,6 +285,7 @@ class ProgressPoster extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onMore;
   final FocusNode? focusNode;
+  final bool autofocus;
   final double? width;
   final bool? selected;
 
@@ -500,6 +502,7 @@ class ProgressPoster extends StatelessWidget {
       onTap: onTap,
       onMore: onMore,
       focusNode: focusNode,
+      autofocus: autofocus,
       caption: [
         const SizedBox(height: 8),
         _line(

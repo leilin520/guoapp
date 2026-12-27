@@ -13,11 +13,13 @@ class BarButton extends StatelessWidget {
     this.appearance = BarAppearance.standard,
     required this.tooltip,
     required this.onPressed,
+    this.autofocus = false,
   });
   final IconData icon;
   final BarAppearance appearance;
   final String tooltip;
   final VoidCallback? onPressed;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +31,7 @@ class BarButton extends StatelessWidget {
       radius: 999,
       child: IconButton(
         tooltip: tooltip,
+        autofocus: autofocus,
         onPressed: onPressed,
         icon: Icon(
           icon,

@@ -34,13 +34,20 @@ class FollowPage extends StatefulWidget {
     super.key,
     required this.store,
     this.updater,
-    required this.entryFocus,
-    required this.onExitUp,
+    this.entryFocus,
+    this.onExitUp,
+    this.autofocusEntry = false,
   });
   final LocalStore store;
   final FollowUpdater? updater;
-  final FocusNode entryFocus;
-  final VoidCallback onExitUp;
+
+  /// 电视顶栏时代的入口焦点/上移退出回调；电视主页推二级页
+  /// 时不传，页面内部自持入口节点、上移停在页内。
+  final FocusNode? entryFocus;
+  final VoidCallback? onExitUp;
+
+  /// 推二级页进入时自动聚焦入口（首张海报/搜索框）。
+  final bool autofocusEntry;
 
   @override
   State<FollowPage> createState() => _FollowPageState();
@@ -48,7 +55,10 @@ class FollowPage extends StatefulWidget {
 
 class _FollowPageState extends State<FollowPage> {
   final _query = TextEditingController();
+  final _ownEntryFocus = FocusNode();
   final _refreshButton = FocusNode();
+
+  FocusNode get _entryFocus => widget.entryFocus ?? _ownEntryFocus;
   final _editButton = FocusNode();
   final _entered = <Object>{};
   final _gridColumns = GridColumnsRef();
@@ -75,6 +85,7 @@ class _FollowPageState extends State<FollowPage> {
   @override
   void dispose() {
     _query.dispose();
+    _ownEntryFocus.dispose();
     _refreshButton.dispose();
     _editButton.dispose();
     super.dispose();
@@ -88,13 +99,13 @@ class _FollowPageState extends State<FollowPage> {
         if (target.context?.mounted ?? false) {
           revealFocus(target);
         } else {
-          widget.onExitUp();
+          widget.onExitUp?.call();
         }
       });
 
   void _startEditing() {
     setState(() => _selection = {});
-    _keepFocus(widget.entryFocus);
+    _keepFocus(_entryFocus);
   }
 
   void _finishEditing() {
@@ -201,7 +212,7 @@ class _FollowPageState extends State<FollowPage> {
     await saveSetting(context, () => widget.store.removeFavorites(ids));
     if (!mounted) return;
     setState(() => _selection = null);
-    _keepFocus(widget.entryFocus);
+    _keepFocus(_entryFocus);
   }
 
   @override
@@ -247,24 +258,26 @@ class _FollowPageState extends State<FollowPage> {
 
   Set<String> _ids(_View view) => {for (final entry in view.shown) entry.key};
 
-  Widget _search({FocusNode? focusNode}) => SearchField(
-    hint: tr('搜索收藏'),
-    controller: _query,
-    focusNode: focusNode,
-    onSubmitted: (_) {},
-    letterKeyboard: widget.store.televisionKeyboard,
-    matches: (query) async {
-      final entries = groupFollowedDramas(
-        widget.store.favorites,
-        stateOf: widget.store.following,
-        watchOf: widget.store.watched,
+  Widget _search({FocusNode? focusNode, bool autofocus = false}) =>
+      SearchField(
+        hint: tr('搜索收藏'),
+        controller: _query,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        onSubmitted: (_) {},
+        letterKeyboard: widget.store.televisionKeyboard,
+        matches: (query) async {
+          final entries = groupFollowedDramas(
+            widget.store.favorites,
+            stateOf: widget.store.following,
+            watchOf: widget.store.watched,
+          );
+          return {
+            for (final entry in entries)
+              if (matchesFollowEntry(entry, query)) entry.displayDrama.title,
+          }.toList();
+        },
       );
-      return {
-        for (final entry in entries)
-          if (matchesFollowEntry(entry, query)) entry.displayDrama.title,
-      }.toList();
-    },
-  );
 
   Widget _textButton(
     String label,
@@ -580,7 +593,7 @@ class _FollowPageState extends State<FollowPage> {
       final moved = FocusManager.instance.primaryFocus?.focusInDirection(
         TraversalDirection.up,
       );
-      if (moved != true) widget.onExitUp();
+      if (moved != true) widget.onExitUp?.call();
       return KeyEventResult.handled;
     },
     child: Scaffold(
@@ -612,8 +625,11 @@ class _FollowPageState extends State<FollowPage> {
                                 width: 260,
                                 child: _search(
                                   focusNode: view.shown.isEmpty
-                                      ? widget.entryFocus
+                                      ? _entryFocus
                                       : null,
+                                  autofocus:
+                                      widget.autofocusEntry &&
+                                      view.shown.isEmpty,
                                 ),
                               ),
                               const Spacer(),
@@ -765,7 +781,9 @@ class _FollowPageState extends State<FollowPage> {
                         context,
                         entry,
                         view.selection,
-                        focusNode: entry == first ? widget.entryFocus : null,
+                        focusNode: entry == first ? _entryFocus : null,
+                        autofocus:
+                            widget.autofocusEntry && entry == first,
                       ),
                     ),
                   );
@@ -797,6 +815,7 @@ class _FollowPageState extends State<FollowPage> {
     FollowEntry entry,
     Set<String>? selection, {
     FocusNode? focusNode,
+    bool autofocus = false,
   }) {
     final drama = entry.displayDrama;
     final watch = widget.store.watched(drama.id);
@@ -824,6 +843,7 @@ class _FollowPageState extends State<FollowPage> {
     return ProgressPoster(
       drama: drama,
       focusNode: focusNode,
+      autofocus: autofocus,
       progress: watch != null && total > 0 ? watch.episode / total : 0,
       caption: caption,
       longCaption: longCaption,
