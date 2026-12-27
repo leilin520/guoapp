@@ -464,19 +464,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
-  static const _liveConfirmKeys = {
+  static final _liveConfirmKeys = {
     LogicalKeyboardKey.enter,
     LogicalKeyboardKey.numpadEnter,
     LogicalKeyboardKey.select,
     LogicalKeyboardKey.gameButtonA,
   };
-  static const _liveArrowKeys = {
+  static final _liveArrowKeys = {
     LogicalKeyboardKey.arrowUp,
     LogicalKeyboardKey.arrowDown,
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
   };
-  static const _liveBackKeys = {
+  static final _liveBackKeys = {
     LogicalKeyboardKey.escape,
     LogicalKeyboardKey.goBack,
     LogicalKeyboardKey.browserBack,
