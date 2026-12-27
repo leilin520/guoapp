@@ -717,9 +717,9 @@ class _DockSectionState extends State<_DockSection> {
         label: tr('直播'),
       ),
       NavigationDestination(
-        icon: const Icon(Icons.search_rounded),
-        selectedIcon: const Icon(Icons.search_rounded),
-        label: tr('搜索'),
+        icon: const Icon(Icons.travel_explore_outlined),
+        selectedIcon: const Icon(Icons.travel_explore_rounded),
+        label: tr('发现'),
       ),
       NavigationDestination(
         icon: const Icon(Icons.bookmark_border_rounded),

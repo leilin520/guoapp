@@ -24,7 +24,7 @@ import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../live/live_page.dart';
 import '../mine/mine_page.dart';
-import '../search/global_search_page.dart';
+import '../discover/discover_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../widgets/page_header.dart';
@@ -39,7 +39,7 @@ import '../widgets/source_bar.dart';
 enum AppTab {
   explore('点播', Icons.explore_outlined, Icons.explore),
   live('直播', Icons.live_tv_outlined, Icons.live_tv_rounded),
-  search('搜索', Icons.search_rounded, Icons.search_rounded),
+  discover('发现', Icons.travel_explore_outlined, Icons.travel_explore_rounded),
   follow('收藏', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
 
@@ -242,7 +242,7 @@ class AppShellState extends State<AppShell>
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
       if (switch (tab) {
-        AppTab.explore || AppTab.live || AppTab.search =>
+        AppTab.explore || AppTab.live || AppTab.discover =>
           widget.store.canBrowse,
         AppTab.follow || AppTab.mine => true,
       })
@@ -369,7 +369,7 @@ class AppShellState extends State<AppShell>
 
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore => ExplorePage(key: _explore, store: widget.store),
-    AppTab.search => GlobalSearchPage(store: widget.store),
+    AppTab.discover => DiscoverPage(store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
       updater: _followUpdater,
@@ -486,7 +486,7 @@ class AppShellState extends State<AppShell>
                           AppTab.mine => _mineEntry,
                           AppTab.explore ||
                           AppTab.live ||
-                          AppTab.search => null,
+                          AppTab.discover => null,
                         };
                         if (event is KeyUpEvent ||
                             event.logicalKey != LogicalKeyboardKey.arrowDown ||

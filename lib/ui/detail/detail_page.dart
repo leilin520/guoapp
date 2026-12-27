@@ -553,6 +553,11 @@ class _DetailPageState extends State<DetailPage> {
       if (_curtain) return _transition(widget.drama);
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
+      // 平板横向用电视模式详情布局，竖向用当前平板布局。
+      final size = MediaQuery.sizeOf(context);
+      if (form == FormFactor.pad && size.width > size.height) {
+        return _televisionPage(details);
+      }
       if (form == FormFactor.phone || !AppScope.roomyOf(context)) {
         return _phonePage(details);
       }
@@ -605,14 +610,31 @@ class _DetailPageState extends State<DetailPage> {
         child: LayoutBuilder(
           builder: (context, box) {
             final posterWidth = math.min(box.maxWidth, box.maxHeight * 2 / 3);
+            // 首帧防闪：列表已解码的低清封面（默认 decodeWidth，
+            // 命中图片缓存同步出图）垫底，高清层透明占位淡入，
+            // 不再先闪浅灰占位块。模糊层同理。
             Widget poster() => SizedBox(
               width: posterWidth,
               height: posterWidth * 1.5,
-              child: DramaCover(
-                drama: drama,
-                radius: 0,
-                details: false,
-                decodeWidth: 1200,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DramaCover(
+                    drama: drama,
+                    radius: 0,
+                    details: false,
+                    placeholderColor: surface,
+                    placeholderIcon: false,
+                  ),
+                  DramaCover(
+                    drama: drama,
+                    radius: 0,
+                    details: false,
+                    decodeWidth: 1200,
+                    placeholderColor: Colors.transparent,
+                    placeholderIcon: false,
+                  ),
+                ],
               ),
             );
             return Stack(
@@ -676,11 +698,25 @@ class _DetailPageState extends State<DetailPage> {
                             sigmaY: 22,
                             tileMode: ui.TileMode.clamp,
                           ),
-                          child: DramaCover(
-                            drama: drama,
-                            radius: 0,
-                            details: false,
-                            decodeWidth: 1200,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              DramaCover(
+                                drama: drama,
+                                radius: 0,
+                                details: false,
+                                placeholderColor: surface,
+                                placeholderIcon: false,
+                              ),
+                              DramaCover(
+                                drama: drama,
+                                radius: 0,
+                                details: false,
+                                decodeWidth: 1200,
+                                placeholderColor: Colors.transparent,
+                                placeholderIcon: false,
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1265,7 +1301,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _televisionPage(DramaDetails details) {
-    if (_ready && !_entered) {
+    if (_ready && !_entered && AppScope.of(context).television) {
       _entered = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _televisionDetail.currentState?.focusPlay();

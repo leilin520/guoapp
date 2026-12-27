@@ -10,6 +10,7 @@ class PageHeader extends StatelessWidget {
     this.onTitleTap,
     this.titleTooltip,
     this.height,
+    this.leading,
   });
   static const phoneHeight = 68.0;
   final double? height;
@@ -19,6 +20,7 @@ class PageHeader extends StatelessWidget {
   /// 点标题的回调（如点播页点源名换源）；非空时标题带下拉箭头。
   final void Function(BuildContext anchor)? onTitleTap;
   final String? titleTooltip;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -33,6 +35,7 @@ class PageHeader extends StatelessWidget {
               : 80),
       child: Row(
         children: [
+          if (leading != null) leading!,
           Expanded(
             child: Semantics(
               header: true,

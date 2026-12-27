@@ -46,6 +46,8 @@ class DramaCover extends StatelessWidget {
     this.showScore = false,
     this.exploreBlur = false,
     this.decodeWidth = CoverImage.defaultDecodeWidth,
+    this.placeholderColor,
+    this.placeholderIcon = true,
   });
   final Drama drama;
   final double radius;
@@ -54,20 +56,27 @@ class DramaCover extends StatelessWidget {
   final bool showScore;
   final int? rank;
   final int decodeWidth;
+
+  /// 占位底色/是否显示占位图标。详情页背景用同色无图标占位，
+  /// 首帧不闪浅灰块+图标。
+  final Color? placeholderColor;
+  final bool placeholderIcon;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final placeholder = ColoredBox(
-      color: colors.surfaceContainerHighest,
-      child: Center(
-        child: Icon(
-          Icons.movie_creation_outlined,
-          size: 36,
-          color: colors.onSurfaceVariant,
-        ),
-      ),
+      color: placeholderColor ?? colors.surfaceContainerHighest,
+      child: placeholderIcon
+          ? Center(
+              child: Icon(
+                Icons.movie_creation_outlined,
+                size: 36,
+                color: colors.onSurfaceVariant,
+              ),
+            )
+          : null,
     );
     Widget image = !imagesDisabled && drama.id.isNotEmpty
         ? CoverImage(

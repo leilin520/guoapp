@@ -25,7 +25,7 @@ class CoverBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallback = ColoredBox(
-      color: Theme.of(context).colorScheme.primaryContainer,
+      color: Theme.of(context).colorScheme.surface,
     );
     final scaledSigma = sigma / _blurScale;
     return Stack(

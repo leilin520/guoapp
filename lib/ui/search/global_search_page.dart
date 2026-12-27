@@ -14,11 +14,20 @@ import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
 
-/// 全局搜索：底栏「搜索」入口，在所有已启用站源里搜同一关键词，
-/// 结果按站源分组逐个出现（先回来的先显示）。
+/// 全局搜索：发现页右上角搜索按钮/点发现条目进入，在所有已启用
+/// 站源里搜同一关键词，结果按站源分组逐个出现（先回来的先显示）。
 class GlobalSearchPage extends StatefulWidget {
-  const GlobalSearchPage({super.key, required this.store});
+  const GlobalSearchPage({
+    super.key,
+    required this.store,
+    this.initialQuery = '',
+    this.showBack = false,
+  });
   final LocalStore store;
+
+  /// 非空时进页自动搜索（发现页点条目按片名搜）。
+  final String initialQuery;
+  final bool showBack;
 
   @override
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
@@ -31,6 +40,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   var _submitted = '';
   var _pending = 0;
   var _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialQuery.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _submit(widget.initialQuery);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -95,7 +114,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         bottom: false,
         child: Column(
           children: [
-            PageHeader(title: tr('搜索')),
+            PageHeader(
+              title: tr('搜索'),
+              leading: widget.showBack
+                  ? IconButton(
+                      tooltip: tr('返回'),
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  : null,
+            ),
             Padding(
               padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
               child: SearchField(
