@@ -394,3 +394,39 @@ func TestCachedPathsPromotesLegacyHEICAndKeepsMigratedEntry(t *testing.T) {
 		t.Fatalf("concurrently migrated HEIC entry should not be dropped: exists=%v entry=%+v", exists, entry)
 	}
 }
+
+// 签名封面（红果详情 fqnovelpic 形态）签名轮换后，同步
+// 缓存查询 cachedPaths 必须仍命中已下载文件：它与
+// loadAddress 必须同口径去签名算 key。
+func TestCachedPathsHitsSignedCoverAfterSignatureRotation(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := newNativeCoverCache(cacheDir, &Downloader{})
+	if err := os.MkdirAll(cache.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := "https://p3-reading-sign.fqnovelpic.com/novel-pic/832d4b4b81659f2f5f288e9d5b0246b3~tplv-x:1200:0.image"
+	first := LibraryDrama{ID: "hongguo:1", Source: "hongguo",
+		Cover: base + "?lk3s=a&x-expires=1&x-signature=old"}
+	key, _, _, ok := cache.coverKey(first)
+	if !ok {
+		t.Fatal("coverKey failed")
+	}
+	if err := os.WriteFile(filepath.Join(cache.directory, key+".img"),
+		[]byte{0xff, 0xd8, 0xff, 0xe0, 1, 2, 3}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache.scanned = true
+	cache.entries[key] = nativeCoverEntry{
+		size: 7, updatedAt: time.Now(), usedAt: time.Now(),
+		heic: false, heicKnown: true,
+	}
+	rotated := first
+	rotated.Cover = base + "?lk3s=b&x-expires=2&x-signature=new"
+	paths := cache.cachedPaths([]LibraryDrama{rotated})
+	if paths[rotated.ID+"\x00"+rotated.Cover] == "" {
+		t.Fatalf("signed cover cache miss after rotation: %v", paths)
+	}
+	if got := stableCoverAddress(rotated.Cover); got != base {
+		t.Fatalf("stableCoverAddress = %q, want %q", got, base)
+	}
+}

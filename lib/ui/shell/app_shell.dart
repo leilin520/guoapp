@@ -29,6 +29,7 @@ import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../widgets/page_header.dart';
 import '../modules/module_install.dart';
+import '../modules/modules_page.dart';
 import 'navigation_dock.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
@@ -134,10 +135,18 @@ class AppShellState extends State<AppShell>
   static List<AppTab> get visibleTabs => _current?._tabs ?? AppTab.values;
 
   /// 切到 [tab]（不可见标签返回 false 不切）。调用方负责
-  /// 把根导航上的页面弹回 Shell。
+  /// 把根导航上的页面弹回 Shell。直播不是页面标签：点它
+  /// 直接进横屏直播播放器，延到下一帧启动，等调用方先把
+  /// 根导航弹回 Shell，免得播放器路由被一起弹掉。
   static bool switchTab(AppTab tab) {
     final shell = _current;
     if (shell == null || !shell._tabs.contains(tab)) return false;
+    if (tab == AppTab.live) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (shell.mounted) shell._openLive();
+      });
+      return true;
+    }
     if (shell._tab != tab) shell._select(tab);
     return true;
   }
@@ -268,7 +277,36 @@ class AppShellState extends State<AppShell>
         tab,
   ];
 
+  var _liveOpening = false;
+
+  /// 底栏直播：不切标签，直接进横屏直播播放器续播上次
+  /// 频道；无直播源时引导去我的 → 模块 → iptv 添加。
+  void _openLive() {
+    if (_liveOpening || !widget.store.canBrowse) return;
+    _liveOpening = true;
+    unawaited(() async {
+      try {
+        await openLivePlayer(
+          context,
+          store: widget.store,
+          onAddSource: () => openPage<void>(
+            context,
+            (_) => ModulesPage(
+              store: widget.store,
+              initialTab: ModulesPage.iptvTabIndex,
+            ),
+          ),
+        );
+      } catch (_) {
+        // 直播源读取/解析失败不打断底栏操作，下次点按可重试。
+      } finally {
+        _liveOpening = false;
+      }
+    }());
+  }
+
   void _select(AppTab tab) {
+    if (tab == AppTab.live) return _openLive();
     _settleBars(0);
     _visitedTabs.add(tab);
     setState(() => _tab = tab);
@@ -316,6 +354,7 @@ class AppShellState extends State<AppShell>
   }
 
   void _tap(AppTab tab) {
+    if (tab == AppTab.live) return _openLive();
     if (tab != _tab) return _select(tab);
     final navigator = _navigator;
     if (navigator != null && navigator.canPop()) {
@@ -353,7 +392,11 @@ class AppShellState extends State<AppShell>
     final index = _tabFocus.indexWhere((node) => node == focused);
     if (index < 0) return;
     if (previous?.ancestors.contains(_header) ?? false) {
-      _select(AppTab.values[index]);
+      // 电视顶栏焦点横移只切页面标签；落在直播上不启动
+      // 播放器（横移路过），按确认键点选才进直播。
+      if (AppTab.values[index] != AppTab.live) {
+        _select(AppTab.values[index]);
+      }
     } else if (index != _tab.index) {
       _tabFocus[_tab.index].requestFocus();
     }
@@ -395,7 +438,8 @@ class AppShellState extends State<AppShell>
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
-    AppTab.live => LivePage(store: widget.store),
+    // 直播无标签页：底栏直达播放器，源管理在模块 iptv 标签。
+    AppTab.live => const SizedBox.shrink(),
     AppTab.mine => MinePage(
       store: widget.store,
       downloads: _downloads!,
@@ -557,6 +601,10 @@ class AppShellState extends State<AppShell>
             preferences: dockPrefs,
             bottomInset: bottomInset,
             selectedIndex: tabs.indexOf(_tab),
+            // 直播是瞬时动作按钮：透镜滑过去再滑回当前标签。
+            transientIndexes: {
+              if (tabs.contains(AppTab.live)) tabs.indexOf(AppTab.live),
+            },
             onSelected: (index) => _tap(tabs[index]),
             destinations: [
               for (final tab in tabs)

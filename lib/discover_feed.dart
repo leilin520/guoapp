@@ -143,9 +143,11 @@ Future<List<DiscoverItem>> _fetchCollection(String id) async {
       if (title.isEmpty) continue;
       final coverUrl = _coverUrl(entry);
       final ratingRaw = entry['rating'];
-      final rating = ratingRaw is Map
-          ? (ratingRaw['value'] as num?)?.toDouble() ?? 0
-          : 0.0;
+      final ratingValue = ratingRaw is Map ? ratingRaw['value'] : null;
+      // value 可能是字符串数字，硬转 num 会抛错吞掉整分区。
+      final rating = ratingValue is num
+          ? ratingValue.toDouble()
+          : double.tryParse('$ratingValue') ?? 0.0;
       final actorsRaw = entry['actors'];
       items.add(
         DiscoverItem(
@@ -181,22 +183,41 @@ String _coverUrl(Map entry) {
   String? pick(Object? value) => switch (value) {
     String text when text.trim().isNotEmpty => text.trim(),
     Map map =>
-      pick(map['large']) ?? pick(map['url']) ?? pick(map['normal']),
-    List list => list.isEmpty ? null : pick(list.first),
+      pick(map['large']) ??
+      pick(map['url']) ??
+      pick(map['normal']) ??
+      pick(map['medium']) ??
+      pick(map['small']) ??
+      pick(map['thumb']) ??
+      pick(map['src']) ??
+      pick(map['image']),
+    // 首元素可能为空，逐个找第一个有效封面。
+    List list => list.map(pick).whereType<String>().firstOrNull,
     _ => null,
   };
   final raw =
       pick(entry['pic']) ??
       pick(entry['cover']) ??
       pick(entry['cover_url']) ??
+      pick(entry['coverUrl']) ??
       pick(entry['pic_url']) ??
+      pick(entry['picUrl']) ??
       pick(entry['image']) ??
+      pick(entry['image_url']) ??
       pick(entry['images']) ??
       pick(entry['poster']) ??
+      pick(entry['poster_url']) ??
       pick(entry['photos']) ??
       '';
   var url = raw.replaceFirst('s_ratio_poster', 'm_ratio_poster');
   if (url.startsWith('//')) url = 'https:$url';
   if (url.startsWith('http://')) url = 'https://${url.substring(7)}';
+  // 图床 host 在 img1/img3/img9 间轮换（同一 p 号各 host
+  // 实测均 200），固定 img9 让同一封面跨分区/刷新同一
+  // URL，Go 封面缓存身份不变、同步出图不重下。
+  url = url.replaceFirst(
+    RegExp(r'^https://img\d+\.doubanio\.com/'),
+    'https://img9.doubanio.com/',
+  );
   return url;
 }

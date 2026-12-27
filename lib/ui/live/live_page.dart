@@ -23,15 +23,183 @@ import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
 import 'live_channel_drawer.dart';
+import 'live_player_page.dart';
 
-/// 直播页：导入 m3u/txt 直播源（本地文件多选或订阅地址），
-/// 按分组浏览/搜索频道，点频道用现有播放页播放直播流。
+/// iptv 页（我的 → 模块 → iptv）：导入 m3u/txt 直播源
+/// （本地文件多选或订阅地址），图册/列表浏览、搜索频道，
+/// 添加/刷新/删除直播源都在这里；点频道进横屏直播播放器。
+/// 底栏直播按钮不再进本页，直接续播上次频道（见
+/// [openLivePlayer]），无直播源时引导来这里添加。
 class LivePage extends StatefulWidget {
-  const LivePage({super.key, required this.store});
+  const LivePage({super.key, required this.store, this.embedded = false});
   final LocalStore store;
+
+  /// 嵌在模块页 iptv 标签内：不带自己的标题栏，
+  /// 图册/添加/管理按钮排在内容顶部工具行。
+  final bool embedded;
 
   @override
   State<LivePage> createState() => _LivePageState();
+}
+
+PlaybackHandle _liveHandleFor(
+  BuildContext context,
+  LocalStore store,
+  LiveSource source,
+  LiveChannel channel,
+) {
+  final scope = AppScope.of(context);
+  return PlaybackHandle(
+    repository: scope.repository,
+    store: store,
+    detail: liveChannelDetail(source: source, channel: channel),
+    index: 0,
+    preopen: false,
+    television: scope.television,
+  );
+}
+
+/// 播放页频道抽屉的切台上下文：切台时以新 handle pushReplacement
+/// 新的横屏直播播放器，并带上更新后的上下文（可连续切台）。
+LiveChannelSwitch _liveSwitchFor(
+  LocalStore store,
+  LiveSource source,
+  LivePlaylist playlist,
+  LiveChannel channel,
+) => LiveChannelSwitch(
+  playlist: playlist,
+  channel: channel,
+  onSwitch: (context, next) {
+    AppScope.of(context).backgroundPlayback?.stop();
+    // handle 在 builder 外建好：路由重建时不能重复创建播放会话。
+    final handle = _liveHandleFor(context, store, source, next);
+    final liveSwitch = _liveSwitchFor(store, source, playlist, next);
+    unawaited(
+      LiveSourceStore(store.files.root, store.profile.id).saveLastChannel(
+        LiveLastChannel(
+          sourceId: source.id,
+          group: next.group,
+          name: next.name,
+          url: next.urls.first,
+        ),
+      ),
+    );
+    Navigator.of(context, rootNavigator: true).pushReplacement(
+      LivePlaybackRoute(
+        builder: (_) =>
+            LivePlayerPage(store: store, handle: handle, liveSwitch: liveSwitch),
+      ),
+    );
+  },
+);
+
+/// 进横屏直播播放器播 [channel]（左滑三栏选台抽屉保留）。
+void playLiveChannel(
+  BuildContext context, {
+  required LocalStore store,
+  required LiveSource source,
+  required LivePlaylist playlist,
+  required LiveChannel channel,
+}) {
+  if (channel.urls.isEmpty) return;
+  AppScope.of(context).backgroundPlayback?.stop();
+  final handle = _liveHandleFor(context, store, source, channel);
+  final liveSwitch = _liveSwitchFor(store, source, playlist, channel);
+  unawaited(
+    LiveSourceStore(store.files.root, store.profile.id).saveLastChannel(
+      LiveLastChannel(
+        sourceId: source.id,
+        group: channel.group,
+        name: channel.name,
+        url: channel.urls.first,
+      ),
+    ),
+  );
+  Navigator.of(context, rootNavigator: true).push(
+    LivePlaybackRoute(
+      builder: (_) =>
+          LivePlayerPage(store: store, handle: handle, liveSwitch: liveSwitch),
+    ),
+  );
+}
+
+/// 底栏直播按钮：直接进横屏直播播放器续播上次频道（没有
+/// 记录或频道已不在列表时播第一个源的第一个频道）；无直播
+/// 源/无可用频道时弹引导，去「我的 → 模块 → iptv」添加。
+Future<void> openLivePlayer(
+  BuildContext context, {
+  required LocalStore store,
+  required VoidCallback onAddSource,
+}) async {
+  final liveStore = LiveSourceStore(store.files.root, store.profile.id);
+  final sources = await liveStore.load();
+  if (!context.mounted) return;
+  if (sources.isNotEmpty) {
+    final last = await liveStore.loadLastChannel();
+    if (!context.mounted) return;
+    final ordered = [
+      for (final source in sources)
+        if (source.id == last?.sourceId) source,
+      for (final source in sources)
+        if (source.id != last?.sourceId) source,
+    ];
+    for (final source in ordered) {
+      final text = await liveStore.readText(source.id);
+      if (!context.mounted) return;
+      if (text == null) continue;
+      // 大列表解析放后台 isolate，避免点底栏卡界面。
+      final playlist = await compute(parseLivePlaylistEntry, (text, source.url));
+      if (!context.mounted) return;
+      if (playlist.isEmpty) continue;
+      var channel = playlist.channels.first;
+      if (last != null && source.id == last.sourceId) {
+        for (final candidate in playlist.channels) {
+          if (candidate.name == last.name &&
+              candidate.urls.isNotEmpty &&
+              candidate.urls.first == last.url) {
+            channel = candidate;
+            break;
+          }
+        }
+      }
+      playLiveChannel(
+        context,
+        store: store,
+        source: source,
+        playlist: playlist,
+        channel: channel,
+      );
+      return;
+    }
+  }
+  if (!context.mounted) return;
+  final goAdd = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(tr('还没有直播源')),
+      content: Text(
+        tr('在「我的 → 模块 → iptv」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。'),
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('去添加')),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (goAdd == true && context.mounted) onAddSource();
 }
 
 class _LivePageState extends State<LivePage> {
@@ -201,63 +369,16 @@ class _LivePageState extends State<LivePage> {
     unawaited(_store.setLiveGridView(_gridView));
   }
 
-  PlaybackHandle _handleFor(
-    BuildContext context,
-    LiveSource source,
-    LiveChannel channel,
-  ) {
-    final scope = AppScope.of(context);
-    return PlaybackHandle(
-      repository: scope.repository,
-      store: _store,
-      detail: liveChannelDetail(source: source, channel: channel),
-      index: 0,
-      preopen: false,
-      television: scope.television,
-    );
-  }
-
-  /// 播放页频道抽屉的切台上下文：切台时以新 handle pushReplacement
-  /// 新的 PlaybackPage，并带上更新后的上下文（可连续切台）。
-  LiveChannelSwitch _switchFor(
-    LiveSource source,
-    LivePlaylist playlist,
-    LiveChannel channel,
-  ) => LiveChannelSwitch(
-    playlist: playlist,
-    channel: channel,
-    onSwitch: (context, next) {
-      AppScope.of(context).backgroundPlayback?.stop();
-      // handle 在 builder 外建好：路由重建时不能重复创建播放会话。
-      final handle = _handleFor(context, source, next);
-      final liveSwitch = _switchFor(source, playlist, next);
-      Navigator.of(context, rootNavigator: true).pushReplacement(
-        LivePlaybackRoute(
-          builder: (_) => PlaybackPage(
-            store: _store,
-            handle: handle,
-            liveSwitch: liveSwitch,
-          ),
-        ),
-      );
-    },
-  );
-
   void _play(LiveChannel channel) {
     final source = _selected;
     final playlist = _playlist;
-    if (source == null || playlist == null || channel.urls.isEmpty) return;
-    AppScope.of(context).backgroundPlayback?.stop();
-    final handle = _handleFor(context, source, channel);
-    final liveSwitch = _switchFor(source, playlist, channel);
-    Navigator.of(context, rootNavigator: true).push(
-      LivePlaybackRoute(
-        builder: (_) => PlaybackPage(
-          store: _store,
-          handle: handle,
-          liveSwitch: liveSwitch,
-        ),
-      ),
+    if (source == null || playlist == null) return;
+    playLiveChannel(
+      context,
+      store: _store,
+      source: source,
+      playlist: playlist,
+      channel: channel,
     );
   }
 
@@ -655,36 +776,55 @@ class _LivePageState extends State<LivePage> {
       FormFactor.pad || FormFactor.window => 32.0,
     };
     final selected = _selected;
+    // 图册/列表切换、添加直播源、源管理（刷新/删除）：
+    // iptv 标签内排在内容顶部工具行，独立页排在标题栏。
+    final actions = <Widget>[
+      if (selected != null && selected.remote)
+        BarButton(
+          icon: Icons.refresh_rounded,
+          tooltip: tr('刷新直播源'),
+          onPressed: _busy ? null : () => _refreshSource(selected),
+        ),
+      BarButton(
+        key: const ValueKey('live-view-toggle'),
+        icon: _gridView
+            ? Icons.view_list_rounded
+            : Icons.grid_view_rounded,
+        tooltip: _gridView ? tr('列表') : tr('图册'),
+        onPressed: _toggleGridView,
+      ),
+      BarButton(
+        key: const ValueKey('live-add'),
+        icon: Icons.add_rounded,
+        tooltip: tr('添加直播源'),
+        onPressed: _busy ? null : _showAddMenu,
+      ),
+      BarButton(
+        key: const ValueKey('live-manage'),
+        icon: Icons.playlist_play_rounded,
+        tooltip: tr('管理直播源'),
+        onPressed: _busy ? null : _manageSources,
+      ),
+    ];
+    final progress = _busy || _loading
+        ? const LinearProgressIndicator(minHeight: 2)
+        : const SizedBox(height: 2);
+    if (widget.embedded) {
+      return Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+            child: Row(children: [const Spacer(), ...actions]),
+          ),
+          progress,
+          Expanded(child: _body(context, inset)),
+        ],
+      );
+    }
     final header = PageHeader(
       height: form == FormFactor.phone ? 52 : null,
       title: tr('直播'),
-      actions: [
-        if (selected != null && selected.remote)
-          BarButton(
-            icon: Icons.refresh_rounded,
-            tooltip: tr('刷新直播源'),
-            onPressed: _busy ? null : () => _refreshSource(selected),
-          ),
-        BarButton(
-          key: const ValueKey('live-view-toggle'),
-          icon: _gridView
-              ? Icons.view_list_rounded
-              : Icons.grid_view_rounded,
-          tooltip: _gridView ? tr('列表') : tr('图册'),
-          onPressed: _toggleGridView,
-        ),
-        BarButton(
-          key: const ValueKey('live-add'),
-          icon: Icons.add_rounded,
-          tooltip: tr('添加直播源'),
-          onPressed: _busy ? null : _showAddMenu,
-        ),
-        BarButton(
-          icon: Icons.playlist_play_rounded,
-          tooltip: tr('管理直播源'),
-          onPressed: _busy ? null : _manageSources,
-        ),
-      ],
+      actions: actions,
     );
     final headerPrefs = _store.headerPreferences;
     final frosted =
@@ -704,10 +844,7 @@ class _LivePageState extends State<LivePage> {
               )
             else
               header,
-            if (_busy || _loading)
-              const LinearProgressIndicator(minHeight: 2)
-            else
-              const SizedBox(height: 2),
+            progress,
             Expanded(child: _body(context, inset)),
           ],
         ),

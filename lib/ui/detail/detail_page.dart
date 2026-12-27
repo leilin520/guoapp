@@ -811,6 +811,8 @@ class _DetailPageState extends State<DetailPage> {
     // 清晰封面露出的高度：标题压在其下沿，简介气泡紧随其后。
     final clearTop = size.height * (landscape ? 0.34 : 0.42);
     return Scaffold(
+      // 小平板竖屏落到本页也要有胶囊底栏（横竖一致）。
+      extendBody: _padDock,
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, kToolbarHeight),
       body: Stack(
@@ -900,7 +902,7 @@ class _DetailPageState extends State<DetailPage> {
                       12 + left,
                       12,
                       12 + right,
-                      24 + padding.bottom,
+                      24 + padding.bottom + _padDockExtent,
                     ),
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                     child: Column(
@@ -949,7 +951,8 @@ class _DetailPageState extends State<DetailPage> {
           ),
         ],
       ),
-      bottomNavigationBar: DockedPlaybackBar(store: widget.store),
+      bottomNavigationBar:
+          _padDockBar() ?? DockedPlaybackBar(store: widget.store),
     );
   }
 
@@ -1314,8 +1317,14 @@ class _DetailPageState extends State<DetailPage> {
       mobilePlatform &&
       AppScope.formFactorOf(context) == FormFactor.pad;
 
-  double get _padDockExtent =>
-      _padDock ? NavigationDock.extentOf(context) : 0;
+  double get _padDockExtent {
+    if (!_padDock) return 0;
+    // 底栏里还叠了后台播放条（60 + 2 进度线），留白要算上，
+    // 否则最后一行选集被播放条+胶囊盖住。
+    final session = AppScope.of(context).backgroundPlayback?.session;
+    final playbackBar = session != null && session.usable ? 62.0 : 0.0;
+    return NavigationDock.extentOf(context) + playbackBar;
+  }
 
   void _dockTap(AppTab tab) {
     AppShellState.switchTab(tab);

@@ -282,10 +282,12 @@ class _CoverImageState extends State<CoverImage>
       );
     }
     // 只换了签名参数的封面 URL（稳定身份不变）不重载：
-    // 继续显示已出图的封面，刷新不闪。
+    // 继续显示已出图的封面，刷新不闪。失败态例外：刷新
+    // 拿到新签名时要重试，否则失败占位一直挂着。
     if (oldWidget.repository != widget.repository ||
         CoverLoader.stableKey(oldWidget.drama) !=
-            CoverLoader.stableKey(widget.drama)) {
+            CoverLoader.stableKey(widget.drama) ||
+        (_failed && oldWidget.drama.cover != widget.drama.cover)) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
       _revision = widget.repository.catalogUpdates.coverRevision(

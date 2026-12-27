@@ -141,6 +141,24 @@ class LiveSource {
 String newLiveSourceId() =>
     DateTime.now().microsecondsSinceEpoch.toRadixString(36);
 
+/// 上次播放的直播频道：底栏点直播直接续播这个频道，
+/// 找不到（源已删/频道已不在列表）时回落到第一个频道。
+class LiveLastChannel {
+  const LiveLastChannel({
+    required this.sourceId,
+    required this.group,
+    required this.name,
+    required this.url,
+  });
+
+  final String sourceId;
+  final String group;
+  final String name;
+
+  /// 频道主线路地址，与名称一起定位频道。
+  final String url;
+}
+
 /// 直播源落盘：`<store>/users/<用户>/live_sources/sources.json` 存元数据，
 /// 每条源的原始播放列表文本存同目录 `<id>.txt`，打开直播页时再解析。
 /// 跟随用户目录，删除用户时一并清理；不进备份/WebDAV 同步。
@@ -198,6 +216,44 @@ class LiveSourceStore {
     try {
       await _contentFile(id).delete();
     } catch (_) {}
+  }
+
+  File get _lastChannelFile =>
+      File(path.join(_directory.path, 'last_channel.json'));
+
+  Future<LiveLastChannel?> loadLastChannel() async {
+    try {
+      final decoded = jsonDecode(await _lastChannelFile.readAsString());
+      if (decoded is! Map) return null;
+      final sourceId = decoded['sourceId'] as String? ?? '';
+      final url = decoded['url'] as String? ?? '';
+      if (sourceId.isEmpty || url.isEmpty) return null;
+      return LiveLastChannel(
+        sourceId: sourceId,
+        group: decoded['group'] as String? ?? '',
+        name: decoded['name'] as String? ?? '',
+        url: url,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveLastChannel(LiveLastChannel last) async {
+    try {
+      await _directory.create(recursive: true);
+      await _writeAtomically(
+        _lastChannelFile,
+        jsonEncode({
+          'sourceId': last.sourceId,
+          'group': last.group,
+          'name': last.name,
+          'url': last.url,
+        }),
+      );
+    } catch (_) {
+      // 记不住上次频道不影响播放，下次回落第一个频道。
+    }
   }
 
   Future<void> _writeAtomically(File file, String content) async {

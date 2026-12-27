@@ -7,11 +7,14 @@ import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
-import '../shell/app_shell.dart' show openPage;
+import '../player/docked_playback_bar.dart';
+import '../shell/app_shell.dart' show AppShellState, AppTab, openPage;
+import '../shell/navigation_dock.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
+import 'bookshelf_page.dart';
 import 'comic_reader_page.dart';
 
 /// 漫画/图集详情：封面/简介/收藏 + 章节列表，点章节进阅读器。
@@ -81,6 +84,48 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     );
   }
 
+  bool get _padDock =>
+      mobilePlatform && AppScope.formFactorOf(context) == FormFactor.pad;
+
+  void _dockTap(AppTab tab) {
+    AppShellState.switchTab(tab);
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).popUntil((route) => route.isFirst);
+  }
+
+  Widget? _padDockBar() {
+    if (!_padDock) return null;
+    final tabs = AppShellState.visibleTabs;
+    final selected = tabs.indexOf(AppShellState.activeTab ?? tabs.first);
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DockedPlaybackBar(store: widget.store),
+          NavigationDock(
+            preferences: capsuleDockPreferences(widget.store.dockPreferences),
+            selectedIndex: selected < 0 ? 0 : selected,
+            onSelected: (index) => _dockTap(tabs[index]),
+            destinations: [
+              for (final tab in tabs)
+                NavigationDestination(
+                  key: ValueKey('comic-detail-nav-${tab.name}'),
+                  icon: Icon(tab.icon),
+                  selectedIcon: Icon(tab.selectedIcon),
+                  label: tab.label,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   String _chapterLabel(Episode episode) => episode.named
       ? episode.title.trim()
       : tr('第{0}话', [episode.number]);
@@ -110,6 +155,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           });
         }
         return Scaffold(
+          // 小平板（竖屏落本页/横屏同理）详情自带胶囊底栏，
+          // 与视频详情一致；手机/电视/桌面不加。
+          extendBody: _padDock,
+          bottomNavigationBar: _padDockBar(),
           body: SafeArea(
             bottom: false,
             child: CustomScrollView(
@@ -256,19 +305,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                       ),
                       if (drama.tags.isNotEmpty) ...[
                         const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final tag in drama.tags.take(12))
-                              Chip(
-                                label: Text(tag),
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                              ),
-                          ],
-                        ),
+                        _tags(drama),
                       ],
                     ],
                   ),
@@ -292,6 +329,50 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           ],
         ],
       ),
+    );
+  }
+
+  /// 分类标签：图集一行三列等宽排版，漫画按内容宽度 Wrap。
+  Widget _tags(Drama drama) {
+    final tags = drama.tags.take(12).toList();
+    Chip chip(String tag, [double? width]) => Chip(
+      label: width == null
+          ? Text(tag)
+          : SizedBox(
+              width: width,
+              child: Text(
+                tag,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+            ),
+      padding: width == null ? null : EdgeInsets.zero,
+      labelPadding: width == null
+          ? null
+          : const EdgeInsets.symmetric(horizontal: 4),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    if (!_gallery) {
+      return Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [for (final tag in tags) chip(tag)],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = (box.maxWidth - 12) / 3;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final tag in tags)
+              SizedBox(width: width, child: chip(tag, width - 8)),
+          ],
+        );
+      },
     );
   }
 
@@ -325,7 +406,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
+          BookshelfPill(store: widget.store, drama: drama, height: 50),
+          const SizedBox(width: 10),
           FollowPill(store: widget.store, drama: drama, height: 50),
         ],
       ),

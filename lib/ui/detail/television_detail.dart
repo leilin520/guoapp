@@ -198,7 +198,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final key = (_details.drama.id, _episodes.length);
     if (key == _located) return;
     _located = key;
-    _cell = null;
+    // 集数变化（刷新/换季）后 _cell 必须落回有效集：
+    // 焦点还停在选集网格时置 null，下一次方向键 _cell! 崩。
+    _cell = _episodes.isEmpty
+        ? null
+        : (_details.currentIndex ?? 0).clamp(0, _episodes.length - 1);
+    if (_episodes.isEmpty && _row == _Row.grid) _row = _Row.actions;
     _season = null;
     _show(_details.currentIndex ?? 0);
   }
@@ -297,6 +302,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   bool _gridStep(int delta) {
+    if (_cell == null) return false;
     final cell = _cell!;
     final row = (cell - _start) ~/ _columns;
     if (delta < 0) {
@@ -329,6 +335,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           _top = 0;
         }
       case _Row.grid:
+        if (_cell == null || _episodes.isEmpty) return;
         final cell = (_cell! + delta).clamp(0, _episodes.length - 1);
         final range = cell ~/ _rangeSize;
         if (range != _range) {
@@ -362,7 +369,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       case _Row.ranges:
         _move(() => _enter(_Row.grid));
       case _Row.grid:
-        widget.onEpisode(_cell!);
+        if (_cell != null) widget.onEpisode(_cell!);
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../../cover_loader.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import 'cover_image.dart';
@@ -51,9 +52,7 @@ class CoverBackdrop extends StatelessWidget {
                         child: DramaCover.imagesDisabled || drama.id.isEmpty
                             ? fallback
                             : CoverImage(
-                                key: ValueKey(
-                                  '${drama.id}\u0000${drama.cover}',
-                                ),
+                                key: ValueKey(CoverLoader.stableKey(drama)),
                                 drama: drama,
                                 repository: AppScope.of(context).repository,
                                 placeholder: fallback,

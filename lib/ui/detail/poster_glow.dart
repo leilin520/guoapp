@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../cover_loader.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/cover_image.dart';
@@ -76,7 +77,8 @@ class _PosterGlowState extends State<PosterGlow> {
   Future<void> _load() async {
     final drama = widget.drama;
     final background = widget.background.toARGB32();
-    final source = '${drama.id}\u0000${drama.cover}\u0000$background';
+    // 稳定身份作 key：签名轮换不重算毛玻璃、不重下封面。
+    final source = '${CoverLoader.stableKey(drama)}\u0000$background';
     if (source == _source) return;
     _source = source;
     final generation = ++_generation;
@@ -88,7 +90,7 @@ class _PosterGlowState extends State<PosterGlow> {
       if (cached != null) {
         pixels = cached;
       } else {
-        final asset = await repository.cover(drama);
+        final asset = CoverLoader.peek(drama) ?? await repository.cover(drama);
         final bytes = asset.bytes ?? await File(asset.path!).readAsBytes();
         final codec = await ui.instantiateImageCodec(
           bytes,

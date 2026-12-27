@@ -124,6 +124,60 @@ bool _sameFollowState(FollowState a, FollowState b) =>
         _sameSeriesSeasons(a.seriesSeasons, b.seriesSeasons) &&
         sameSeriesCatalog(a.seriesCatalog, b.seriesCatalog);
 
+/// 书架条目（漫画/图集）：封面/标题/源随 [drama] 落盘，
+/// [episode]/[page] 为阅读进度（话号 + 页码，0 表示未读），
+/// 阅读器保存进度时同步更新，清空观看记录不丢书架进度。
+class BookshelfEntry {
+  const BookshelfEntry({
+    required this.drama,
+    required this.addedAt,
+    required this.updatedAt,
+    this.episode = 0,
+    this.page = 0,
+  });
+  final Drama drama;
+  final DateTime addedAt;
+
+  /// 加入或最近阅读时间，书架按此倒序（刚读的在最前）。
+  final DateTime updatedAt;
+  final int episode;
+  final int page;
+  bool get started => episode > 0;
+
+  BookshelfEntry copyWith({
+    Drama? drama,
+    DateTime? updatedAt,
+    int? episode,
+    int? page,
+  }) => BookshelfEntry(
+    drama: drama ?? this.drama,
+    addedAt: addedAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    episode: episode ?? this.episode,
+    page: page ?? this.page,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'drama': drama.toJson(),
+    'addedAt': addedAt.toIso8601String(),
+    'updatedAt': updatedAt.toIso8601String(),
+    'episode': episode,
+    'page': page,
+  };
+
+  factory BookshelfEntry.fromJson(Map<String, dynamic> json) {
+    final updatedAt =
+        DateTime.tryParse(json['updatedAt'].toString()) ?? DateTime(2000);
+    return BookshelfEntry(
+      drama: Drama.fromJson(Map<String, dynamic>.from(json['drama'] as Map)),
+      addedAt: DateTime.tryParse(json['addedAt'].toString()) ?? updatedAt,
+      updatedAt: updatedAt,
+      episode: intValue(json['episode']),
+      page: intValue(json['page']),
+    );
+  }
+}
+
 class _SignalNotifier extends ChangeNotifier {
   void emit() => notifyListeners();
 }
@@ -148,6 +202,7 @@ class LocalStore extends ChangeNotifier {
   Object? _appConfigKey;
   final Map<String, WatchEntry> _history = {};
   Map<String, Drama> _favorites = {};
+  Map<String, BookshelfEntry> _bookshelf = {};
   Map<String, FollowState> _followStates = {};
   Map<String, FollowCheck> _followChecks = {};
   SyncMeta _syncMeta = const SyncMeta();
@@ -169,6 +224,7 @@ class LocalStore extends ChangeNotifier {
   DateTime _retryAfter = DateTime(2000);
   List<WatchEntry>? _cachedHistory;
   List<Drama>? _cachedFavorites;
+  List<BookshelfEntry>? _cachedBookshelf;
   PlaybackPreferences? _cachedPlayback;
   DownloadPreferences? _cachedDownload;
   DockPreferences? _cachedDock;
@@ -186,6 +242,7 @@ class LocalStore extends ChangeNotifier {
     _libraryRevision++;
     _cachedHistory = null;
     _cachedFavorites = null;
+    _cachedBookshelf = null;
     _cachedPlayback = null;
     _cachedDownload = null;
     _cachedDock = null;
@@ -384,6 +441,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> _loadUser() async {
     _history.clear();
     _favorites.clear();
+    _bookshelf = {};
     _followStates.clear();
     _followChecks = {};
     _syncMeta = const SyncMeta();
@@ -397,6 +455,7 @@ class LocalStore extends ChangeNotifier {
       _readMap(_userFile(id, 'settings')),
       _readFile(_userFile(id, 'history')),
       _readFavorites(id),
+      _readFile(_userFile(id, 'bookshelf')),
       _readFile(_userFile(id, 'followChecks')),
       _readFile(_userFile(id, 'syncMeta')),
     ]);
@@ -404,8 +463,9 @@ class LocalStore extends ChangeNotifier {
     final rawHistory = loaded[1];
     final collection =
         loaded[2] as ({List<Object?> favorites, Map<String, Object?> states});
-    final rawChecks = loaded[3];
-    final rawSyncMeta = loaded[4];
+    final rawBookshelf = loaded[3];
+    final rawChecks = loaded[4];
+    final rawSyncMeta = loaded[5];
     _userSettings = userSettings;
     final savedSource = _userSettings['source'];
     if (savedSource is String &&
@@ -423,6 +483,12 @@ class LocalStore extends ChangeNotifier {
       try {
         final drama = Drama.fromJson(row);
         _favorites[drama.id] = drama;
+      } catch (_) {}
+    }
+    for (final row in _rows(rawBookshelf)) {
+      try {
+        final entry = BookshelfEntry.fromJson(row);
+        if (entry.drama.id.isNotEmpty) _bookshelf[entry.drama.id] = entry;
       } catch (_) {}
     }
     for (final drama in _favorites.values) {
@@ -474,6 +540,7 @@ class LocalStore extends ChangeNotifier {
     _forceLogin = null;
     _history.clear();
     _favorites.clear();
+    _bookshelf = {};
     _followStates.clear();
     _followChecks = {};
     _syncMeta = const SyncMeta();
@@ -556,6 +623,7 @@ class LocalStore extends ChangeNotifier {
       _cachedSources = null;
       _cachedHistory = null;
       _cachedFavorites = null;
+      _cachedBookshelf = null;
       _libraryRevision++;
     }
   }
@@ -707,6 +775,21 @@ class LocalStore extends ChangeNotifier {
       _favorites[id] != null && allowsSource(_favorites[id]!.source);
   FollowState? following(String id) =>
       isFavorite(id) ? _followStates[id] : null;
+
+  /// 书架（漫画/图集），按加入/最近阅读倒序。
+  List<BookshelfEntry> get bookshelf {
+    _ensureSourceCacheCurrent();
+    return _cachedBookshelf ??= List.unmodifiable(
+      _bookshelf.values
+          .where((entry) => allowsSource(entry.drama.source))
+          .toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)),
+    );
+  }
+
+  bool isOnBookshelf(String id) =>
+      _bookshelf[id] != null && allowsSource(_bookshelf[id]!.drama.source);
+
 
   bool _backupFlag(String key) => switch (_settings[key]) {
     final bool value => value,
@@ -1221,6 +1304,46 @@ class LocalStore extends ChangeNotifier {
     _libraryRevision++;
   }
 
+  Future<void> _saveBookshelf(
+    Map<String, BookshelfEntry> entries, {
+    bool flush = true,
+  }) async {
+    await _write(_userFile(_current, 'bookshelf'), [
+      for (final entry in entries.values) entry.toJson(),
+    ], flush: flush);
+    _bookshelf = entries;
+    _cachedBookshelf = null;
+    _libraryRevision++;
+  }
+
+  /// 加入/移出书架。加入时把已有观看进度带进书架条目。
+  Future<void> toggleBookshelf(Drama drama) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (!allowsSource(drama.source) || epoch != _epoch) return;
+      final entries = Map.of(_bookshelf);
+      if (entries.containsKey(drama.id)) {
+        entries.remove(drama.id);
+      } else {
+        if (entries.length >= 20000) {
+          throw StateError(tr('书架数量已达上限，请先整理书架'));
+        }
+        final now = DateTime.now();
+        final watch = _history[drama.id];
+        entries[drama.id] = BookshelfEntry(
+          drama: drama,
+          addedAt: now,
+          updatedAt: now,
+          episode: watch?.episode ?? 0,
+          page: watch?.position.round() ?? 0,
+        );
+      }
+      await _saveBookshelf(entries);
+      _notify();
+      _notifySync();
+    });
+  }
+
   Set<String> get _activeSearchKeys => {
     for (final entry in recentSearches)
       if (entry.trim().isNotEmpty) recentSearchKey(entry),
@@ -1552,6 +1675,25 @@ class LocalStore extends ChangeNotifier {
         await _saveFavorites(favorites, states);
         changed = true;
       }
+      if (_bookshelf[id] case final shelf?) {
+        final updated = shelf.copyWith(
+          drama: shelf.drama.merge(current.drama),
+          updatedAt: current.updatedAt,
+          episode: current.episode,
+          page: current.position.round(),
+        );
+        if (updated.episode != shelf.episode ||
+            updated.page != shelf.page ||
+            !_sameDrama(updated.drama, shelf.drama)) {
+          await _saveBookshelf(
+            Map.of(_bookshelf)..[id] = updated,
+            flush: !quiet,
+          );
+          // 页码级变化不惊动监听者（阅读中防抖保存频繁），
+          // 换话才 notify；书架页从详情/阅读器返回时自刷新。
+          if (updated.episode != shelf.episode) changed = true;
+        }
+      }
       if (changed) _notify();
       _notifySync(SyncChange.progress);
     });
@@ -1612,6 +1754,7 @@ class LocalStore extends ChangeNotifier {
       Map<String, Drama>? favorites;
       Map<String, WatchEntry>? history;
       Map<String, FollowState>? states;
+      Map<String, BookshelfEntry>? shelf;
       for (final drama in updates) {
         if (!allowsSource(drama.source) || isIncognito(drama.source)) continue;
         if ((favorites?[drama.id] ?? _favorites[drama.id])
@@ -1627,6 +1770,14 @@ class LocalStore extends ChangeNotifier {
             (states ??= Map.of(_followStates))[drama.id] = nextState;
           }
         }
+        if ((shelf?[drama.id] ?? _bookshelf[drama.id]) case final entry?) {
+          final merged = entry.drama.merge(drama);
+          if (!_sameDrama(merged, entry.drama)) {
+            (shelf ??= Map.of(_bookshelf))[drama.id] = entry.copyWith(
+              drama: merged,
+            );
+          }
+        }
         if ((history?[drama.id] ?? _history[drama.id]) case final watched?) {
           final merged = watched.drama.merge(drama);
           if (!_sameDrama(merged, watched.drama)) {
@@ -1640,7 +1791,13 @@ class LocalStore extends ChangeNotifier {
           }
         }
       }
-      if (favorites == null && history == null && states == null) return;
+      if (favorites == null &&
+          history == null &&
+          states == null &&
+          shelf == null) {
+        return;
+      }
+      if (shelf != null) await _saveBookshelf(shelf);
       if (favorites != null || states != null) {
         await _saveFavorites(favorites ?? _favorites, states ?? _followStates);
       }
@@ -1871,6 +2028,7 @@ class LocalStore extends ChangeNotifier {
       };
       libraries[profile.id] = {
         'history': _list(await read('history')),
+        'bookshelf': _list(await read('bookshelf')),
         'favorites': favorites,
         'followStates': collection.states
           ..removeWhere((id, _) => !ids.contains(id)),
@@ -1984,8 +2142,14 @@ class LocalStore extends ChangeNotifier {
       final library = libraries[profile.id] as Map;
       final history = library['history'] as List,
           favorites = library['favorites'] as List;
-      if (history.length > 300 || favorites.length > 20000) {
+      final bookshelf = library['bookshelf'] as List? ?? const [];
+      if (history.length > 300 ||
+          favorites.length > 20000 ||
+          bookshelf.length > 20000) {
         throw FormatException(tr('备份记录过多'));
+      }
+      for (final row in bookshelf) {
+        BookshelfEntry.fromJson(Map<String, dynamic>.from(row as Map));
       }
       for (final row in history) {
         WatchEntry.fromJson(Map<String, dynamic>.from(row as Map));
@@ -2092,6 +2256,7 @@ class LocalStore extends ChangeNotifier {
       final library = libraries[profile.id] as Map;
       contents.addAll({
         _userFile(profile.id, 'history'): library['history'],
+        _userFile(profile.id, 'bookshelf'): library['bookshelf'] ?? const [],
         _userFile(profile.id, 'favorites'): {
           'favorites': library['favorites'],
           'followStates': library['followStates'] ?? {},

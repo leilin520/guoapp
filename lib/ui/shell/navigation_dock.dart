@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +35,7 @@ class NavigationDock extends StatefulWidget {
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
+    this.transientIndexes = const {},
   });
 
   static double _barHeight(BuildContext context) =>
@@ -64,6 +67,10 @@ class NavigationDock extends StatefulWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
+  /// 瞬时动作按钮（如直播直达播放器）：点选不改变选中标签，
+  /// 透镜滑过去给反馈后滑回 [selectedIndex]。
+  final Set<int> transientIndexes;
+
   @override
   State<NavigationDock> createState() => _NavigationDockState();
 }
@@ -80,6 +87,7 @@ class _NavigationDockState extends State<NavigationDock>
   Offset _touch = Offset.zero;
   int? _preview;
   bool _dragging = false;
+  Timer? _transientReturn;
   VelocityTracker? _velocity;
   bool _reduced = false;
 
@@ -128,6 +136,7 @@ class _NavigationDockState extends State<NavigationDock>
 
   @override
   void dispose() {
+    _transientReturn?.cancel();
     _motion.dispose();
     super.dispose();
   }
@@ -157,6 +166,7 @@ class _NavigationDockState extends State<NavigationDock>
 
   void _down(PointerDownEvent event, double pitch, double leftEdge) {
     if (_pointer != null || event.buttons != kPrimaryButton) return;
+    _transientReturn?.cancel();
     _pointer = event.pointer;
     _downAt = _touch = event.localPosition;
     _velocity = VelocityTracker.withKind(event.kind)
@@ -200,6 +210,14 @@ class _NavigationDockState extends State<NavigationDock>
       target.toDouble(),
       releaseSpeed: speed == null ? null : speed / pitch,
     );
+    if (!cancel && widget.transientIndexes.contains(target)) {
+      _transientReturn?.cancel();
+      _transientReturn = Timer(const Duration(milliseconds: 220), () {
+        if (mounted && _pointer == null) {
+          _moveLens(widget.selectedIndex.toDouble());
+        }
+      });
+    }
     if (!cancel) widget.onSelected(target);
   }
 

@@ -319,6 +319,9 @@ func (stream *nativeStreamServer) nativeAsset(token string, session *nativeStrea
 }
 
 func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStreamSession, body, base string) (string, error) {
+	// 屏蔽广告：点播删拼接广告段，直播删 CUE/SCTE35 标记段
+	// （含 MEDIA-SEQUENCE 修正），都在 FilterHLSAds 内处理；
+	// 主播放列表原样返回，子列表被播放器请求时再过滤。
 	if stream.downloader.filterHLSAdsEnabled() {
 		body = FilterHLSAds(body, base)
 	}

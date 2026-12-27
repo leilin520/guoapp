@@ -16,6 +16,7 @@ import '../theme/motion.dart';
 import '../shell/page_transition.dart';
 import '../../page_animation.dart';
 import '../detail/detail_page.dart';
+import '../reader/bookshelf_page.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
@@ -125,6 +126,17 @@ class ExplorePageState extends State<ExplorePage> {
 
   void _open(Drama drama, {bool autoplay = false}) =>
       openDramaDetail(context, widget.store, drama, autoplay: autoplay);
+
+  void _openBookshelf() => unawaited(
+    openPage<void>(context, (_) => BookshelfPage(store: widget.store)),
+  );
+
+  Widget get _bookshelfButton => BarButton(
+    appearance: BarAppearance.plain,
+    icon: Icons.menu_book_outlined,
+    tooltip: tr('书架'),
+    onPressed: _openBookshelf,
+  );
 
   String _tabName(CatalogCategory tab) =>
       tab.id == CatalogCategory.all.id || tab.id == recommendTab.id
@@ -266,7 +278,8 @@ class ExplorePageState extends State<ExplorePage> {
             bottom: false,
             child: Column(
               children: [
-                if (!television) PageHeader(title: tr('点播')),
+                if (!television)
+                  PageHeader(title: tr('点播'), actions: [_bookshelfButton]),
                 Expanded(
                   child: !television
                       ? SourceWelcome(store: widget.store)
@@ -347,6 +360,7 @@ class ExplorePageState extends State<ExplorePage> {
                 tooltip: tr('刷新'),
                 onPressed: explore.refresh,
               ),
+            _bookshelfButton,
           ],
         ),
       );

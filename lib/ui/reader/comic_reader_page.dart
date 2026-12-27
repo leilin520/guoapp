@@ -36,7 +36,9 @@ class ComicReaderPage extends StatefulWidget {
 }
 
 class _ComicReaderPageState extends State<ComicReaderPage> {
-  late var _index = widget.initialIndex.clamp(0, widget.episodes.length - 1);
+  late var _index = widget.episodes.isEmpty
+      ? 0
+      : widget.initialIndex.clamp(0, widget.episodes.length - 1);
   // 图集默认单图；有续读页码时也用单图定位（竖滚无法精确跳页）。
   late ComicReadMode _mode =
       SourceSite.byId(widget.drama.source).image || widget.initialPage > 0
@@ -66,6 +68,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   @override
   void dispose() {
+    // 退出前把最后一页进度落盘，不等防抖 timer；惯性滚动中
+    // 退出时 ScrollEnd 还没来，先按当前偏移同步页码。
+    _syncScrollPage();
+    _saveProgress(immediate: true);
     _saveTimer?.cancel();
     _pageController?.dispose();
     _scrollController.dispose();
@@ -97,52 +103,141 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_hasNext) unawaited(_loadPages(_index + 1).catchError((_) => pages));
   }
 
-  void _saveProgress() {
+  void _saveProgress({bool immediate = false}) {
     if (_pages.isEmpty) return;
+    // 快照后再防抖：timer 触发时现读 _episode/_page 会在
+    // 切章后把旧进度写到新章（position 0 / duration 0）。
+    final episode = _episode.number;
+    final page = _page;
+    final total = _pages.length;
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 600), () {
+    void write() {
       unawaited(
         widget.store
             .saveWatch(
               WatchEntry(
                 drama: widget.drama,
-                episode: _episode.number,
-                position: _page.toDouble(),
-                duration: _pages.length.toDouble(),
+                episode: episode,
+                position: page.toDouble(),
+                // duration 存总页数+1：翻到最后一页不算读完
+                // （finished 是 position>=duration-1 的视频语义），
+                // 末页可续读，读完靠切下一话推进。
+                duration: (total + 1).toDouble(),
                 updatedAt: DateTime.now(),
               ),
               quiet: true,
             )
             .catchError((Object _) {}),
       );
-    });
+    }
+
+    if (immediate) {
+      write();
+    } else {
+      _saveTimer = Timer(const Duration(milliseconds: 600), write);
+    }
+  }
+
+  // 旧 PageView 还没 rebuild 时 dispose 其 controller 可能
+  // assert，延到帧后释放。
+  void _disposePageController() {
+    final controller = _pageController;
+    _pageController = null;
+    if (controller != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    }
   }
 
   void _openChapter(int index) {
     if (index < 0 || index >= widget.episodes.length || index == _index) {
       return;
     }
+    _syncScrollPage();
+    _saveProgress(immediate: true);
     setState(() {
       _index = index;
       _pages = const [];
       _page = 0;
     });
-    _pageController?.dispose();
-    _pageController = null;
+    _disposePageController();
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   void _setMode(ComicReadMode mode) {
     if (mode == _mode) return;
-    setState(() {
-      _mode = mode;
-      _pageController?.dispose();
-      _pageController = null;
-    });
+    _syncScrollPage();
+    setState(() => _mode = mode);
+    _disposePageController();
+    if (mode == ComicReadMode.scroll && _pages.length > 1 && _page > 0) {
+      // 切回竖滚按当前页比例定位，不回章首（页高不一，近似）。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final position = _scrollController.position;
+        if (position.maxScrollExtent > 0) {
+          _scrollController.jumpTo(
+            position.maxScrollExtent * _page / (_pages.length - 1),
+          );
+        }
+      });
+    }
+  }
+
+  /// 竖滚按滚动比例估算当前页（页高不一，近似）。
+  int? _scrollPageEstimate() {
+    if (_mode != ComicReadMode.scroll ||
+        _pages.length < 2 ||
+        !_scrollController.hasClients) {
+      return null;
+    }
+    final position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) return null;
+    return (position.pixels / position.maxScrollExtent * (_pages.length - 1))
+        .round()
+        .clamp(0, _pages.length - 1);
+  }
+
+  /// 不 setState 地同步竖滚页码：dispose/切章/切模式前用，
+  /// 惯性滚动中 ScrollEnd 未到也不丢最后一页进度。
+  void _syncScrollPage() {
+    final page = _scrollPageEstimate();
+    if (page != null) _page = page;
+  }
+
+  /// 竖滚滚动结束追踪页码并保存进度（不追踪则竖滚读完整话
+  /// 退出续读仍回章首）。
+  void _trackScrollPage(List<ComicPage> pages) {
+    if (!identical(pages, _pages)) return;
+    final page = _scrollPageEstimate();
+    if (page == null) return;
+    if (page != _page) setState(() => _page = page);
+    _saveProgress();
   }
 
   void _turnPage(int delta) {
     if (_pages.isEmpty) return;
+    if (_mode == ComicReadMode.scroll && _scrollController.hasClients) {
+      // 竖滚按键滚一屏（到顶/底再切话），页码由滚动追踪更新。
+      final position = _scrollController.position;
+      if (delta > 0 && position.pixels >= position.maxScrollExtent - 1) {
+        if (_hasNext) _openChapter(_index + 1);
+        return;
+      }
+      if (delta < 0 && position.pixels <= 1) {
+        if (_hasPrevious) _openChapter(_index - 1);
+        return;
+      }
+      unawaited(
+        _scrollController.animateTo(
+          (position.pixels + delta * position.viewportDimension * 0.9).clamp(
+            0.0,
+            position.maxScrollExtent,
+          ),
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+      return;
+    }
     final next = _page + delta;
     if (next < 0) {
       if (_hasPrevious) _openChapter(_index - 1);
@@ -247,7 +342,12 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   Widget _scrollBody(List<ComicPage> pages) {
     return GestureDetector(
       onTap: () => setState(() => _barsVisible = !_barsVisible),
-      child: ListView.builder(
+      child: NotificationListener<ScrollEndNotification>(
+        onNotification: (_) {
+          _trackScrollPage(pages);
+          return false;
+        },
+        child: ListView.builder(
         controller: _scrollController,
         padding: EdgeInsets.only(
           top: MediaQuery.paddingOf(context).top + 56,
@@ -260,7 +360,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
             key: ValueKey('scroll-$_index-$index'),
             page: pages[index],
           );
-        },
+          },
+        ),
       ),
     );
   }
@@ -409,11 +510,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
               ),
               Expanded(
                 child: Text(
-                  _pages.isEmpty
-                      ? ''
-                      : _mode == ComicReadMode.page
-                      ? '${_page + 1} / ${_pages.length}'
-                      : tr('共 {0} 页', [_pages.length]),
+                  _pages.isEmpty ? '' : '${_page + 1} / ${_pages.length}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white70, fontSize: 13),
                 ),

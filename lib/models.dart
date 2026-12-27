@@ -275,9 +275,9 @@ class Drama {
       sourceId: fresh.sourceId.isEmpty ? sourceId : fresh.sourceId,
       title: fresh.title.isEmpty || fresh.title == '短剧' ? title : fresh.title,
       description: fresh.description.isEmpty ? description : fresh.description,
-      cover: fresh.cover.isEmpty || _sameImage(cover, fresh.cover)
-          ? cover
-          : fresh.cover,
+      // 同图新签名优先：稳定身份 key 已保证换签名不闪，
+      // 保留旧签名只会让重试拿过期 URL 永远失败。
+      cover: fresh.cover.isEmpty ? cover : fresh.cover,
       episodes: fresh.episodes > 0 ? fresh.episodes : episodes,
       category:
           fresh.category.isEmpty ||
@@ -299,17 +299,6 @@ class Drama {
       badge: fresh.badge.isEmpty ? badge : fresh.badge,
     );
   }
-}
-
-bool _sameImage(String a, String b) {
-  if (a.isEmpty) return false;
-  final left = Uri.tryParse(a);
-  final right = Uri.tryParse(b);
-  return left != null &&
-      right != null &&
-      left.hasAuthority &&
-      left.host == right.host &&
-      left.path == right.path;
 }
 
 class Episode {

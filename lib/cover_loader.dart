@@ -56,16 +56,30 @@ abstract final class CoverLoader {
     'byteimg.com',
     'bytecdn.cn',
     'doubanio.com',
+    // 红果详情 SSR 的签名封面域名，漏了它详情封面身份
+    // 每次刷新都变（与 Go signedCoverHosts 同口径）。
+    'fqnovelpic.com',
     'pstatp.com',
+    'douyinpic.com',
   ];
 
   static String stableKey(Drama drama) =>
       '${drama.source}\u0000${drama.id}\u0000${_normalizeCover(drama.cover)}';
 
+  /// novel-pic 的 hash 是封面身份：分类是 byteimg 无签名
+  /// shrink:640、详情是 fqnovelpic 签名 superreso:1200，
+  /// host/后缀/query 全不同，只去 query 仍是两个身份，
+  /// 进详情 peek 不命中闪占位。归一到 hash 后存量签名
+  /// 封面与 Go 规范化后的新 URL 同一身份。
+  static final _novelPicPattern = RegExp(r'/novel-pic/([A-Za-z0-9_-]+)');
+
   static String _normalizeCover(String cover) {
     final trimmed = cover.trim();
     final uri = Uri.tryParse(trimmed);
-    if (uri == null || uri.host.isEmpty || uri.query.isEmpty) return trimmed;
+    if (uri == null || uri.host.isEmpty) return trimmed;
+    final novelPic = _novelPicPattern.firstMatch(uri.path);
+    if (novelPic != null) return 'novel-pic/${novelPic.group(1)}';
+    if (uri.query.isEmpty) return trimmed;
     final signed = _signedHosts.any(
       (host) => uri.host == host || uri.host.endsWith('.$host'),
     );
@@ -85,6 +99,9 @@ abstract final class CoverLoader {
   /// 资产失效（文件被清/解码失败）时忘掉稳定缓存，
   /// 下次重新走仓库加载，不会反复命中坏资产。
   static void forget(Drama drama) => _assets.remove(stableKey(drama));
+
+  /// 清缓存时一并忘掉稳定缓存，否则 peek 还会返回已删文件。
+  static void clear() => _assets.clear();
 
   static void _remember(String key, CoverAsset asset) {
     // 内存资产（无痕源/字节封面）不进长驻缓存，避免无痕

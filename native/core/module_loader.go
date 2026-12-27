@@ -48,6 +48,10 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
 	"comic":           {reflect.TypeFor[ComicProvider]()},
+	// 图集/漫画的别名声明同样映射阅读器能力，避免整模块被拒。
+	"gallery": {reflect.TypeFor[ComicProvider]()},
+	"image":   {reflect.TypeFor[ComicProvider]()},
+	"manga":   {reflect.TypeFor[ComicProvider]()},
 	// library（站源账号收藏同步）暂未实现：容忍声明，
 	// 不映射接口，模块其余功能照常（如 jmcomic）。
 	"library": {},
@@ -216,6 +220,12 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 		for _, capability := range types {
 			capabilities[capability] = true
 		}
+	}
+	// comic/image 标记与 comic 能力任一声明即进阅读器：
+	// descriptor 按标记分流，ComicPages 按能力放行，两处
+	// 判定必须一致，只写标记没写能力的模块也要能读。
+	if manifest.Comic || manifest.Image {
+		capabilities[reflect.TypeFor[ComicProvider]()] = true
 	}
 	if capabilities[reflect.TypeFor[CoverDecryptProvider]()] && manifest.API < 2 {
 		return manifest, nil, errors.New("coverDecrypt 能力需要 api 为 2")
@@ -417,7 +427,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		Name:              module.manifest.Name,
 		Description:       module.manifest.Description,
 		AllowEmptyCatalog: module.manifest.AllowEmptyCatalog,
-		Comic:             module.manifest.Comic || module.capabilities[reflect.TypeFor[ComicProvider]()],
+		Comic:             module.manifest.Comic || module.manifest.Image || module.capabilities[reflect.TypeFor[ComicProvider]()],
 		Image:             module.manifest.Image,
 		ValidCategory:     module.validCategory,
 

@@ -13,17 +13,26 @@ import (
 )
 
 // 内置站源：红果短剧（从映果插件版移植）。
-// 数据链路：
+// 数据链路（自研优先，lvguo 只补官网拿不到的部分）：
 //   - 分类列表：红果官网 hongguoduanju.com/category/{route}
 //     的 SSR 数据（window._ROUTER_DATA 的 recommendList），
 //     无需签名。
+//   - 详情：官网 SSR 与 lvguo-core 并行拉取后合并——元数据
+//     （标题/简介/总集数/封面）以官网为准，分集取更完整
+//     的一份（官网只有免费试看集，完整分集靠核心）。
 //   - 搜索 / 完整分集 / 取流：lvguo-core（GPL-3.0，CI 拉取
 //     构建并静态链接进核心，见 scripts/build_lvguo.py 与
 //     docs/hongguo.md）经 C ABI 调用 search/detail/play；
 //     播放地址是核心在 127.0.0.1 上提供的解密媒体流。
+//     官网搜索接口有反爬拦截（实测 444），只能作兜底；
+//     完整分集与取流需要官方 App 接口签名 + 媒体解密，
+//     暂无可靠自研替代，脱离评估见 docs/hongguo.md。
 //   - 核心不可用（未链接 lvguo 的构建）时搜索回退官网公开
 //     搜索接口，详情回退官网 SSR（只有免费试看集，标记
 //     VIP 以示不完整），取流明确报错。
+//   - 封面：所有入口（分类/搜索/详情/存量收藏）统一规范化
+//     为同一无签名稳定 URL（hongguoCanonicalCover），详情
+//     刷新不再换 URL，封面缓存身份不变、进详情不闪。
 //
 // 默认启用，可在模块源「内置」区停用（卸载），停用后
 // 「内置」区可重新加入；与插件版行为一致。
@@ -233,22 +242,60 @@ func (p *hongguoProvider) officialSearch(ctx context.Context, keyword string, pa
 	return items, len(list) >= 20, nil
 }
 
+// Detail 并行拉官网 SSR 与核心详情后合并：元数据以官网
+// 为准（自研链路，封面与列表同源同 URL），分集取更完整
+// 的一份。任一失败不影响另一份；都失败报官网错误。
 func (p *hongguoProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chapter, error) {
-	coreDrama, coreChapters, coreErr := p.coreDetail(ctx, sourceID)
-	if coreErr == nil && len(coreChapters) > 0 &&
-		len(coreChapters) >= hongguoTotal(coreDrama) {
-		return coreDrama, coreChapters, nil
+	type detailResult struct {
+		drama    Drama
+		chapters []Chapter
+		err      error
 	}
-	drama, chapters, err := p.officialDetail(ctx, sourceID)
-	if err != nil {
-		if coreErr == nil && len(coreChapters) > 0 {
-			return coreDrama, coreChapters, nil
+	coreCh := make(chan detailResult, 1)
+	officialCh := make(chan detailResult, 1)
+	go func() {
+		drama, chapters, err := p.coreDetail(ctx, sourceID)
+		coreCh <- detailResult{drama, chapters, err}
+	}()
+	go func() {
+		drama, chapters, err := p.officialDetail(ctx, sourceID)
+		officialCh <- detailResult{drama, chapters, err}
+	}()
+	core := <-coreCh
+	official := <-officialCh
+	if official.err != nil && core.err != nil {
+		return Drama{}, nil, official.err
+	}
+	if official.err != nil {
+		return core.drama, core.chapters, nil
+	}
+	if core.err != nil {
+		return official.drama, official.chapters, nil
+	}
+	chapters := official.chapters
+	if len(core.chapters) >= len(chapters) {
+		chapters = core.chapters
+	}
+	title := hongguoString(official.drama.Title)
+	if title == "" || title == hongguoName {
+		if coreTitle := hongguoString(core.drama.Title); coreTitle != "" {
+			title = coreTitle
 		}
-		return Drama{}, nil, err
 	}
-	if coreErr == nil && len(coreChapters) > len(chapters) {
-		return coreDrama, coreChapters, nil
+	desc := official.drama.Desc
+	if desc == "" {
+		desc = core.drama.Desc
 	}
+	cover := hongguoString(official.drama.Cover)
+	if cover == "" {
+		cover = hongguoString(core.drama.Cover)
+	}
+	remark := official.drama.Remark
+	if remark == "" {
+		remark = core.drama.Remark
+	}
+	total := max(hongguoTotal(official.drama), hongguoTotal(core.drama), len(chapters))
+	drama := hongguoDrama(sourceID, title, cover, desc, total, remark)
 	return drama, chapters, nil
 }
 
@@ -399,7 +446,105 @@ func (p *hongguoProvider) fetchText(ctx context.Context, address string) (string
 	return response.Body, nil
 }
 
+// hongguoCanonicalCover 把红果封面统一成同一无签名稳定
+// URL。同一张封面在各入口形态完全不同（2026-12-27 实测
+// 同一 series）：分类 SSR 是 p3/p6-novel.byteimg.com/
+// novel-pic/<hash>~tplv-shrink:640:0.image（无签名），
+// 详情 SSR 是 p3-reading-sign.fqnovelpic.com/novel-pic/
+// <hash>~tplv-...-superreso-aifit:1200:0.image?lk3s=..
+// &x-expires=..&x-signature=..（签名轮换），核心详情同理
+// 带签名。URL 一换，Dart 稳定身份与 Go 封面缓存 key 全
+// 变，进详情必然重下封面、先闪占位再淡入。novel-pic 的
+// hash 才是封面身份：统一重写为 byteimg 无签名地址
+// （shrink:960 实测 200，兼顾列表流量与详情清晰度），
+// 列表/搜索/详情/收藏从此同一 URL，缓存全程命中。
+func hongguoCanonicalCover(cover string) string {
+	trimmed := strings.TrimSpace(cover)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "//") {
+		trimmed = "https:" + trimmed
+	}
+	address, err := url.Parse(trimmed)
+	if err != nil || address.Host == "" {
+		return trimmed
+	}
+	if index := strings.Index(address.Path, "/novel-pic/"); index >= 0 {
+		rest := address.Path[index+len("/novel-pic/"):]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			rest = rest[:slash]
+		}
+		if tilde := strings.IndexByte(rest, '~'); tilde >= 0 {
+			rest = rest[:tilde]
+		}
+		for _, suffix := range []string{".image", ".jpg", ".jpeg", ".png", ".webp", ".heic"} {
+			rest = strings.TrimSuffix(rest, suffix)
+		}
+		if hongguoCoverIDValid(rest) {
+			return "https://p3-novel.byteimg.com/novel-pic/" + rest +
+				"~tplv-shrink:960:0.image"
+		}
+		return trimmed
+	}
+	// 非 novel-pic 的字节图床：去掉签名 query 并固定 p3
+	// 前缀（p3/p6 轮换同样会换缓存身份）。fqnovelpic 无
+	// 签名返回 403（实测），这类保持原样靠签名访问。
+	host := strings.ToLower(address.Hostname())
+	for _, suffix := range []string{"byteimg.com", "bytecdn.cn", "pstatp.com", "douyinpic.com"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			address.Scheme = "https"
+			address.Host = hongguoStableImageHost(host)
+			address.RawQuery = ""
+			address.Fragment = ""
+			return address.String()
+		}
+	}
+	return trimmed
+}
+
+func hongguoCoverIDValid(id string) bool {
+	if len(id) < 8 || len(id) > 128 {
+		return false
+	}
+	for _, char := range id {
+		if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
+			char >= '0' && char <= '9' || char == '-' || char == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+var hongguoImageHostPattern = regexp.MustCompile(`^p\d+-`)
+
+func hongguoStableImageHost(host string) string {
+	return hongguoImageHostPattern.ReplaceAllString(host, "p3-")
+}
+
+// RepairCover 修复存量（收藏/历史里旧签名封面 URL）：
+// 封面缓存加载前统一规范化，与新列表同一缓存身份。
+// 非红果封面（如发现页豆瓣封面借道本源封面通道）原样返回。
+func (p *hongguoProvider) RepairCover(drama LibraryDrama) string {
+	return hongguoCanonicalCover(drama.Cover)
+}
+
+// CoverReferer：豆瓣图床无 Referer 返回 418（实测），
+// 发现页封面借道本源走 Go 封面通道时给豆瓣 Referer；
+// 红果封面给官网 Referer。
+func (p *hongguoProvider) CoverReferer(address string) string {
+	if parsed, err := url.Parse(address); err == nil {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com") {
+			return "https://movie.douban.com/"
+		}
+	}
+	return hongguoHost + "/"
+}
+
 func hongguoDrama(seriesID, title, cover, desc string, total int, remark string) Drama {
+	cover = hongguoCanonicalCover(cover)
 	return Drama{
 		ID:           ProviderDramaID(hongguoID, seriesID),
 		Source:       hongguoID,

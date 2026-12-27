@@ -48,6 +48,54 @@ func TestHongguoCatalogDetailAndSearchFallback(t *testing.T) {
 	}
 }
 
+// 同一封面在分类/详情/核心各入口形态不同（无签名 byteimg
+// vs 签名 fqnovelpic），规范化后必须同一 URL，否则进详情
+// 换 URL 闪封面（2026-12-27 实测形态）。
+func TestHongguoCanonicalCoverStableAcrossEntries(t *testing.T) {
+	hash := "832d4b4b81659f2f5f288e9d5b0246b3"
+	want := "https://p3-novel.byteimg.com/novel-pic/" + hash + "~tplv-shrink:960:0.image"
+	for _, cover := range []string{
+		"https://p3-novel.byteimg.com/novel-pic/" + hash + "~tplv-shrink:640:0.image",
+		"https://p6-novel.byteimg.com/novel-pic/" + hash + "~tplv-shrink:640:0.image",
+		"https://p3-reading-sign.fqnovelpic.com/novel-pic/" + hash +
+			"~tplv-81nmtwyey9-superreso-aifit:1200:0.image?lk3s=253f70db&x-expires=1803552139&x-signature=abc%3D",
+		"https://p3-novel.byteimg.com/large/novel-pic/" + hash,
+		"//p9-novel.byteimg.com/novel-pic/" + hash + "~tplv-shrink:1200:0.image?x-signature=z",
+	} {
+		if got := hongguoCanonicalCover(cover); got != want {
+			t.Fatalf("canonical(%q) = %q, want %q", cover, got, want)
+		}
+	}
+	// 非红果封面原样（发现页豆瓣封面借道封面通道）。
+	douban := "https://img9.doubanio.com/view/photo/m_ratio_poster/public/p2938352566.jpg"
+	if got := hongguoCanonicalCover(douban); got != douban {
+		t.Fatalf("douban cover changed: %q", got)
+	}
+	// fqnovelpic 非 novel-pic 无签名 403，保持原样。
+	signed := "https://p3-reading-sign.fqnovelpic.com/other/abc.jpg?x-signature=z"
+	if got := hongguoCanonicalCover(signed); got != signed {
+		t.Fatalf("signed fqnovelpic changed: %q", got)
+	}
+	provider := &hongguoProvider{}
+	if got := provider.RepairCover(LibraryDrama{Cover: douban}); got != douban {
+		t.Fatalf("RepairCover douban = %q", got)
+	}
+	if got := provider.CoverReferer(douban); got != "https://movie.douban.com/" {
+		t.Fatalf("CoverReferer douban = %q", got)
+	}
+	if got := provider.CoverReferer(want); got != hongguoHost+"/" {
+		t.Fatalf("CoverReferer hongguo = %q", got)
+	}
+	// 列表与详情产出的 Drama 封面必须一致。
+	list := hongguoDrama("s1", "剧一",
+		"https://p6-novel.byteimg.com/novel-pic/"+hash+"~tplv-shrink:640:0.image", "", 12, "")
+	detail := hongguoDrama("s1", "剧一",
+		"https://p3-reading-sign.fqnovelpic.com/novel-pic/"+hash+"~tplv-x:1200:0.image?x-signature=q", "", 12, "")
+	if list.Cover != detail.Cover || list.Cover != want {
+		t.Fatalf("list cover %v != detail cover %v", list.Cover, detail.Cover)
+	}
+}
+
 func TestHongguoBundledEnableDisableReinstall(t *testing.T) {
 	engine := &nativeEngine{
 		downloader:     &Downloader{cfg: Config{dataDir: t.TempDir()}},

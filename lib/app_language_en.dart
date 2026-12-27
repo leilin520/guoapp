@@ -1558,4 +1558,26 @@ const englishTexts = <String, String>{
   '下一行': 'Next row',
   '该应用基于 Xanerix/guoapp 二创': 'Based on Xanerix/guoapp',
   'GPL-3.0 开源，源码见 leilin520/guoapp': 'GPL-3.0 open source, see leilin520/guoapp',
+  '跳过 {0} 个': '{0} skipped',
+  '删除当前分类全部 {0} 个站源？': 'Delete all {0} sources in this category?',
+  '删除已选 {0} 个站源？': 'Delete the {0} selected sources?',
+  '书架': 'Bookshelf',
+  '加入书架': 'Add to shelf',
+  '已在书架': 'On shelf',
+  '移出书架': 'Remove from shelf',
+  '已移出书架「{0}」': 'Removed "{0}" from shelf',
+  '书架还是空的': 'Your shelf is empty',
+  '在漫画或图集详情页点「加入书架」，就会出现在这里。':
+      'Add comics or galleries from their detail page to see them here.',
+  '共 {0} 本': '{0} titles',
+  '未读': 'Unread',
+  '读到第 {0} 页': 'Read to page {0}',
+  '读到第 {0} 话': 'Read to chapter {0}',
+  '读到第 {0} 话 · 第 {1} 页': 'Read to chapter {0} · page {1}',
+  '更多': 'More',
+  '书架数量已达上限，请先整理书架':
+      'Bookshelf is full. Remove some titles first.',
+  '去添加': 'Add now',
+  '在「我的 → 模块 → iptv」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。':
+      'Import an m3u / txt playlist file or enter a subscription URL under Me → Modules → iptv to watch live TV here.',
 };

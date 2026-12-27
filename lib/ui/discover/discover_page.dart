@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../core_bridge.dart';
+import '../../cover_loader.dart';
 import '../../discover_feed.dart';
 import '../../local_store.dart';
+import '../../models.dart';
 import '../app_scope.dart';
 import '../search/global_search_page.dart';
 import '../shell/app_shell.dart' show openPage;
@@ -372,23 +376,154 @@ class _DiscoverPageState extends State<DiscoverPage> {
       ),
     );
     if (item.cover.isEmpty) return placeholder;
-    return Image.network(
-      item.cover,
-      // 刷新后同一条目封面 URL 不变命中缓存同步出图；URL 变了
-      // 也先保留旧图到新图首帧，不闪占位图标。
+    return _DiscoverCover(
+      // 刷新后同一条目封面不变命中缓存同步出图，不闪占位。
       key: ValueKey('discover-cover-${item.id}-$decodeWidth'),
+      item: item,
+      decodeWidth: decodeWidth,
+      placeholder: placeholder,
+    );
+  }
+}
+
+/// 发现页封面：优先走 Go 核心封面通道（与站源封面同一
+/// 下载/磁盘缓存链路：HTTP/2 + 浏览器传输 + Referer/UA），
+/// 失败回退 Image.network 直连。
+///
+/// 豆瓣图床 img*.doubanio.com 防盗链苛刻（2026-12-27 实测：
+/// 无 Referer 418、Dart UA 418，浏览器 UA+Referer 才 200），
+/// 真机直连（Image.network，Dart HTTP/1.1 栈）封面全空白，
+/// 挂代理同样空白；Go 通道是其它站源封面在真机已验证的
+/// 链路，且带磁盘缓存，刷新/重进同步出图。
+///
+/// 借道内置红果源 id 是因为核心 cover 动作只接受已注册
+/// 站源的 drama（nativeDramaAvailable 门禁）；条目 id 带
+/// discover- 前缀与红果剧集隔离，不进收藏/历史/详情，
+/// 点条目仍走全局搜索。红果被停用时核心通道报错，自动
+/// 回退直连。豆瓣 Referer 由红果 provider 的
+/// CoverReferer 按域名给出。
+class _DiscoverCover extends StatefulWidget {
+  const _DiscoverCover({
+    super.key,
+    required this.item,
+    required this.decodeWidth,
+    required this.placeholder,
+  });
+  final DiscoverItem item;
+  final int decodeWidth;
+  final Widget placeholder;
+
+  @override
+  State<_DiscoverCover> createState() => _DiscoverCoverState();
+}
+
+class _DiscoverCoverState extends State<_DiscoverCover> {
+  CoverRequest? _request;
+  CoverAsset? _asset;
+  var _direct = false;
+
+  Drama get _drama => Drama(
+    id: 'hongguo:discover-${widget.item.id}',
+    source: 'hongguo',
+    sourceId: 'discover-${widget.item.id}',
+    title: widget.item.title,
+    cover: widget.item.cover,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_asset == null && !_direct && _request == null) _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiscoverCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id ||
+        oldWidget.item.cover != widget.item.cover) {
+      _request?.cancel();
+      _request = null;
+      _asset = null;
+      _direct = false;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _request?.cancel();
+    super.dispose();
+  }
+
+  void _load() {
+    final repository = AppScope.of(context).repository;
+    final drama = _drama;
+    final hit = CoverLoader.peek(drama) ?? repository.cachedCover(drama);
+    if (hit != null) {
+      _asset = hit;
+      return;
+    }
+    final request = _request = CoverLoader.request(repository, drama);
+    request.asset.then(
+      (asset) {
+        if (!mounted || !identical(_request, request)) return;
+        setState(() => _asset = asset);
+      },
+      onError: (Object _) {
+        if (!mounted || !identical(_request, request)) return;
+        // 核心通道失败（如红果被停用）：回退直连，不空白到底。
+        CoverLoader.forget(drama);
+        setState(() => _direct = true);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final placeholder = widget.placeholder;
+    Widget frame(
+      BuildContext context,
+      Widget child,
+      int? frame,
+      bool wasSynchronouslyLoaded,
+    ) => frame == null && !wasSynchronouslyLoaded ? placeholder : child;
+    if (_direct) {
+      return Image.network(
+        widget.item.cover,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: widget.decodeWidth,
+        // 豆瓣图床无 Referer 或非浏览器 UA 返回 418，必须带全。
+        headers: const {
+          'Referer': 'https://movie.douban.com/',
+          'User-Agent':
+              'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+              'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
+              'Mobile/15E148 Safari/604.1',
+          'Accept': 'image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5',
+        },
+        frameBuilder: frame,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
+    final asset = _asset;
+    if (asset == null) return placeholder;
+    if (asset.bytes case final bytes?) {
+      return Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: widget.decodeWidth,
+        frameBuilder: frame,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
+    return Image.file(
+      File(asset.path!),
       fit: BoxFit.cover,
       gaplessPlayback: true,
-      cacheWidth: decodeWidth,
-      // 豆瓣图床无 Referer 返回 418，必须带。
-      headers: const {
-        'Referer': 'https://movie.douban.com/',
-        'User-Agent':
-            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
-            'AppleWebKit/605.1.15',
-      },
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
-          frame == null && !wasSynchronouslyLoaded ? placeholder : child,
+      cacheWidth: widget.decodeWidth,
+      frameBuilder: frame,
       errorBuilder: (_, _, _) => placeholder,
     );
   }

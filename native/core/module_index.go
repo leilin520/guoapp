@@ -97,8 +97,8 @@ func (entry moduleIndexEntry) unsupported() bool {
 	if entry.API < moduleMinAPIVersion || entry.API > moduleAPIVersion {
 		return true
 	}
-	switch entry.Kind {
-	case "", "video", "mixed", "comic":
+	switch strings.ToLower(strings.TrimSpace(entry.Kind)) {
+	case "", "video", "mixed", "comic", "gallery", "image", "manga":
 		return false
 	default:
 		return true

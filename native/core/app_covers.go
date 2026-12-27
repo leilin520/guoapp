@@ -243,7 +243,36 @@ func (cache *nativeCoverCache) isHEIC(key, filePath string) (bool, error) {
 	return heic, nil
 }
 
+// 签名参数轮换的图床：封面身份只认 scheme+host+path，
+// query 是 x-expires/x-signature 一类签名，每次刷新都变。
+// 与 Dart CoverLoader._signedHosts 同口径。fqnovelpic 是
+// 红果详情 SSR 的签名封面域名（实测 p3-reading-sign.
+// fqnovelpic.com），漏了它详情封面缓存身份每次都变。
+var signedCoverHosts = []string{
+	"byteimg.com",
+	"bytecdn.cn",
+	"doubanio.com",
+	"fqnovelpic.com",
+	"pstatp.com",
+	"douyinpic.com",
+}
+
+func stableCoverAddress(cover string) string {
+	address, err := url.Parse(cover)
+	if err != nil || address.Host == "" || address.RawQuery == "" {
+		return cover
+	}
+	host := strings.ToLower(address.Hostname())
+	for _, signed := range signedCoverHosts {
+		if host == signed || strings.HasSuffix(host, "."+signed) {
+			return address.Scheme + "://" + address.Host + address.Path
+		}
+	}
+	return cover
+}
+
 func coverKeyDigest(source, cover, referer string) string {
+	cover = stableCoverAddress(cover)
 	hasher := sha256.New()
 	_, _ = io.WriteString(hasher, source)
 	var sep [1]byte
@@ -345,9 +374,6 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 	}
 
 	candidates := make([]coverCandidate, 0, len(dramas))
-	hasher := sha256.New()
-	var sep [1]byte
-	var sum [sha256.Size]byte
 	for _, drama := range dramas {
 		if drama.ID == "" || drama.Cover == "" {
 			continue
@@ -375,16 +401,14 @@ func (cache *nativeCoverCache) cachedPaths(dramas []LibraryDrama) map[string]str
 		if meta.refererFn != nil {
 			referer = meta.refererFn.CoverReferer(cover)
 		}
-		hasher.Reset()
-		_, _ = io.WriteString(hasher, source)
-		_, _ = hasher.Write(sep[:])
-		_, _ = io.WriteString(hasher, cover)
-		_, _ = hasher.Write(sep[:])
-		_, _ = io.WriteString(hasher, referer)
-		hasher.Sum(sum[:0])
+		// 必须与 loadAddress/coverKey 同口径走 coverKeyDigest
+		// （含 stableCoverAddress 去签名）：此前这里直接哈希
+		// 原始 URL，签名封面（红果详情 fqnovelpic 等）同步
+		// 缓存查询永远算出另一个 key、永不命中，进详情只能
+		// 重新走异步加载闪占位。
 		candidates = append(candidates, coverCandidate{
 			resultKey: drama.ID + "\x00" + originalCover,
-			cacheKey:  hex.EncodeToString(sum[:]),
+			cacheKey:  coverKeyDigest(source, cover, referer),
 		})
 	}
 	if len(candidates) == 0 {

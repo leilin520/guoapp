@@ -16,6 +16,7 @@ import '../../models.dart';
 import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
+import '../live/live_page.dart';
 import '../settings/settings_rows.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_install.dart';
@@ -27,8 +28,14 @@ import '../widgets/group_card.dart';
 import '../widgets/notice_bar.dart';
 
 class ModulesPage extends StatefulWidget {
-  const ModulesPage({super.key, required this.store});
+  const ModulesPage({super.key, required this.store, this.initialTab = 0});
   final LocalStore store;
+
+  /// 打开时落在哪个标签（底栏直播无源引导直达 iptv 标签）。
+  final int initialTab;
+
+  /// iptv 标签下标：已安装/在线仓库/内置/手动/iptv。
+  static const iptvTabIndex = 4;
 
   @override
   State<ModulesPage> createState() => _ModulesPageState();
@@ -65,7 +72,8 @@ List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
   return [for (final id in order) ?byId.remove(id), ...byId.values];
 }
 
-List<String> get _tabLabels => [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动')];
+List<String> get _tabLabels =>
+    [tr('已安装'), tr('在线仓库'), tr('内置'), tr('手动'), 'iptv'];
 
 /// 已安装分类：SourceModule 没有类型/origin 字段，只能按模块 id
 /// 前缀判（CMS cms-、JS js-、DRpy rule-、PY py+12 位哈希，
@@ -87,8 +95,11 @@ const _installedCategories = <String?>[null, 'guo', 'cms', 'js-py'];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: _tabLabels.length, vsync: this)
-    ..addListener(_tabChanged);
+  late final _tabs = TabController(
+    length: _tabLabels.length,
+    initialIndex: widget.initialTab.clamp(0, _tabLabels.length - 1),
+    vsync: this,
+  )..addListener(_tabChanged);
   List<SourceModule>? _modules;
   List<String>? _moving;
   String? _error;
@@ -458,17 +469,22 @@ class _ModulesPageState extends State<ModulesPage>
         }
         try {
           await _store.setSourceEnabled(module.id, value);
-          if (!value && _repository.supportsDownloads) {
-            await _repository.controlDownloads('pauseSource', id: module.id);
-          }
           done++;
+          // 暂停下载失败不影响已写入的启停状态，不计失败。
+          if (!value && _repository.supportsDownloads) {
+            try {
+              await _repository.controlDownloads('pauseSource', id: module.id);
+            } catch (_) {}
+          }
         } catch (_) {
           failed++;
         }
       }
+      final skipped = targets.length - usable.length;
       _show(
         [
           tr('已{0} {1} 个站源', [value ? tr('启用') : tr('停用'), done]),
+          if (skipped > 0) tr('跳过 {0} 个', [skipped]),
           if (failed > 0) tr('{0} 个失败', [failed]),
         ].join(tr('，')),
         kind: failed == 0 ? NoticeKind.success : NoticeKind.info,
@@ -478,12 +494,20 @@ class _ModulesPageState extends State<ModulesPage>
 
   /// 批量删除（一键删除与勾选删除共用）：先确认，再逐个卸载，
   /// 失败跳过汇总；删掉的从勾选里清掉。
-  Future<void> _batchDelete(List<SourceModule> targets) async {
+  Future<void> _batchDelete(
+    List<SourceModule> targets, {
+    required bool allInCategory,
+  }) async {
     if (targets.isEmpty) return;
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(tr('删除 {0} 个站源？', [targets.length])),
+        // 标明范围：一键删当前分类全部 vs 只删勾选，防误确认。
+        title: Text(
+          allInCategory
+              ? tr('删除当前分类全部 {0} 个站源？', [targets.length])
+              : tr('删除已选 {0} 个站源？', [targets.length]),
+        ),
         content: Text(tr('该站源的收藏、观看记录和已下载视频会保留，但在重新安装前不再显示，正在下载的集会暂停。')),
         actions: [
           FocusRing(
@@ -508,26 +532,30 @@ class _ModulesPageState extends State<ModulesPage>
     await _run(() async {
       var done = 0;
       var failed = 0;
+      final succeeded = <String>[];
       for (final (index, module) in targets.indexed) {
         if (!_store.profile.admin || _store.locked) {
           failed += targets.length - index;
           break;
         }
         try {
+          // 暂停下载失败不挡卸载本身。
           if (_repository.supportsDownloads &&
               SourceSite.isAvailable(module.id)) {
-            await _repository.controlDownloads('pauseSource', id: module.id);
+            try {
+              await _repository.controlDownloads('pauseSource', id: module.id);
+            } catch (_) {}
           }
           await _repository.uninstallModule(module.id);
           done++;
+          succeeded.add(module.id);
         } catch (_) {
           failed++;
         }
       }
+      // 只清删掉的勾选，失败的留着方便直接重试。
       if (mounted) {
-        setState(
-          () => _checked.removeAll([for (final module in targets) module.id]),
-        );
+        setState(() => _checked.removeAll(succeeded));
       }
       _show(
         [
@@ -557,10 +585,14 @@ class _ModulesPageState extends State<ModulesPage>
                         : '$category ${modules.where((module) => _moduleGroupOf(module.id) == category).length}',
                   ),
                   selected: _installedCategory == category,
-                  onSelected: (_) => setState(() {
-                    _installedCategory = category;
-                    _checked.clear();
-                  }),
+                  onSelected: (_) {
+                    // 重按当前分类不算切换，别清掉已勾选。
+                    if (category == _installedCategory) return;
+                    setState(() {
+                      _installedCategory = category;
+                      _checked.clear();
+                    });
+                  },
                 ),
             ],
           ),
@@ -577,7 +609,8 @@ class _ModulesPageState extends State<ModulesPage>
       FocusRing(
         radius: 20,
         child: TextButton(
-          onPressed: _canInstall
+          // 退出选择模式不受 busy 限制，批量执行中也能点完成。
+          onPressed: _selecting || _canInstall
               ? () => setState(() {
                   _selecting = !_selecting;
                   if (!_selecting) _checked.clear();
@@ -634,7 +667,7 @@ class _ModulesPageState extends State<ModulesPage>
             button(
               tr('一键删除'),
               enabled && filtered.isNotEmpty
-                  ? () => _batchDelete(filtered)
+                  ? () => _batchDelete(filtered, allInCategory: true)
                   : null,
             ),
             button(
@@ -652,7 +685,7 @@ class _ModulesPageState extends State<ModulesPage>
             button(
               tr('删除'),
               enabled && checked.isNotEmpty
-                  ? () => _batchDelete(checked)
+                  ? () => _batchDelete(checked, allInCategory: false)
                   : null,
             ),
           ],
@@ -1015,6 +1048,10 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
+  /// iptv 标签：直播源与频道管理（图册/列表切换、添加、
+  /// 刷新/删除都在 LivePage 工具行与源管理弹窗里）。
+  Widget _iptvTab() => LivePage(store: _store, embedded: true);
+
   Widget? _refreshButton() => _tabs.index == 1
       ? BarButton(
           icon: Icons.refresh_rounded,
@@ -1027,8 +1064,11 @@ class _ModulesPageState extends State<ModulesPage>
     padding: const EdgeInsets.symmetric(horizontal: 4),
     child: TabBar(
       controller: _tabs,
+      // 五个标签一行排开（已安装/在线仓库/内置/手动/iptv），
+      // 收紧标签内边距让常规手机宽度一屏放得下，窄屏仍可横滑。
       isScrollable: true,
       tabAlignment: TabAlignment.start,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 14),
       labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
       unselectedLabelStyle: const TextStyle(
         fontSize: 15,
@@ -1049,6 +1089,7 @@ class _ModulesPageState extends State<ModulesPage>
             _catalogTab(bundled: false),
             _catalogTab(bundled: true),
             _manualTab(),
+            _iptvTab(),
           ],
         ),
       ),
@@ -1059,7 +1100,8 @@ class _ModulesPageState extends State<ModulesPage>
     0 => _installedTab(),
     1 => _catalogTab(bundled: false),
     2 => _catalogTab(bundled: true),
-    _ => _manualTab(),
+    3 => _manualTab(),
+    _ => _iptvTab(),
   };
 
   void _select(int index) => _tabs.index = index;
