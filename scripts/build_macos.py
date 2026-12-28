@@ -75,6 +75,11 @@ def repair_media_kit(env):
 
 def main():
     parser = argparse.ArgumentParser(description='构建 macOS 应用与 dmg')
+    parser.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'],
+                        default='universal',
+                        help='dmg 架构：默认 universal 通用包；arm64 / '
+                             'x86_64 为分架构单架构包（universal 构建后 '
+                             'lipo -thin，Intel 包不需 Intel 机器）')
     options = parser.parse_args()
     if platform.system() != 'Darwin':
         raise SystemExit('macOS 构建需要 macOS 与完整 Xcode。')
@@ -94,7 +99,8 @@ def main():
     repair_media_kit(env)
     run([flutter, 'build', 'macos', '--release', '--no-pub',
          *app.flutter_arguments], env)
-    run([sys.executable, root / 'scripts' / 'package_release.py', '--platform', 'macos'], env)
+    run([sys.executable, root / 'scripts' / 'package_release.py',
+         '--platform', 'macos', '--arch', options.arch], env)
 
 
 if __name__ == '__main__':

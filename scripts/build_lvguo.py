@@ -143,14 +143,36 @@ def build_ios():
     return build('aarch64-apple-ios')
 
 
+MACOS_TARGETS = {
+    'arm64': 'aarch64-apple-darwin',
+    'x86_64': 'x86_64-apple-darwin',
+}
+
+
+def build_macos(arch):
+    """macOS 单架构 lvguo-core（DMG 分架构打包用，见
+    build_native.py 的 darwin 分支：双切片分别链接后 lipo
+    成 universal 核心，再由 package_release.py thinning）。"""
+    if arch not in MACOS_TARGETS:
+        raise SystemExit('不支持的 macOS 架构：' + arch)
+    os.environ.setdefault('MACOSX_DEPLOYMENT_TARGET', '12.0')
+    return build(MACOS_TARGETS[arch])
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='构建 lvguo-core 静态库')
-    parser.add_argument('--platform', choices=['android', 'ios'], required=True)
+    parser.add_argument('--platform', choices=['android', 'ios', 'macos'],
+                        required=True)
     parser.add_argument('--abi', action='append', default=[])
+    parser.add_argument('--arch', action='append', default=[],
+                        choices=list(MACOS_TARGETS))
     options = parser.parse_args()
     if options.platform == 'ios':
         build_ios()
+    elif options.platform == 'macos':
+        for arch in options.arch or list(MACOS_TARGETS):
+            build_macos(arch)
     else:
         sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
         if not sdk:

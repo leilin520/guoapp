@@ -31,13 +31,13 @@ python3 scripts/build_android.py
 python3 scripts/build_android.py --abi arm64-v8a
 python scripts/build_windows.py
 python3 scripts/build_ios.py
-python3 scripts/build_macos.py
+python3 scripts/build_macos.py [--arch arm64|x86_64|universal]
 python3 scripts/build_linux.py
 python3 scripts/build_ios.py --core-only [--simulator]
 python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 ~~~
 
-产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `guoapp-` 开头。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 出 arm64 + x86_64 通用 dmg；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/小果影视.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
+产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `guoapp-` 开头。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 默认出 arm64 + x86_64 通用 dmg，`--arch arm64` / `--arch x86_64` 出分架构单架构 dmg（universal 构建后 lipo -thin 并重签名，Intel 包不需 Intel 机器；CI 两个 job 分别出 `macos-arm64` / `macos-x86_64` artifact）；界面为平板模式 UI + 左侧竖排导航；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/小果影视.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
 
 其他脚本：`generate_brand_assets.py` 从 `brand_icon.svg` 生成各平台图标；`clear_app_data.py`、`clear_catalog_cache.py` 清理 Windows 上的应用数据和剧库缓存。
 
@@ -142,7 +142,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
 | `android` | 三种架构 APK，使用发布证书签名并通过指纹校验 |
 | `windows` | Windows x64 安装包和便携 ZIP |
 | `ios-unsigned` | arm64 iPhone 未签名 IPA |
-| `macos` | arm64 + x86_64 通用 dmg，ad-hoc 签名、未公证 |
+| `macos-arm64` / `macos-x86_64` | Apple Silicon / Intel 单架构 dmg（分开打包），ad-hoc 签名、未公证 |
 | `linux` | x86_64 AppImage（Ubuntu 22.04 / glibc 2.35 基线） |
 
 格式、分析、测试不阻塞出包；所有平台全部成功后才创建 tag 和 Release（正式版）或更新滚动 `app-pre-release`（测试版），任一平台失败就不发布，正式版已有 Release 不会被覆盖。

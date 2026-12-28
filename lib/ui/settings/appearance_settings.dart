@@ -40,11 +40,12 @@ Map<String, String> get displayModes => {
 
 Map<String, String> get availableDisplayModes => {
   for (final MapEntry(:key, :value) in displayModes.entries)
-    if (desktopPlatform || key != 'window') key: value,
+    // macOS 固定平板模式 + 左侧竖排，不提供窗口模式。
+    if ((desktopPlatform && !macOSPlatform) || key != 'window') key: value,
 };
 
 String platformDisplayMode(String mode) =>
-    mode == 'window' && !desktopPlatform ? 'pad' : mode;
+    mode == 'window' && (!desktopPlatform || macOSPlatform) ? 'pad' : mode;
 
 String _languageLabel(String key) =>
     key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;

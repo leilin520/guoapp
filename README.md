@@ -77,7 +77,7 @@ Flutter 多端独立影视应用，手机、平板、电脑和电视分别适配
 | Android 7.0+ | arm64-v8a / armeabi-v7a / x86_64 三种 APK，按设备架构选择（大多数手机选 arm64-v8a）；无正式签名时用仓库固定 debug 密钥签名（仅供自用侧载，见 `docs/android-signing.md`），同签名可覆盖升级，与旧版签名不同需先卸载一次 |
 | Windows 10/11 x64 | 安装包 `*-setup.exe`，默认安装到当前用户、无需管理员权限；或便携 ZIP，解压后运行 `guoapp.exe`，保留所有 DLL 与 `data` 目录；便携版的设置、记录、缓存和默认下载都存在程序旁的 `userdata` 目录，删掉该目录则改回存到系统用户目录 |
 | iOS 15.5+ | 未签名 IPA，需自行签名或用 iloader 等工具侧载；AltStore / SideStore 用户可添加下方更新源自动检测更新 |
-| macOS 12+ | 通用 dmg（Apple 芯片与 Intel），打开后拖入「应用程序」；未经公证，首次打开前需解除隔离（见下方） |
+| macOS 12+ | 分架构 dmg（Apple 芯片选 arm64、Intel 选 x86_64），打开后拖入「应用程序」；未经公证，首次打开前需解除隔离（见下方） |
 
 > [!TIP]
 > Android 安装提示 `INSTALL_FAILED_NO_MATCHING_ABIS` 表示 APK 与设备架构不匹配，请换对应架构的安装包。

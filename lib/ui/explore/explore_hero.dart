@@ -299,13 +299,27 @@ class ExploreHero extends StatelessWidget {
               Padding(
                 padding: metrics.padding,
                 // 电视点播「继续观看」整组左右居中；其他形态靠左。
-                child: Row(
-                  mainAxisAlignment: television
-                      ? MainAxisAlignment.center
-                      : MainAxisAlignment.start,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: metrics.gap,
-                  children: [
+                // 信息列定宽居中，但窄宽（手机手动电视模式竖屏等）
+                // 时按可用宽收窄，避免 Row 横向溢出报错。
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final infoWidth = switch (metrics.width) {
+                      final width? => math.min(
+                        width,
+                        math.max(
+                          0.0,
+                          box.maxWidth - metrics.cover.width - metrics.gap,
+                        ),
+                      ),
+                      null => null,
+                    };
+                    return Row(
+                      mainAxisAlignment: television
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: metrics.gap,
+                      children: [
                     DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(
@@ -329,19 +343,21 @@ class ExploreHero extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (metrics.width case final width?)
-                      if (television)
-                        SizedBox(width: width, child: info)
-                      else
-                        Flexible(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: width),
-                            child: info,
-                          ),
-                        )
-                    else
-                      Expanded(child: info),
-                  ],
+                        if (infoWidth case final width?)
+                          if (television)
+                            SizedBox(width: width, child: info)
+                          else
+                            Flexible(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: width),
+                                child: info,
+                              ),
+                            )
+                        else
+                          Expanded(child: info),
+                      ],
+                    );
+                  },
                 ),
               ),
             ],

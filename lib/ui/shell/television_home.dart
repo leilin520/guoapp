@@ -24,11 +24,11 @@ import '../widgets/notice_bar.dart';
 import '../widgets/search_field.dart';
 import 'app_shell.dart' show openPage;
 
-/// 电视唯一一级界面（2.1/2.2）：顶行上移、向两边延展成一整条
-/// 胶囊气泡（自绘渐变艺术字「映果」/胶囊气泡搜索框/刷新/主题/
-/// 日期时间），分类行胶囊气泡、点按进二级分类视频界面（焦点
+/// 电视唯一一级界面（2.1/2.2）：顶行无整条背景，左「映果」
+/// 与右日期时间各自胶囊气泡（搜索/刷新/主题亦各自气泡），
+/// 焦点框统一纯白色；分类行胶囊气泡、点按进二级分类视频界面（焦点
 /// 横移不换内容），左列胶囊按钮（点播/收藏/历史记录/我的/书架，
-/// 与分类按钮同高同字号、顶部对齐成簇，全部推二级页），中间
+/// 按可用高宽均分填满左列、字号图标随按钮高自适应，全部推二级页），中间
 /// 直播左右收窄，右列与底部海报固定「今日剧集」不随分类变、
 /// 只显横版 16:9 封面不显剧名；底排封面整宽铺在左列按钮与
 /// 右列封面下方，不与任何按钮重合。主题按钮直达外观界面、无
@@ -58,7 +58,7 @@ televisionHomeLayout(double width) {
   // 保证 liveWidth 不为负（负宽 SizedBox 必布局错误）；
   // 正常电视宽度（≥332）与原指标完全一致。
   final squeeze = ((width - 36) / 296).clamp(0.0, 1.0);
-  final leftWidth = (width * 0.14).clamp(132.0 * squeeze, 220.0);
+  final leftWidth = (width * 0.14).clamp(132.0 * squeeze, 264.0);
   final rightWidth = (width * 0.15).clamp(164.0 * squeeze, 240.0);
   return (
     leftWidth: leftWidth,
@@ -71,8 +71,8 @@ televisionHomeLayout(double width) {
   );
 }
 
-/// 分类胶囊与左列按钮共用尺寸：同高、同字号、同胶囊样式
-/// （搜索框亦同高，顶行与分类行节奏一致）。
+/// 分类胶囊/搜索框高与字号（左列按钮最小高/字号亦以此为
+/// 下限，实际随左列可用高均分放大）。
 const _tvChipHeight = 46.0;
 const _tvChipFontSize = 16.0;
 
@@ -80,8 +80,8 @@ const _tvChipFontSize = 16.0;
 const _tvBottomCoverWidth = 138.0;
 const _tvBottomCoverHeight = 184.0;
 
-/// 胶囊气泡面：毛玻璃半透明底（背景图开启时透出）+ 细边框
-/// + 柔和投影。电视主页顶行/分类/海报/左列按钮统一用它。
+/// 胶囊气泡面：毛玻璃半透明底（背景图开启时透出）+ 细边框，
+/// 无投影。电视主页顶行/分类/左列按钮统一用它；海报无此底。
 BoxDecoration _bubbleDecoration(
   BuildContext context, {
   required double radius,
@@ -98,13 +98,7 @@ BoxDecoration _bubbleDecoration(
     border: Border.all(
       color: colors.outlineVariant.withValues(alpha: 0.55),
     ),
-    boxShadow: [
-      BoxShadow(
-        color: Colors.black.withValues(alpha: 0.10),
-        blurRadius: 18,
-        offset: const Offset(0, 6),
-      ),
-    ],
+    // 无投影：按钮/封面边缘外直接是背景图，不留多余背景层。
   );
 }
 
@@ -342,7 +336,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
               return Column(
                 spacing: 14,
                 children: [
-                  _topRow(layout.searchWidth),
+                  _topRow(layout.searchWidth, box.maxWidth),
                   _categoryRow(),
                   Expanded(
                     child: Column(
@@ -353,9 +347,8 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                             spacing: 18,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              // 左列五按钮与分类同高、顶部对齐
-                              // 成簇；簇下方留空，底排封面整宽
-                              // 铺在其下方，不与我的/书架重合，
+                              // 左列五按钮均分填满上区高、宽拉
+                              // 满左列；底排封面整宽铺在其下方，
                               // 遥控下移直达底排、上移回按钮列，
                               // 右移进直播。
                               SizedBox(
@@ -381,10 +374,26 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                             ],
                           ),
                         ),
-                        if (bottomItems.isNotEmpty)
+                        // 矮屏（手机横屏手动电视模式等）固定高
+                        // 64+60+208+间距会把上区压得过矮：
+                        // 可用高不足时藏底排，上区保底。
+                        if (bottomItems.isNotEmpty && box.maxHeight >= 560)
                           SizedBox(
-                            height: _tvBottomCoverHeight,
-                            child: _bottomPosters(bottomItems),
+                            // 上下各留 12 焦点环位，封面本身仍
+                            // _tvBottomCoverHeight 高、居中。
+                            height: _tvBottomCoverHeight + 24,
+                            // 向右延展出页面右内边距（36）到
+                            // 屏幕右边缘：底排白光蒙版贴屏边，
+                            // 封面亦可滑到屏边下。
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              minWidth: 0,
+                              maxWidth: box.maxWidth + 36,
+                              child: SizedBox(
+                                width: box.maxWidth + 36,
+                                child: _bottomPosters(bottomItems),
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -398,21 +407,35 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
     );
   }
 
-  /// 顶行整条胶囊气泡：映果靠左、缩小定宽的胶囊搜索框居中
-  /// 偏左、刷新/主题/时钟靠右，两端留白对称协调。
-  Widget _topRow(double searchWidth) {
+  /// 顶行无整条背景：左「映果」、右日期时间各自胶囊气泡，
+  /// 搜索/刷新/主题亦各自气泡，气泡外直接是背景图。
+  Widget _topRow(double searchWidth, double width) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
+    // 窄宽（手机手动电视模式竖屏等）顶行固定件（映果气泡+
+    // 两按钮+时钟气泡+间距）加搜索框必溢出：窄于 760 藏
+    // 时钟，搜索框再按剩余宽收窄，正常电视宽不变。
+    final showClock = width >= 760;
+    // 映果气泡约 118 + 两按钮 80 + 时钟气泡约 160 + 间距 84。
+    final fixedWidth = showClock ? 452.0 : 276.0;
+    final effectiveSearchWidth = searchWidth.clamp(
+      0.0,
+      (width - fixedWidth).clamp(0.0, double.infinity),
+    );
+    return SizedBox(
       height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 22),
-      decoration: _bubbleDecoration(context, radius: 999),
       child: Row(
         spacing: 14,
         children: [
-          const _YingguoWordmark(),
+          Container(
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            alignment: Alignment.center,
+            decoration: _bubbleDecoration(context, radius: 999),
+            child: const _YingguoWordmark(),
+          ),
           const Spacer(),
           SizedBox(
-            width: searchWidth,
+            width: effectiveSearchWidth,
             // 与分类/左列一致的胶囊气泡：全圆角毛玻璃底 + 细
             // 边框 + 焦点环放大。SearchField 自身填充色取主题
             // surfaceContainer，此处局部置透明让气泡底透出
@@ -421,6 +444,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
             child: FocusRing(
               radius: 999,
               scale: 1.03,
+              color: Colors.white,
               child: Container(
                 height: _tvChipHeight,
                 decoration: _bubbleDecoration(
@@ -434,6 +458,8 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                   data: Theme.of(context).copyWith(
                     colorScheme: colors.copyWith(
                       surfaceContainer: Colors.transparent,
+                      // 聚焦描边与焦点环统一纯白，不叠主题色框。
+                      primary: Colors.white,
                     ),
                   ),
                   child: SearchField(
@@ -451,6 +477,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           const Spacer(),
           BarButton(
             icon: Icons.refresh_rounded,
+            focusColor: Colors.white,
             tooltip: tr('刷新'),
             // 加载中保持可用（空操作）：disabled 会让遥控焦点
             // 被 unfocus 且加载完不恢复。
@@ -458,11 +485,12 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           ),
           BarButton(
             icon: Icons.palette_outlined,
+            focusColor: Colors.white,
             tooltip: tr('主题'),
             // 直达外观界面，无左侧设置栏。
             onPressed: () => openAppearanceSettings(context, widget.store),
           ),
-          const _TelevisionClock(),
+          if (showClock) const _TelevisionClock(),
         ],
       ),
     );
@@ -491,6 +519,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
               ),
               FocusRing(
                 radius: 20,
+                color: Colors.white,
                 child: TextButton.icon(
                   onPressed: () => _loadFeed(force: true),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -503,10 +532,13 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       );
     }
     return SizedBox(
-      height: 48,
+      // 芯片 46 高，上下各留 7 焦点环位，放大+白环不被裁。
+      height: 60,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
+        // 末芯片右留环位；首芯片左有页面内边距。
+        padding: const EdgeInsets.only(right: 12),
         child: Row(
           spacing: 10,
           children: [
@@ -529,15 +561,19 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
   Widget _rightPosters(List<DiscoverItem> items, double width) {
     if (items.isEmpty) return _posterPlaceholder();
     // 竖版封面纵排；超出下沿的封面用白光渐变蒙版柔和收尾，
-    // 不生硬切断。封面宽收至 168 内，右列居中。
-    final coverWidth = width.clamp(0.0, 168.0);
+    // 不生硬切断。封面宽收至 168 内且左右各留 12 焦点环位
+    // （纵滑视口会裁环），右列居中，封面外直接是背景图。
+    final coverWidth = (width - 24).clamp(0.0, 168.0);
     return Stack(
       children: [
         SingleChildScrollView(
           key: const ValueKey('tv-home-right-today'),
           clipBehavior: Clip.none,
+          // 首封面上留环位，左右环位与 coverWidth 预留一致。
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
           child: Column(
             spacing: 14,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               for (final item in items)
                 _TelevisionPosterCard(
@@ -549,12 +585,21 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
             ],
           ),
         ),
-        const Positioned(
+        // 白光蒙版与封面同宽同居中贴合，不超出封面左右边缘。
+        Positioned(
           left: 0,
           right: 0,
           bottom: 0,
           height: 72,
-          child: IgnorePointer(child: _WhiteGlowFade(vertical: true)),
+          child: IgnorePointer(
+            child: Center(
+              child: SizedBox(
+                width: coverWidth,
+                height: 72,
+                child: const _WhiteGlowFade(vertical: true),
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -564,13 +609,17 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
   /// 整宽铺在左列按钮/直播/右列封面下方，与任何按钮不重合；
   /// 上移按横坐标回左列按钮、直播或右列封面。
   Widget _bottomPosters(List<DiscoverItem> items) {
-    // 竖版封面横排；超出右沿用白光渐变蒙版柔和收尾。
+    // 竖版封面横排；超出右沿用白光渐变蒙版柔和收尾。蒙版
+    // 高与封面贴合、贴在本区右端（即屏幕右边缘，见 build
+    // 的 OverflowBox 延展），封面外直接是背景图。
     return Stack(
       children: [
         SingleChildScrollView(
           key: const ValueKey('tv-home-bottom-today'),
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
+          // 上下焦点环位；右端封面可滑入蒙版下至屏边。
+          padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             spacing: 14,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -586,8 +635,9 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           ),
         ),
         const Positioned(
-          top: 0,
-          bottom: 0,
+          // 与封面同高（上下各让 12 环位），右贴屏幕边缘。
+          top: 12,
+          bottom: 12,
           right: 0,
           width: 96,
           child: IgnorePointer(child: _WhiteGlowFade(vertical: false)),
@@ -624,13 +674,12 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       child: FocusRing(
         radius: 32,
         scale: 1.02,
+        color: Colors.white,
         child: Material(
           color: colors.surfaceContainerHighest,
+          // 无边框：封面边缘外直接是背景图。
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(32),
-            side: BorderSide(
-              color: colors.outlineVariant.withValues(alpha: 0.55),
-            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -717,11 +766,14 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           ),
         ),
         Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 104,
+          // 矮屏上区不足图形高时等比缩小，不溢出。
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 104,
                 height: 88,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
@@ -757,7 +809,8 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                   shadows: [Shadow(color: Color(0x66000000), blurRadius: 10)],
                 ),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -782,38 +835,66 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
         true,
       ),
     ];
-    // 与分类按钮同高同字号后不再撑满整列：顶部对齐成簇，
-    // 簇下留空给整宽底排封面，焦点下移直达底排。矮屏
-    // （簇高 270 超过上区）时纵滑兜底，不溢出报错。
-    return SingleChildScrollView(
-      clipBehavior: Clip.none,
-      child: Column(
-        spacing: 10,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (icon, label, onTap, enabled) in entries)
-            _leftEntry(icon, label, onTap, enabled),
-        ],
-      ),
+    // 按分辨率自适应填满左列：宽随 leftWidth 拉满，高由五
+    // 按钮均分上区可用高（与直播同高），字号/图标随按钮高
+    // 放大。非滚动列焦点环不被视口裁切，左右环落在页面
+    // 内边距/列间距内显示完全。矮屏可用高不足五按钮最小
+    // 高时纵滑兜底（四周留环位），不溢出报错。
+    return LayoutBuilder(
+      builder: (context, box) {
+        const spacing = 10.0;
+        final minTotal =
+            _tvChipHeight * entries.length + spacing * (entries.length - 1);
+        if (!box.maxHeight.isFinite || box.maxHeight < minTotal) {
+          return SingleChildScrollView(
+            clipBehavior: Clip.none,
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              spacing: spacing,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (icon, label, onTap, enabled) in entries)
+                  _leftEntry(icon, label, onTap, enabled, _tvChipHeight),
+              ],
+            ),
+          );
+        }
+        final buttonHeight =
+            (box.maxHeight - spacing * (entries.length - 1)) / entries.length;
+        return Column(
+          spacing: spacing,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (icon, label, onTap, enabled) in entries)
+              Expanded(
+                child: _leftEntry(icon, label, onTap, enabled, buttonHeight),
+              ),
+          ],
+        );
+      },
     );
   }
 
-  /// 左列胶囊按钮：与分类芯片同高（46）、同字号（16）、同
-  /// 胶囊气泡样式，仅多一个小图标；无图标圆圈、无箭头。
-  /// 横向内边距 18（分类 22）：左列略窄于原右列，窄宽时
+  /// 左列胶囊按钮：胶囊气泡样式，高由左列均分传入，字号/
+  /// 图标随高自适应（最小与分类芯片一致）；无图标圆圈、无
+  /// 箭头，气泡外直接是背景图。横向内边距 18，窄宽时
   /// 「历史记录」+图标不被省略号截断。
   Widget _leftEntry(
     IconData icon,
     String label,
     VoidCallback onTap,
     bool enabled,
+    double height,
   ) {
     final colors = Theme.of(context).colorScheme;
+    final fontSize = (height * 0.34).clamp(_tvChipFontSize, 28.0);
+    final iconSize = (height * 0.42).clamp(20.0, 34.0);
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: FocusRing(
         radius: 999,
         scale: 1.05,
+        color: Colors.white,
         child: Container(
           decoration: _bubbleDecoration(context, radius: 999),
           child: Material(
@@ -824,19 +905,21 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
               key: ValueKey('tv-home-entry-$label'),
               onTap: onTap,
               child: Container(
-                height: _tvChipHeight,
+                height: height,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
+                alignment: Alignment.center,
                 child: Row(
                   spacing: 10,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 20, color: colors.onSurfaceVariant),
-                    Expanded(
+                    Icon(icon, size: iconSize, color: colors.onSurfaceVariant),
+                    Flexible(
                       child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: _tvChipFontSize,
+                        style: TextStyle(
+                          fontSize: fontSize,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -978,6 +1061,7 @@ class _TelevisionCategoryChip extends StatelessWidget {
     return FocusRing(
       radius: 999,
       scale: 1.05,
+      color: Colors.white,
       child: Container(
         decoration: _bubbleDecoration(
           context,
@@ -1203,9 +1287,10 @@ class _TelevisionCover extends StatelessWidget {
   }
 }
 
-/// 二级分类视频界面：顶行胶囊（返回 + 分类名 + 条数）、分类
-/// 芯片行（点按在页内切换分类）、海报气泡网格。点海报走
-/// 全局搜索找播放源（与主页/发现页同口径）。
+/// 二级分类视频界面：顶行无整条背景、无返回按钮（遥控返回
+/// 仍走系统返回），分类名+条数与日期时间各自胶囊气泡；分类
+/// 芯片行（点按在页内切换分类）、海报网格（四周留焦点环位，
+/// 首张封面白框显示完全）。点海报走全局搜索找播放源。
 class _TelevisionCategoryPage extends StatefulWidget {
   const _TelevisionCategoryPage({
     required this.sections,
@@ -1247,32 +1332,37 @@ class _TelevisionCategoryPageState extends State<_TelevisionCategoryPage> {
           child: Column(
             spacing: 14,
             children: [
-              Container(
+              SizedBox(
                 height: 64,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: _bubbleDecoration(context, radius: 999),
                 child: Row(
                   spacing: 14,
                   children: [
-                    BarButton(
-                      icon: Icons.arrow_back_rounded,
-                      tooltip: tr('返回'),
-                      onPressed: () => Navigator.maybePop(context),
-                    ),
-                    Text(
-                      tr(section.title),
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w800,
-                        color: colors.onSurface,
-                        height: 1.1,
-                      ),
-                    ),
-                    Text(
-                      '${section.items.length}',
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: colors.onSurfaceVariant,
+                    Container(
+                      height: 56,
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      alignment: Alignment.center,
+                      decoration: _bubbleDecoration(context, radius: 999),
+                      child: Row(
+                        spacing: 10,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            tr(section.title),
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onSurface,
+                              height: 1.1,
+                            ),
+                          ),
+                          Text(
+                            '${section.items.length}',
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const Spacer(),
@@ -1281,10 +1371,11 @@ class _TelevisionCategoryPageState extends State<_TelevisionCategoryPage> {
                 ),
               ),
               SizedBox(
-                height: 48,
+                height: 60,
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   clipBehavior: Clip.none,
+                  padding: const EdgeInsets.only(right: 12),
                   child: Row(
                     spacing: 10,
                     children: [
@@ -1302,12 +1393,14 @@ class _TelevisionCategoryPageState extends State<_TelevisionCategoryPage> {
                 child: GridView.builder(
                   key: ValueKey('tv-category-grid-${section.title}'),
                   clipBehavior: Clip.none,
-                  padding: const EdgeInsets.only(bottom: 8),
+                  // 四周留 12 焦点环位：首行首列封面放大+白环
+                  // 不被网格视口裁切，显示完全。
+                  padding: const EdgeInsets.all(12),
                   gridDelegate:
                       const SliverGridDelegateWithMaxCrossAxisExtent(
                         maxCrossAxisExtent: 196,
-                        mainAxisSpacing: 14,
-                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 18,
+                        crossAxisSpacing: 18,
                         childAspectRatio: 0.58,
                       ),
                   itemCount: section.items.length,
@@ -1329,8 +1422,9 @@ class _TelevisionCategoryPageState extends State<_TelevisionCategoryPage> {
   }
 }
 
-/// 顶行右侧日期时间：系统时区（DateTime.now 本地时间）、每秒刷新。
-/// 独立小部件自带定时器，避免每秒重建整个主页海报。
+/// 顶行右侧日期时间胶囊气泡：系统时区（DateTime.now 本地
+/// 时间）、每秒刷新。独立小部件自带定时器，避免每秒重建
+/// 整个主页海报。主页与二级分类页共用。
 class _TelevisionClock extends StatefulWidget {
   const _TelevisionClock();
 
@@ -1360,28 +1454,35 @@ class _TelevisionClockState extends State<_TelevisionClock> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final (date, time) = formatTelevisionClock(_now);
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          time,
-          style: const TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            height: 1.1,
-            fontFeatures: [FontFeature.tabularFigures()],
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      alignment: Alignment.center,
+      decoration: _bubbleDecoration(context, radius: 999),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            time,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              height: 1.1,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
-        ),
-        Text(
-          date,
-          style: TextStyle(
-            fontSize: 12,
-            color: colors.onSurfaceVariant,
-            height: 1.2,
+          Text(
+            date,
+            style: TextStyle(
+              fontSize: 12,
+              color: colors.onSurfaceVariant,
+              height: 1.2,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

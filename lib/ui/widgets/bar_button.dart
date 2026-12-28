@@ -14,12 +14,16 @@ class BarButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.autofocus = false,
+    this.focusColor,
   });
   final IconData icon;
   final BarAppearance appearance;
   final String tooltip;
   final VoidCallback? onPressed;
   final bool autofocus;
+
+  /// 焦点环颜色覆盖（电视主页统一纯白，不用主题黑框）。
+  final Color? focusColor;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +33,7 @@ class BarButton extends StatelessWidget {
     final accent = appearance == BarAppearance.accent;
     return FocusRing(
       radius: 999,
+      color: focusColor,
       child: IconButton(
         tooltip: tooltip,
         autofocus: autofocus,

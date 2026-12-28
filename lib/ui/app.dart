@@ -464,7 +464,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       'television' => FormFactor.television,
       'phone' => FormFactor.phone,
       'pad' => FormFactor.pad,
-      'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
+      // macOS 没有窗口模式：存量设置/备份里的 window 按平板走。
+      'window' =>
+        desktopPlatform && !macOSPlatform ? FormFactor.window : FormFactor.pad,
       _ => widget.television ? FormFactor.television : null,
     };
     final television = formFactor == FormFactor.television;

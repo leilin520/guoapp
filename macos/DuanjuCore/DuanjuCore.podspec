@@ -11,8 +11,8 @@ Pod::Spec.new do |spec|
   spec.public_header_files = 'Sources/*.h'
   spec.vendored_libraries = 'libDuanjuCore.a'
   spec.static_framework = true
-  spec.frameworks = 'Foundation', 'CoreFoundation', 'Security'
-  spec.libraries = 'resolv'
+  spec.frameworks = 'Foundation', 'CoreFoundation', 'Security', 'SystemConfiguration'
+  spec.libraries = 'resolv', 'iconv'
   spec.user_target_xcconfig = {
     'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_DuanjuRequest -Wl,-u,_DuanjuFree -Wl,-export_dynamic',
     'STRIP_STYLE' => 'non-global'

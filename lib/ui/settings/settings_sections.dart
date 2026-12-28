@@ -340,7 +340,7 @@ class SettingsSection extends StatelessWidget {
           if (!television)
             SwitchTile(
               title: tr('横屏视频竖屏看'),
-              subtitle: AppScope.formFactorOf(context) == FormFactor.window
+              subtitle: desktopPlatform
                   ? tr('竖长窗口居中播放，滚轮切集')
                   : tr('竖屏居中播放，上下滑切集'),
               value: preferences.portraitStyleForWide,

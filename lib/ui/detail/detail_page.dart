@@ -558,8 +558,12 @@ class _DetailPageState extends State<DetailPage> {
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
       // 平板横向用电视模式详情布局，竖向用当前平板布局。
+      // macOS 是平板模式但用鼠标操作，详情走平板布局，
+      // 不借电视布局（焦点/遥控语义不适合桌面）。
       final size = MediaQuery.sizeOf(context);
-      if (form == FormFactor.pad && size.width > size.height) {
+      if (form == FormFactor.pad &&
+          !macOSPlatform &&
+          size.width > size.height) {
         return _televisionPage(details);
       }
       if (form == FormFactor.phone || !AppScope.roomyOf(context)) {

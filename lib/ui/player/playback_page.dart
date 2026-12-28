@@ -743,12 +743,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
           onShortcutFullscreen: () => _padFullscreen.value = true,
           onMiniWindow: mini,
         ),
-        FormFactor.pad => _padPage(context, mini),
-        FormFactor.window
+        // macOS 平板模式 UI，但播放器保留桌面窗口全屏/宽屏
+        // 行为（与窗口模式同一路径），不走触摸平板播放器。
+        FormFactor.pad when !macOSPlatform => _padPage(context, mini),
+        FormFactor.pad || FormFactor.window
             when !_windowFullscreen &&
                 (_padFullscreen.value || size.width <= size.height) =>
           _padPage(context, mini),
-        FormFactor.window => PlayerPage(
+        FormFactor.pad || FormFactor.window => PlayerPage(
           store: widget.store,
           handle: widget.handle,
           onWindowFullscreen: (value) => _windowFullscreen = value,

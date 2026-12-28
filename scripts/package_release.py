@@ -17,6 +17,10 @@ parser.add_argument('--platform', choices=['android', 'windows', 'macos', 'linux
 parser.add_argument('--abi', action='append', choices=['arm64-v8a', 'armeabi-v7a', 'x86_64'])
 parser.add_argument('--identity', default='',
                     help='macOS 签名身份；默认 ad-hoc 签名（-），有 Developer ID 时传证书名')
+parser.add_argument('--arch', choices=['arm64', 'x86_64', 'universal'],
+                    default='universal',
+                    help='macOS dmg 架构：universal 通用包，或 lipo -thin '
+                         '出的单架构包（arm64 / x86_64 分开打包）')
 options = parser.parse_args()
 match = re.search(r'^version:\s*([\w.+-]+)\s*$', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.MULTILINE)
 if not match:
@@ -39,14 +43,19 @@ def macho_architectures(path):
     return result.stdout.strip()
 
 
-def verify_macos_application(application):
+def verify_macos_application(application, arch='universal'):
     info = plistlib.loads((application / 'Contents' / 'Info.plist').read_bytes())
     executable = application / 'Contents' / 'MacOS' / info['CFBundleExecutable']
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise SystemExit('macOS 包缺少可执行文件。')
     architectures = macho_architectures(executable)
-    if 'arm64' not in architectures or 'x86_64' not in architectures:
-        raise SystemExit('macOS 包应同时包含 arm64 和 x86_64：' + architectures)
+    if arch == 'universal':
+        if 'arm64' not in architectures or 'x86_64' not in architectures:
+            raise SystemExit('macOS 包应同时包含 arm64 和 x86_64：' + architectures)
+    else:
+        other = 'x86_64' if arch == 'arm64' else 'arm64'
+        if arch not in architectures or other in architectures:
+            raise SystemExit(f'macOS 包应只包含 {arch}：' + architectures)
     symbols = subprocess.run(['nm', '-gU', str(executable)], capture_output=True, text=True).stdout
     for symbol in ['_DuanjuRequest', '_DuanjuFree']:
         if symbol not in symbols:
@@ -57,12 +66,71 @@ def verify_macos_application(application):
             raise SystemExit('macOS 包缺少框架：' + required)
 
 
+def thin_macos_application(application, arch):
+    """把 universal .app 里所有 Mach-O 砍到单架构。
+
+    Flutter macos 产物与 mpv/media_kit/ffmpeg 预编译框架都是
+    universal；分架构 DMG 不靠 Intel 机器原生编译，而是对
+    universal 包逐文件 lipo -thin，再整体重签名。已有单架构
+    且架构不符的文件直接报错，避免产出装上打不开的包。
+    """
+    other = 'x86_64' if arch == 'arm64' else 'arm64'
+    for path in sorted(application.rglob('*')):
+        if path.is_symlink() or not path.is_file():
+            continue
+        result = subprocess.run(['lipo', '-info', str(path)],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            continue  # 非 Mach-O（资源、plist 等）
+        architectures = result.stdout
+        if arch not in architectures:
+            raise SystemExit(f'{path} 不含 {arch} 切片：{architectures.strip()}')
+        if other not in architectures:
+            continue  # 已是目标单架构
+        temporary = path.with_name(path.name + '.thin-tmp')
+        run(['lipo', str(path), '-thin', arch, '-output', temporary])
+        temporary.chmod(path.stat().st_mode)
+        temporary.replace(path)
+    print(f'已 thinning 到 {arch}：{application}', flush=True)
+
+
 def sign_macos_application(application, identity):
     flags = ['codesign', '--force', '--sign', identity or '-']
     if identity and identity != '-':
         flags += ['--options', 'runtime', '--timestamp']
-    for framework in sorted((application / 'Contents' / 'Frameworks').glob('*')):
-        run(flags + [framework])
+    # 由内向外签：thinning 后嵌套 dylib/框架的旧签名失效，
+    # 必须先重签嵌套代码再签外层 bundle，否则 Gatekeeper
+    # 验签失败。顶层 Frameworks 下的散文件也一并签。
+    def is_macho(path):
+        return subprocess.run(['lipo', '-info', str(path)],
+                              capture_output=True).returncode == 0
+
+    def is_signable_bundle(path):
+        # 只签带 Mach-O 主二进制的 bundle，纯资源 bundle
+        # 交给 codesign 会报错。
+        candidates = [path / path.stem,
+                      path / 'Contents' / 'MacOS' / path.stem]
+        candidates.extend(path.glob('Versions/*/' + path.stem))
+        return any(candidate.is_file() and not candidate.is_symlink()
+                   and is_macho(candidate) for candidate in candidates)
+
+    nested = []
+    frameworks = application / 'Contents' / 'Frameworks'
+    if frameworks.is_dir():
+        for path in frameworks.rglob('*'):
+            if path.is_symlink():
+                continue
+            if path.is_dir() and path.suffix in ('.framework', '.bundle', '.app'):
+                if is_signable_bundle(path):
+                    nested.append(path)
+            elif path.is_file() and path.suffix == '.dylib':
+                nested.append(path)
+        nested.extend(path for path in frameworks.iterdir()
+                      if not path.is_symlink() and path not in nested
+                      and (path.is_dir() or is_macho(path)))
+    for path in sorted(set(nested), key=lambda item: len(item.parts),
+                       reverse=True):
+        run(flags + [path])
     entitlements = root / 'macos' / 'Runner' / 'Release.entitlements'
     run(flags + ['--entitlements', entitlements, application])
 
@@ -145,9 +213,11 @@ def package_macos(application):
     info['CFBundleName'] = display
     info['CFBundleIdentifier'] = app.bundle_identifier
     plist_path.write_bytes(plistlib.dumps(info))
+    if options.arch != 'universal':
+        thin_macos_application(staged, options.arch)
     sign_macos_application(staged, options.identity)
-    verify_macos_application(staged)
-    target = output / f'{app.slug}-{package_version}-macos-universal.dmg'
+    verify_macos_application(staged, options.arch)
+    target = output / f'{app.slug}-{package_version}-macos-{options.arch}.dmg'
     if target.exists():
         target.unlink()
     build_macos_dmg(display, staging, staged, target)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app_build import app, prepare_bundled_modules
 from build_lvguo import build_android as build_lvguo_android
+from build_lvguo import build_macos as build_lvguo_macos
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -96,16 +97,37 @@ else:
     compiler = shutil.which('clang')
     if not compiler:
         raise SystemExit('需要安装 Xcode Command Line Tools。')
+    # macOS 核心始终双架构 universal：Flutter macos 构建链
+    # arm64 + x86_64 两切片，DMG 分架构靠打包时 lipo -thin
+    # （package_release.py --arch），不在这里砍切片。
+    # 红果 lvguo-core 按架构分别编译 Rust 静态库并合并进
+    # 对应切片（与 iOS 同一套，见 build_ios.py）。
     output = root / 'macos' / 'DuanjuCore' / 'libDuanjuCore.a'
     slices = []
-    for architecture, triple in [('arm64', 'arm64-apple-macos12.0'), ('amd64', 'x86_64-apple-macos12.0')]:
+    for architecture, triple, macos_arch in [
+            ('arm64', 'arm64-apple-macos12.0', 'arm64'),
+            ('amd64', 'x86_64-apple-macos12.0', 'x86_64')]:
         library = root / 'native' / 'build' / 'macos' / architecture / 'libDuanjuCore.a'
         library.parent.mkdir(parents=True, exist_ok=True)
+        lvguo_library = build_lvguo_macos(macos_arch)
         print('Building ' + str(library.relative_to(root)), flush=True)
+        # 编译/链接参数分开，理由同 build_ios.py：链接输入
+        # 塞进 CGO_CFLAGS 会触发 unused-command-line-argument。
+        cflags = '-target ' + triple
+        ldflags = (cflags + ' ' + str(lvguo_library) +
+                   ' -liconv -lresolv -framework Security'
+                   ' -framework SystemConfiguration -framework CoreFoundation')
         build_env = environment | {'GOOS': 'darwin', 'GOARCH': architecture, 'CC': str(compiler),
-                                   'CGO_CFLAGS': '-target ' + triple, 'CGO_LDFLAGS': '-target ' + triple}
+                                   'CGO_CFLAGS': cflags, 'CGO_LDFLAGS': ldflags}
         subprocess.run([go, 'build', '-trimpath', '-buildmode=c-archive',
+                        '-tags', 'lvguo',
                         *app.go_arguments, '-o', str(library), './bridge'],
                        cwd=root / 'native', env=build_env, check=True)
+        # c-archive 不并入外部静态库，用 libtool 合并，
+        # 否则最终 App 链接缺 lvguo 符号（iOS 实测）。
+        merged = library.with_name('libDuanjuCore-merged.a')
+        subprocess.run(['libtool', '-static', '-o', str(merged),
+                        str(library), str(lvguo_library)], check=True)
+        merged.replace(library)
         slices.append(str(library))
     subprocess.run(['lipo', '-create', *slices, '-output', str(output)], check=True)

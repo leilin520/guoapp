@@ -29,6 +29,10 @@ bool get mobilePlatform => switch (defaultTargetPlatform) {
 enum _Breakpoint { formFactor, roomy, wideSearch, playerRoomy }
 
 FormFactor _autoFormFactor(Size size) {
+  // macOS（DMG）固定平板模式 UI，导航改左侧竖排（见 AppShell）；
+  // 窗口最小 960x640，平板布局在该宽度下成立。Windows/Linux
+  // 保持原有窗口/手机模式，电视/手机/平板不变。
+  if (macOSPlatform) return FormFactor.pad;
   if (desktopPlatform) {
     return size.width >= 600 ? FormFactor.window : FormFactor.phone;
   }
