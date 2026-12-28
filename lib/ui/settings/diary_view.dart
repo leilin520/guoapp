@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../diary_service.dart';
+import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import '../widgets/status_view.dart';
@@ -113,7 +114,12 @@ class _DiaryViewState extends State<DiaryView> {
                     radius: 20,
                     smooth: false,
                     side: focusVisible(_focused)
-                        ? BorderSide(color: colors.onSurface, width: 2)
+                        ? BorderSide(
+                            color: AppScope.of(context).television
+                                ? Colors.white
+                                : colors.onSurface,
+                            width: 2,
+                          )
                         : BorderSide.none,
                     child: SelectionArea(
                       child: ListView.builder(

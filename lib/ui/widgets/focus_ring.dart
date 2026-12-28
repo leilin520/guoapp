@@ -90,23 +90,30 @@ void revealFocus(
 class FocusOutlineScrollBehavior extends MaterialScrollBehavior {
   const FocusOutlineScrollBehavior();
 
+  // 全局钳制滚动、无 overscroll 拉伸/辉光：滑到底再滑时
+  // Android 拉伸变换与 iOS 回弹会让毛玻璃/背景层重栅格化，
+  // 背景图闪现一帧。钳制后到底即停；下拉刷新由 PullRefresh
+  // 自有物理消费顶部拖动，不受影响。
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
+
   @override
   Widget buildOverscrollIndicator(
     BuildContext context,
     Widget child,
     ScrollableDetails details,
   ) {
-    final indicator = super.buildOverscrollIndicator(context, child, details);
     if (axisDirectionToAxis(details.direction) != Axis.vertical) {
-      return indicator;
+      return child;
     }
     final television =
         context.getInheritedWidgetOfExactType<AppScope>()?.television ?? false;
     if (!television &&
         FocusManager.instance.highlightMode == FocusHighlightMode.touch) {
-      return indicator;
+      return child;
     }
-    return FocusOutlineLayer(child: indicator);
+    return FocusOutlineLayer(child: child);
   }
 }
 
@@ -462,7 +469,8 @@ class _FocusOutlineState extends State<FocusOutline> {
     }
     _ensureTracking(context);
     final colors = Theme.of(context).colorScheme;
-    _color = widget.color ?? (television ? colors.onSurface : colors.primary);
+    // 电视所有选择框纯白：不看显式传入色，全站统一。
+    _color = television ? Colors.white : widget.color ?? colors.primary;
     final _Outline? outline = widget.visible
         ? (
             link: _link!,
@@ -568,7 +576,7 @@ class FocusPill extends StatelessWidget {
             decoration: ShapeDecoration(
               shape: const StadiumBorder(),
               color: focused
-                  ? colors.primary
+                  ? Colors.white
                   : colors.secondaryContainer.withValues(
                       alpha: selected ? 1 : 0,
                     ),
@@ -581,7 +589,7 @@ class FocusPill extends StatelessWidget {
                 duration: duration,
                 style: style.copyWith(
                   color: focused
-                      ? colors.onPrimary
+                      ? Colors.black
                       : selected
                       ? colors.onSecondaryContainer
                       : style.color,

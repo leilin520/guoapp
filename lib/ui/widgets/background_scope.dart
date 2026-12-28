@@ -69,7 +69,10 @@ class PageBackdrop extends StatelessWidget {
             height: screen.height,
             child: CompositedTransformFollower(
               link: pageBackgroundLink,
-              showWhenUnlinked: false,
+              // 首帧 leader 尚未挂上时也先按本页原点画图，
+              // 不等下一帧链接才出背景（前进/后退闪一下的来源之一）；
+              // 链接后与全局层对齐，全屏页两者位置一致不跳。
+              showWhenUnlinked: true,
               child: IgnorePointer(
                 child: RepaintBoundary(
                   child: Opacity(

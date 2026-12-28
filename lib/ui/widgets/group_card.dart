@@ -1,5 +1,3 @@
-import 'dart:ui' as ui show ImageFilter, TileMode;
-
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -19,8 +17,15 @@ Color glassSurface(BuildContext context, Color color, {double? alpha}) {
   return color.withValues(alpha: alpha ?? (dark ? 0.55 : 0.52));
 }
 
-/// 卡片容器：背景图开启时为毛玻璃（BackdropFilter 模糊身后背景图
-/// + 半透明表面色 + 细边框），关闭时与原 Material 卡片完全一致。
+/// 卡片容器：背景图开启时为半透明纱面 + 细边框，背景图透出；
+/// 关闭时与原 Material 卡片完全一致。
+///
+/// 不用 BackdropFilter 模糊：大面积卡片逐张 backdrop blur 在
+/// 转场（新页首帧/被盖页重露）与 overscroll 时栅格化跟不上，
+/// 原始背景图先闪现一帧、毛玻璃随后才到（手机后退、电视
+/// 前进、外观滑到底再滑都闪，根因在此）。半透明纱面同帧
+/// 绘制、无重栅格化，背景与内容一起出现。底栏/顶栏等小
+/// 面积常驻毛玻璃保留 BackdropFilter。
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
@@ -65,30 +70,17 @@ class GlassCard extends StatelessWidget {
                   )
                 : side,
           );
-    final card = Material(
-      color: glassSurface(context, color ?? colors.surfaceContainer),
+    // 无模糊时纱面略加厚（0.52→0.72）保文字可读，背景仍透出。
+    return Material(
+      color: glassSurface(
+        context,
+        color ?? colors.surfaceContainer,
+        alpha: glass ? 0.72 : null,
+      ),
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: child,
     );
-    if (!glass) return card;
-    final blurred = BackdropFilter(
-      filter: ui.ImageFilter.blur(
-        sigmaX: 18,
-        sigmaY: 18,
-        tileMode: ui.TileMode.clamp,
-      ),
-      child: card,
-    );
-    return smooth
-        ? ClipRSuperellipse(
-            borderRadius: BorderRadius.circular(radius),
-            child: blurred,
-          )
-        : ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: blurred,
-          );
   }
 }
 

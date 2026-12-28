@@ -1099,6 +1099,11 @@ class _TelevisionCategoryChip extends StatelessWidget {
 
 /// 白光蒙版：封面超出屏幕/重叠处以白色光晕渐变柔和收尾，
 /// 不生硬切断。[vertical] 时自下而上淡出，否则自右向左。
+///
+/// 主渐变之外两侧再羽化（ShaderMask dstIn 横向/纵向淡入淡出）：
+/// 只做一维渐变的矩形蒙版两侧 alpha 突变是两条直边，压在
+/// 焦点封面上更明显；两侧同为白光羽化后无直边，焦点白框
+/// 两侧也不被整片白雾盖住。
 class _WhiteGlowFade extends StatelessWidget {
   const _WhiteGlowFade({required this.vertical});
 
@@ -1106,17 +1111,31 @@ class _WhiteGlowFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: vertical ? Alignment.topCenter : Alignment.centerLeft,
-          end: vertical ? Alignment.bottomCenter : Alignment.centerRight,
-          colors: const [
-            Color(0x00FFFFFF),
-            Color(0x59FFFFFF),
-            Color(0xD9FFFFFF),
-          ],
-          stops: const [0, 0.55, 1],
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: vertical ? Alignment.centerLeft : Alignment.topCenter,
+        end: vertical ? Alignment.centerRight : Alignment.bottomCenter,
+        colors: const [
+          Color(0x00FFFFFF),
+          Color(0xFFFFFFFF),
+          Color(0xFFFFFFFF),
+          Color(0x00FFFFFF),
+        ],
+        stops: const [0, 0.18, 0.82, 1],
+      ).createShader(bounds),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: vertical ? Alignment.topCenter : Alignment.centerLeft,
+            end: vertical ? Alignment.bottomCenter : Alignment.centerRight,
+            colors: const [
+              Color(0x00FFFFFF),
+              Color(0x40FFFFFF),
+              Color(0xB3FFFFFF),
+            ],
+            stops: const [0, 0.55, 1],
+          ),
         ),
       ),
     );

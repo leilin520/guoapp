@@ -35,7 +35,7 @@ abstract final class Motion {
   }
 }
 
-/// 不透明滑动转场：新页全宽从右滑入，前页轻微视差左移。
+/// 不透明滑动转场：新页全宽从右滑入，前页静止垫底。
 ///
 /// 旧 Fade+Scale 转场中新页半透明且缩放留边，前页透过显形，
 /// 转场结束又被 opaque 路由遮蔽，闪一下消失。滑动转场里新页
@@ -52,37 +52,16 @@ Widget _slideTransition(
     curve: Motion.enter,
     reverseCurve: Motion.exit,
   );
-  final parallax = CurvedAnimation(
-    parent: secondaryAnimation,
-    curve: Motion.enter,
-    reverseCurve: Motion.exit,
-  );
+  // 不做前页视差/投影：被盖页在转场中被 secondaryAnimation
+  // 推移、结束又归位，后退时整页背景与毛玻璃随之重栅格化
+  // 闪一下。前页静止垫底，新页全宽不透明滑入覆盖，后退
+  // 滑出即露出原位前页，背景与内容同帧、无归位跳动。
   return SlideTransition(
     position: Tween(
       begin: const Offset(1, 0),
       end: Offset.zero,
     ).animate(enter),
-    child: SlideTransition(
-      // 被新页覆盖时本页左移三成视差；新页全宽不透明，
-      // 两页覆盖范围始终重叠，不露底缝。
-      position: Tween(
-        begin: Offset.zero,
-        end: const Offset(-0.3, 0),
-      ).animate(parallax),
-      child: DecoratedBox(
-        // 左缘投影区分同底色两页；静止时投影在屏外不可见。
-        decoration: const BoxDecoration(
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x2E000000),
-              blurRadius: 16,
-              offset: Offset(-4, 0),
-            ),
-          ],
-        ),
-        child: PageBackdrop(child: child),
-      ),
-    ),
+    child: PageBackdrop(child: child),
   );
 }
 

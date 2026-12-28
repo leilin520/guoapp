@@ -50,13 +50,10 @@ class ContainedSlider extends StatelessWidget {
       decreasedValue: _describe(current - step),
       onIncrease: enabled ? () => _adjust(current + step) : null,
       onDecrease: enabled ? () => _adjust(current - step) : null,
-      child: ExcludeSemantics(
-        child: Overlay.wrap(
-          clipBehavior: Clip.none,
-          alwaysSizeToContent: true,
-          child: slider,
-        ),
-      ),
+      // 不用 Overlay.wrap 包滑竿：它每次重建新建 overlay 入口，
+      // 拖动中 onPreview 触发父级重建即把滑竿手势识别器换掉，
+      // 拖动被取消、只剩点按生效（外观不透明度滑竿不能滑）。
+      child: ExcludeSemantics(child: slider),
     );
   }
 }
