@@ -421,17 +421,20 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           child: provider == null
               ? const SizedBox.expand()
               : RepaintBoundary(
-                  child: Image(
-                    image: provider,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    // 与每页 PageBackdrop 同一预混不透明绘制，
-                    // 两层叠画像素一致，转场增减层不闪。
+                  // 与每页 PageBackdrop 同一预混不透明绘制，
+                  // 两层叠画像素一致，转场增减层不闪。
+                  // Image 无 colorFilter 参数，用 ColorFiltered 包裹。
+                  child: ColorFiltered(
                     colorFilter: backgroundBlendFilter(
                       store!.backgroundOpacity,
                       colors.surface,
                     ),
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    child: Image(
+                      image: provider,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
                   ),
                 ),
         ),

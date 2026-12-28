@@ -103,22 +103,25 @@ class PageBackdrop extends StatelessWidget {
                 child: RepaintBoundary(
                   // 预混不透明绘制（见 backgroundBlendFilter）：
                   // 多层叠画像素不变，转场不闪。
-                  child: Image(
-                    image:
-                        scope!.provider ??
-                        ResizeImage(
-                          FileImage(File(path)),
-                          width: (screen.width *
-                                  MediaQuery.devicePixelRatioOf(context))
-                              .round(),
-                        ),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
+                  // Image 无 colorFilter 参数，用 ColorFiltered 包裹。
+                  child: ColorFiltered(
                     colorFilter: backgroundBlendFilter(
-                      scope.opacity,
+                      scope!.opacity,
                       Theme.of(context).colorScheme.surface,
                     ),
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    child: Image(
+                      image:
+                          scope.provider ??
+                          ResizeImage(
+                            FileImage(File(path)),
+                            width: (screen.width *
+                                    MediaQuery.devicePixelRatioOf(context))
+                                .round(),
+                          ),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
