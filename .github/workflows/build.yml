@@ -179,3 +179,103 @@ jobs:
           path: dist/ios/*
           if-no-files-found: error
           retention-days: 14
+  # DMG 分架构打包：arm64（Apple Silicon）与 x86_64（Intel）
+  # 各一个 job / artifact。两个 job 都跑在 Apple Silicon
+  # runner 上构建 universal 应用，再由 package_release.py
+  # lipo -thin 砍成单架构 DMG 并重签名——Intel 包不依赖
+  # Intel runner（macos-15-intel 虽可用到约 2027 年，但
+  # Xcode/Flutter 版本更旧且更慢），产物与原生编译的
+  # x86_64 切片一致。DMG 为 ad-hoc 签名、未公证，首次
+  # 打开需右键「打开」或 xattr -dr com.apple.quarantine。
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yingguo
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/CocoaPods
+            native/build/darwin-mpv
+          key: macos-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_macos.py', 'scripts/build_native.py', 'scripts/package_release.py') }}
+          restore-keys: macos-
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Check Xcode and CocoaPods
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          go version
+          flutter --version
+          flutter precache --macos
+      - name: Apply Yingguo icon
+        run: |
+          python -m pip install Pillow dmgbuild
+          python scripts/apply_yingguo_icon.py
+      - name: Build macOS arm64 DMG
+        run: python scripts/build_macos.py --arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/macos/*-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14
+  macos-x86_64:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yingguo
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/CocoaPods
+            native/build/darwin-mpv
+          key: macos-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_macos.py', 'scripts/build_native.py', 'scripts/package_release.py') }}
+          restore-keys: macos-
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Check Xcode and CocoaPods
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          go version
+          flutter --version
+          flutter precache --macos
+      - name: Apply Yingguo icon
+        run: |
+          python -m pip install Pillow dmgbuild
+          python scripts/apply_yingguo_icon.py
+      - name: Build macOS x86_64 DMG
+        run: python scripts/build_macos.py --arch x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64
+          path: dist/macos/*-macos-x86_64.dmg
+          if-no-files-found: error
+          retention-days: 14
