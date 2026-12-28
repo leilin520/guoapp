@@ -6,15 +6,14 @@ import '../widgets/background_scope.dart';
 // Adapted from LimbusCalc's lib/shell/page_transition.dart (GPL-3.0).
 
 abstract final class PageMotion {
-  // 页栈切换极短时长（原 220/320）：标签/分类/设置分组
-  // 进出近秒切，旧页垫底逻辑不变，背景内容同步不闪；
-  // 电视另由 PageAnimationScope 强制 none 直切。
-  static const Duration entranceDuration = Duration(milliseconds: 120);
+  // 页栈切换零时长直切：滑动入场在真机伴随背景闪一帧，
+  // 与路由转场一并取消（秒转场），背景内容同帧出现。
+  static const Duration entranceDuration = Duration.zero;
   static const Curve entranceCurve = Curves.easeOutCubic;
 
   static const double entranceDistance = 24;
 
-  static const Duration nonlinearDuration = Duration(milliseconds: 160);
+  static const Duration nonlinearDuration = Duration.zero;
   static const Curve nonlinearCurve = Curves.easeInOutCubic;
 
   static const Duration railIndicatorDuration = Duration(milliseconds: 200);

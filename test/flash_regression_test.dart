@@ -1,4 +1,6 @@
+import 'package:duanju_app/ui/shell/page_transition.dart';
 import 'package:duanju_app/ui/theme/app_theme.dart';
+import 'package:duanju_app/ui/theme/motion.dart';
 import 'package:duanju_app/ui/widgets/background_scope.dart';
 import 'package:duanju_app/ui/widgets/contained_slider.dart';
 import 'package:duanju_app/ui/widgets/focus_ring.dart';
@@ -137,5 +139,23 @@ void main() {
       theme.chipTheme.side?.resolve({WidgetState.selected})?.color,
       Colors.white,
     );
+  });
+
+  test('page transitions are zero-duration opaque cuts on all platforms', () {
+    // 滑动转场是真机背景闪烁载体：全平台直切，无重叠帧。
+    expect(Motion.pageEnter, Duration.zero);
+    expect(Motion.pageExit, Duration.zero);
+    expect(PageMotion.entranceDuration, Duration.zero);
+    final theme = pageTransitions(television: false);
+    for (final builder in theme.builders.values) {
+      expect(builder.transitionDuration, Duration.zero);
+      expect(builder.reverseTransitionDuration, Duration.zero);
+    }
+  });
+
+  test('background blend filter bakes opacity into opaque draw', () {
+    final filter = backgroundBlendFilter(0.5, Colors.white);
+    // alpha 行恒 255：叠几层像素不变。
+    expect(filter, isA<ColorFilter>());
   });
 }

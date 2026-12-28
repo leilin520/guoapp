@@ -39,6 +39,24 @@ class BackgroundImageScope extends InheritedWidget {
       provider != oldWidget.provider;
 }
 
+/// 背景图与 surface 预混成完全不透明的一次绘制。
+///
+/// 旧 modulate 半透明图叠在 surface 上，视觉虽不透，但每条
+/// 路由、全局层各画一份，转场重叠/被盖页重露时栅格层
+/// 增减会让背景亮度跳一帧（背景图闪烁）。颜色矩阵把
+/// opacity*图+(1-opacity)*surface 烘进单次绘制且 alpha
+/// 恒 255：叠几层结果都一样，转场前后像素不变。
+ColorFilter backgroundBlendFilter(double opacity, Color surface) {
+  final a = opacity.clamp(0.0, 1.0);
+  final b = 1 - a;
+  return ColorFilter.matrix([
+    a, 0, 0, 0, b * surface.r * 255,
+    0, a, 0, 0, b * surface.g * 255,
+    0, 0, a, 0, b * surface.b * 255,
+    0, 0, 0, 0, 255,
+  ]);
+}
+
 /// app.dart 全局背景图层（Navigator 之下、全屏）的锚点。
 /// 每条路由的 [PageBackdrop] 用 follower 跟随它，背景图在
 /// 每一页里都与全局层像素对齐，静止时看不出是两层。
@@ -83,8 +101,8 @@ class PageBackdrop extends StatelessWidget {
               showWhenUnlinked: true,
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  // 不用 Opacity（整屏 saveLayer，转场每帧重栅格）：
-                  // color modulate 直接把不透明度乘进图片绘制。
+                  // 预混不透明绘制（见 backgroundBlendFilter）：
+                  // 多层叠画像素不变，转场不闪。
                   child: Image(
                     image:
                         scope!.provider ??
@@ -96,8 +114,10 @@ class PageBackdrop extends StatelessWidget {
                         ),
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
-                    color: Colors.white.withValues(alpha: scope.opacity),
-                    colorBlendMode: BlendMode.modulate,
+                    colorFilter: backgroundBlendFilter(
+                      scope.opacity,
+                      Theme.of(context).colorScheme.surface,
+                    ),
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
                 ),

@@ -425,10 +425,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     image: provider,
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
-                    color: Colors.white.withValues(
-                      alpha: store!.backgroundOpacity,
+                    // 与每页 PageBackdrop 同一预混不透明绘制，
+                    // 两层叠画像素一致，转场增减层不闪。
+                    colorFilter: backgroundBlendFilter(
+                      store!.backgroundOpacity,
+                      colors.surface,
                     ),
-                    colorBlendMode: BlendMode.modulate,
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
                 ),

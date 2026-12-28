@@ -3,10 +3,11 @@ import 'package:flutter/services.dart';
 
 /// 设置滑竿（背景/顶栏/底栏不透明度等）。
 ///
-/// 不用 Material Slider：它在滚动列表里横拖与纵滑手势
-/// 竞争、加上父级 onPreview 重建，真机出现只能点按、
-/// 拖不动。改自绘轨道 + 横拖手势：按下即定位、横拖
-/// 连续跟随，拖动中父级重建不换手势识别器；遥控/键盘
+/// 不用 Material Slider，也不用 GestureDetector 横拖：
+/// 真机两轮都是只能点按、拖不动（手势竞技场里横拖
+/// 识别器始终没赢过滚动/返回手势）。改原始指针事件
+/// Listener：按下即定位、移动连续跟随、抬起提交，
+/// 不进竞技场，父级 onPreview 重建也不中断；遥控/键盘
 /// 方向键在聚焦时调值（电视），无障碍增减同样可用。
 class SliderTile extends StatefulWidget {
   const SliderTile({
@@ -41,6 +42,8 @@ class SliderTile extends StatefulWidget {
 class _SliderTileState extends State<SliderTile> {
   double? _draft;
   bool _dragging = false;
+  int? _pointer;
+  ScrollHoldController? _scrollHold;
   bool _focused = false;
 
   double get _value => (_draft ?? widget.value).clamp(widget.min, widget.max);
@@ -175,21 +178,38 @@ class _SliderTileState extends State<SliderTile> {
                     return widget.min + (widget.max - widget.min) * f;
                   }
 
-                  return GestureDetector(
+                  return Listener(
                     behavior: HitTestBehavior.opaque,
-                    onTapDown: (details) {
+                    onPointerDown: (event) {
+                      _pointer = event.pointer;
                       _dragging = true;
-                      _preview(valueAt(details.localPosition.dx));
+                      // 按住滑竿期间冻结外层滚动，斜拖不串页。
+                      _scrollHold =
+                          Scrollable.maybeOf(context)?.position.hold(() {});
+                      
+                      _preview(valueAt(event.localPosition.dx));
                     },
-                    onTapUp: (_) => _commit(),
-                    onHorizontalDragStart: (details) {
-                      _dragging = true;
-                      _preview(valueAt(details.localPosition.dx));
+                    onPointerMove: (event) {
+                      if (event.pointer == _pointer) {
+                        _preview(valueAt(event.localPosition.dx));
+                      }
                     },
-                    onHorizontalDragUpdate: (details) =>
-                        _preview(valueAt(details.localPosition.dx)),
-                    onHorizontalDragEnd: (_) => _commit(),
-                    onHorizontalDragCancel: _commit,
+                    onPointerUp: (event) {
+                      if (event.pointer == _pointer) {
+                        _pointer = null;
+                        _scrollHold?.cancel();
+                        _scrollHold = null;
+                        _commit();
+                      }
+                    },
+                    onPointerCancel: (event) {
+                      if (event.pointer == _pointer) {
+                        _pointer = null;
+                        _scrollHold?.cancel();
+                        _scrollHold = null;
+                        _commit();
+                      }
+                    },
                     child: SizedBox(
                       height: 40,
                       child: CustomPaint(
