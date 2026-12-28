@@ -855,8 +855,12 @@ class _PhoneBottomBar extends StatelessWidget {
     final dock = dockBuilder(classic ? bottomInset : 0.0);
     final content = TweenAnimationBuilder<double>(
       tween: Tween(end: visible ? 1 : 0),
+      // 底栏随进出页显隐与路由同速，不拖尾巴。
       duration: animate
-          ? Motion.of(context, visible ? Motion.long : Motion.short)
+          ? Motion.of(
+              context,
+              visible ? Motion.pageEnter : Motion.pageExit,
+            )
           : Duration.zero,
       curve: Motion.standard,
       child: dock,

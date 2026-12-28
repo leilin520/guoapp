@@ -203,6 +203,29 @@ class AppDevice {
     }
   }
 
+  /// 内置文件浏览能否直读共享存储（电视无文件管理器时用）。
+  /// 非 Android 平台恒为 true（桌面/iOS 沙盒内目录可读）。
+  static Future<bool> storageReadGranted() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      return await channel.invokeMethod<bool>('storageReadGranted') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 申请共享存储读取：Android 11+ 跳系统「所有文件访问」设置页
+  /// （返回 false，回来后用 [storageReadGranted] 复查），旧版本
+  /// 弹运行时权限框并返回结果。
+  static Future<bool> requestStorageRead() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      return await channel.invokeMethod<bool>('requestStorageRead') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> requestVideoExport() async {
     try {
       return await channel.invokeMethod<bool>('requestVideoExport') ?? false;

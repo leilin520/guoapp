@@ -39,6 +39,7 @@ class LiveChannel {
     this.lineNames = const [],
     this.logo = '',
     this.headers = const {},
+    this.tvgId = '',
   }) : searchText = '$name $group'.toLowerCase();
 
   final String name;
@@ -54,6 +55,9 @@ class LiveChannel {
   final String logo;
   final Map<String, String> headers;
 
+  /// m3u 的 tvg-id，节目单（XMLTV）按它对频道；txt 源为空。
+  final String tvgId;
+
   /// 频道搜索用的小写索引文本（频道名 + 分组名），导入时预计算。
   final String searchText;
 }
@@ -65,8 +69,11 @@ class LiveGroup {
 }
 
 class LivePlaylist {
-  LivePlaylist(this.groups, {this.truncated = false})
+  LivePlaylist(this.groups, {this.truncated = false, this.epgUrl = ''})
     : channels = [for (final group in groups) ...group.channels];
+
+  /// #EXTM3U 头里声明的节目单（XMLTV）地址；没有则为空。
+  final String epgUrl;
 
   final List<LiveGroup> groups;
 
@@ -309,12 +316,15 @@ class _PlaylistBuilder {
   var _count = 0;
   var _truncated = false;
 
+  var _epgUrl = '';
+
   LivePlaylist build() => LivePlaylist(
     [
       for (final entry in _groups.entries)
         if (entry.value.isNotEmpty) LiveGroup(entry.key, entry.value),
     ],
     truncated: _truncated,
+    epgUrl: _epgUrl,
   );
 
   bool _add(LiveChannel channel) {
@@ -425,10 +435,32 @@ class _PlaylistBuilder {
     String? pendingName;
     String? pendingGroup;
     var pendingLogo = '';
+    var pendingTvgId = '';
     var pendingHeaders = <String, String>{};
     for (final rawLine in lines) {
       final line = rawLine.trim();
       if (line.isEmpty) continue;
+      if (line.startsWith('#EXTM3U')) {
+        // 节目单地址：x-tvg-url / url-tvg / tvg-url 任一写法，
+        // 可带多个地址（空格或逗号分隔），取第一个 http(s)。
+        for (final match in _attributePattern.allMatches(line)) {
+          final key = (match.group(1) ?? match.group(3) ?? '').toLowerCase();
+          if (key != 'x-tvg-url' && key != 'url-tvg' && key != 'tvg-url') {
+            continue;
+          }
+          final value = (match.group(2) ?? match.group(4) ?? '').trim();
+          for (final candidate in value.split(RegExp(r'[\s,]+'))) {
+            final resolved = _resolve(candidate);
+            if (resolved.startsWith('http://') ||
+                resolved.startsWith('https://')) {
+              _epgUrl = resolved;
+              break;
+            }
+          }
+          if (_epgUrl.isNotEmpty) break;
+        }
+        continue;
+      }
       if (line.startsWith('#EXTINF')) {
         final attributes = <String, String>{};
         for (final match in _attributePattern.allMatches(line)) {
@@ -446,6 +478,7 @@ class _PlaylistBuilder {
             ? null
             : groupTitle;
         pendingLogo = attributes['tvg-logo'] ?? '';
+        pendingTvgId = attributes['tvg-id'] ?? '';
         // 请求头可能写在 #EXTINF 之前，不在这里清掉，地址行消费后清。
         continue;
       }
@@ -494,10 +527,12 @@ class _PlaylistBuilder {
         urls: [resolved],
         logo: pendingLogo,
         headers: {...pendingHeaders, ...pipeHeaders},
+        tvgId: pendingTvgId,
       );
       pendingName = null;
       pendingGroup = null;
       pendingLogo = '';
+      pendingTvgId = '';
       pendingHeaders = {};
       if (!_add(channel)) return;
     }

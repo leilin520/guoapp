@@ -18,6 +18,7 @@ class SearchField extends StatelessWidget {
     this.height = 44,
     this.letterKeyboard = false,
     this.matches,
+    this.capsule = false,
   });
   final String hint;
   final ValueChanged<String> onSubmitted;
@@ -28,6 +29,10 @@ class SearchField extends StatelessWidget {
   final double height;
   final bool letterKeyboard;
   final TitleMatches? matches;
+
+  /// true 时全胶囊圆角（电视主页顶行气泡）；默认不变，
+  /// 手机/平板及其它调用方不受影响。
+  final bool capsule;
 
   InputDecoration _decoration(ColorScheme colors) {
     return InputDecoration(
@@ -41,9 +46,13 @@ class SearchField extends StatelessWidget {
         size: 20,
         color: colors.onSurfaceVariant,
       ),
-      border: const SmoothInputBorder(borderSide: BorderSide.none),
+      border: SmoothInputBorder(
+        borderSide: BorderSide.none,
+        radius: capsule ? 999 : AppRadius.control,
+      ),
       focusedBorder: SmoothInputBorder(
         borderSide: BorderSide(color: colors.primary, width: 1.5),
+        radius: capsule ? 999 : AppRadius.control,
       ),
     );
   }

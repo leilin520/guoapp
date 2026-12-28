@@ -16,6 +16,7 @@ import '../../playback_session.dart';
 import '../../wide_window.dart';
 import '../app_scope.dart';
 import '../live/live_channel_drawer.dart';
+import '../live/live_playback_overlay.dart';
 import 'audio_player_page.dart';
 import 'landscape_player_page.dart';
 import 'mini_player.dart';
@@ -538,10 +539,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
     setState(() => _drawerOpen = false);
   }
 
-  void _selectLiveChannel(LiveChannel channel) {
+  void _selectLiveChannel(LiveSwitchSource source, LiveChannel channel) {
     final liveSwitch = widget.liveSwitch;
     if (liveSwitch == null) return;
-    if (liveSwitch.isCurrent(channel)) {
+    if (liveSwitch.isCurrent(source, channel)) {
       _closeDrawer();
       return;
     }
@@ -549,7 +550,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     // 先暂停旧流，避免转场期间新旧频道重叠出声。
     _forceDispose = true;
     _session.setPlaying(false);
-    liveSwitch.onSwitch(context, channel);
+    liveSwitch.onSwitch(context, source, channel);
   }
 
   @override
@@ -589,6 +590,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
               ),
             ),
           ),
+          // 直播信息层：右上网速常驻、左下频道信息/节目单进台
+          // 显示几秒；抽屉打开时让位给三栏。
+          if (liveSwitch != null && !_drawerOpen && !shown)
+            LivePlaybackOverlay(
+              liveSwitch: liveSwitch,
+              session: _session,
+              television: _television,
+            ),
           // 直播频道抽屉呼出区：仅左边缘 24px 内起滑右拖才触发，
           // 不占用播放器其余区域的手势；点按仍透传给下层控件。
           if (liveSwitch != null && !_drawerOpen && !shown)
@@ -698,7 +707,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     // Stack 层，与这里选哪种播放器无关，照常保留。
     if (widget.liveSwitch != null) {
       if (form == FormFactor.television) {
-        return TelevisionPlayerPage(handle: widget.handle);
+        return TelevisionPlayerPage(handle: widget.handle, live: true);
       }
       return LandscapePlayerPage(
         store: widget.store,

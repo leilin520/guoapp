@@ -1,10 +1,47 @@
 import 'package:duanju_app/page_animation.dart';
 import 'package:duanju_app/ui/shell/page_transition.dart';
+import 'package:duanju_app/ui/theme/motion.dart';
 import 'package:duanju_app/ui/widgets/motion/motion_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('page transitions are instant on television, near-instant else', () {
+    expect(Motion.pageEnter, const Duration(milliseconds: 120));
+    expect(Motion.pageExit, const Duration(milliseconds: 100));
+    expect(PageMotion.entranceDuration, Motion.pageEnter);
+    expect(
+      PageMotion.nonlinearDuration,
+      lessThanOrEqualTo(const Duration(milliseconds: 160)),
+    );
+    for (final builder in pageTransitions(television: true).builders.values) {
+      expect(builder.transitionDuration, Duration.zero);
+      expect(builder.reverseTransitionDuration, Duration.zero);
+    }
+    for (final builder
+        in pageTransitions(television: false).builders.values) {
+      expect(builder.transitionDuration, Motion.pageEnter);
+      expect(builder.reverseTransitionDuration, Motion.pageExit);
+    }
+  });
+
+  testWidgets('PageAnimation.none swaps pages on the first frame', (
+    tester,
+  ) async {
+    Widget stack(int index) => MaterialApp(
+      home: AnimatedPageStack(
+        index: index,
+        animation: PageAnimation.none,
+        children: const [Text('page-a'), Text('page-b')],
+      ),
+    );
+    await tester.pumpWidget(stack(0));
+    await tester.pumpWidget(stack(1));
+    await tester.pump();
+    expect(find.text('page-a'), findsNothing);
+    expect(find.text('page-b'), findsOneWidget);
+  });
+
   testWidgets('EnterOnce shows content on the first frame, no stagger fade', (
     tester,
   ) async {

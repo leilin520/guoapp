@@ -90,9 +90,69 @@ final _sections = <(String, List<_Loader>)>[
   ('纪录片', [() => _iqiyi(3, 1), () => _bili(3)]),
 ];
 
+/// 电视主页专属增补分类（手机/平板发现页不走这里、不受影响）：
+/// 电视分类行只有 8 个偏少，用同源接口的后续页/猫眼子榜补到
+/// 13 个。2026-12-28 VM 实测爱奇艺第 2 页与猫眼即将上映均
+/// 有数据；单个增补分区失败只丢该分区，不拖垮主页。
+final _televisionExtraSections = <(String, List<_Loader>)>[
+  ('即将上映', [_maoyanComing, _maoyanExpected]),
+  ('最受期待', [_maoyanExpected, _maoyanComing]),
+  ('热播电影', [() => _iqiyi(1, 2), () => _iqiyi(1, 3)]),
+  ('综艺精选', [() => _iqiyi(6, 2), () => _iqiyi(6, 3)]),
+  ('动漫精选', [() => _iqiyi(4, 2), () => _iqiyi(4, 3)]),
+];
+
+/// 电视分类行顺序：增补分类插到同类基础分类旁边，不全堆尾部。
+const televisionSectionOrder = <String>[
+  '今日剧集',
+  '热门电影',
+  '正在热映',
+  '即将上映',
+  '最受期待',
+  '热播电影',
+  '热门剧集',
+  '热门综艺',
+  '综艺精选',
+  '热门动漫',
+  '动漫精选',
+  '热门番剧',
+  '纪录片',
+];
+
+List<String> get televisionExtraSectionTitles => [
+  for (final (title, _) in _televisionExtraSections) title,
+];
+
+/// 合并基础分区与电视增补分区：同名以基础为准（不重复），
+/// 按 [televisionSectionOrder] 排，未知标题排尾部保持原序。
+List<DiscoverSection> mergeTelevisionSections(
+  List<DiscoverSection> base,
+  List<DiscoverSection> extra,
+) {
+  final byTitle = <String, DiscoverSection>{};
+  for (final section in [...base, ...extra]) {
+    byTitle.putIfAbsent(section.title, () => section);
+  }
+  final sections = byTitle.values.toList();
+  int rank(DiscoverSection section) {
+    final index = televisionSectionOrder.indexOf(section.title);
+    return index < 0 ? televisionSectionOrder.length : index;
+  }
+
+  final indexed = sections.indexed.toList()
+    ..sort((a, b) {
+      final byRank = rank(a.$2).compareTo(rank(b.$2));
+      return byRank != 0 ? byRank : a.$1.compareTo(b.$1);
+    });
+  return [for (final (_, section) in indexed) section];
+}
+
 DiscoverFeed? _cache;
 DateTime? _cacheAt;
 Future<DiscoverFeed>? _inflight;
+List<DiscoverSection>? _televisionExtraCache;
+DateTime? _televisionExtraCacheAt;
+Future<List<DiscoverSection>>? _televisionExtraInflight;
 
 /// 拉取发现页数据；[force] 时绕过 30 分钟内存缓存（刷新按钮）。
 /// 单个分区全部候选源失败只丢该分区，全部失败才抛错。
@@ -117,6 +177,69 @@ Future<DiscoverFeed> loadDiscoverFeed({bool force = false}) {
       .whenComplete(() => _inflight = null);
   _inflight = future;
   return future;
+}
+
+/// 电视主页发现数据：基础分区（与发现页共用缓存）+ 电视
+/// 专属增补分类并行拉取。增补全失败只少几个分类；基础失败
+/// 但增补有数据时仍返回增补分区，主页不整页报错。
+Future<DiscoverFeed> loadTelevisionDiscoverFeed({bool force = false}) async {
+  final results = await Future.wait<Object?>([
+    loadDiscoverFeed(force: force).then<DiscoverFeed?>(
+      (feed) => feed,
+      onError: (Object _) => null,
+    ),
+    _loadTelevisionExtra(force: force),
+  ]);
+  final base = results[0] as DiscoverFeed?;
+  final extra = results[1] as List<DiscoverSection>;
+  final sections = mergeTelevisionSections(base?.sections ?? const [], extra);
+  if (sections.isEmpty) {
+    throw const HttpException('television discover feed empty');
+  }
+  return DiscoverFeed(
+    banner: base?.banner ?? sections.first.items.take(8).toList(),
+    sections: sections,
+  );
+}
+
+Future<List<DiscoverSection>> _loadTelevisionExtra({
+  required bool force,
+}) async {
+  final cached = _televisionExtraCache;
+  final at = _televisionExtraCacheAt;
+  if (!force &&
+      cached != null &&
+      at != null &&
+      DateTime.now().difference(at) < const Duration(minutes: 30)) {
+    return cached;
+  }
+  if (!force && _televisionExtraInflight != null) {
+    return _televisionExtraInflight!;
+  }
+  final future = () async {
+    final results = await Future.wait([
+      for (final (_, loaders) in _televisionExtraSections)
+        _fetchSection(loaders),
+    ]);
+    final sections = <DiscoverSection>[];
+    for (var i = 0; i < _televisionExtraSections.length; i++) {
+      final items = results[i];
+      if (items.isNotEmpty) {
+        sections.add(
+          DiscoverSection(title: _televisionExtraSections[i].$1, items: items),
+        );
+      }
+    }
+    if (sections.isNotEmpty) {
+      _televisionExtraCache = sections;
+      _televisionExtraCacheAt = DateTime.now();
+    }
+    return sections;
+  }();
+  _televisionExtraInflight = future.whenComplete(
+    () => _televisionExtraInflight = null,
+  );
+  return _televisionExtraInflight!;
 }
 
 Future<DiscoverFeed> _fetch() async {

@@ -25,6 +25,7 @@ import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
+import '../widgets/local_file_browser.dart';
 import '../widgets/notice_bar.dart';
 
 class ModulesPage extends StatefulWidget {
@@ -256,48 +257,77 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  /// 本地添加源：可多选，一次选多个源一起添加。单个文件走原来的
-  /// 确认弹窗；多个文件逐个转换安装，失败的跳过并汇总提示。
-  Future<void> _installFile() => _run(() async {
-    final List<PlatformFile> files;
-    try {
-      files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['zip', 'js', 'py', 'json', 'txt'],
+  /// 本地添加源：可多选，一次选多个源一起添加。电视没有系统
+  /// 文件管理器，用内置文件浏览（遥控可操作）；手机/平板走
+  /// 系统选择器，设备没有文件管理器时回落内置浏览。
+  /// 单个文件走原来的确认弹窗；多个文件逐个转换安装，
+  /// 失败的跳过并汇总提示。
+  Future<void> _installFile() async {
+    final television =
+        AppScope.formFactorOf(context) == FormFactor.television;
+    if (television) {
+      final picked = await showLocalFileBrowser(
+        context,
+        title: tr('选择本地源文件'),
+        extensions: const ['zip', 'js', 'py', 'json', 'txt'],
       );
-    } on PlatformException catch (error) {
-      if (error.code == 'explorer_not_found') {
-        throw AppFailure(tr('当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」'));
-      }
-      rethrow;
+      if (picked == null || picked.isEmpty || !mounted) return;
+      await _run(() => _installPaths(picked));
+      return;
     }
-    if (files.isEmpty) return;
-    Future<String> locate(PlatformFile file, int index) async {
-      final location = file.path;
-      if (location != null) return location;
-      final size = await file.length();
-      if (size == null || size > 8 * 1024 * 1024) {
-        throw AppFailure(tr('安装包过大或无法读取'));
+    await _run(() async {
+      final List<PlatformFile> files;
+      try {
+        files = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['zip', 'js', 'py', 'json', 'txt'],
+        );
+      } on PlatformException catch (error) {
+        if (error.code != 'explorer_not_found') rethrow;
+        if (!mounted) return;
+        final picked = await showLocalFileBrowser(
+          context,
+          title: tr('选择本地源文件'),
+          extensions: const ['zip', 'js', 'py', 'json', 'txt'],
+        );
+        if (picked == null || picked.isEmpty) return;
+        await _installPaths(picked);
+        return;
       }
-      final target = path.join(
-        (await getApplicationCacheDirectory()).path,
-        'module-picked-$index${path.extension(file.name)}',
-      );
-      await File(target).writeAsBytes(await file.readAsBytes());
-      return target;
-    }
+      if (files.isEmpty) return;
+      Future<String> locate(PlatformFile file, int index) async {
+        final location = file.path;
+        if (location != null) return location;
+        final size = await file.length();
+        if (size == null || size > 8 * 1024 * 1024) {
+          throw AppFailure(tr('安装包过大或无法读取'));
+        }
+        final target = path.join(
+          (await getApplicationCacheDirectory()).path,
+          'module-picked-$index${path.extension(file.name)}',
+        );
+        await File(target).writeAsBytes(await file.readAsBytes());
+        return target;
+      }
 
-    if (files.length == 1) {
-      await _install(
-        await _repository.prepareModule(file: await locate(files.single, 0)),
-      );
+      final paths = <String>[];
+      for (final (index, file) in files.indexed) {
+        paths.add(await locate(file, index));
+      }
+      await _installPaths(paths);
+    });
+  }
+
+  Future<void> _installPaths(List<String> paths) async {
+    if (paths.length == 1) {
+      await _install(await _repository.prepareModule(file: paths.single));
       return;
     }
     final epoch = _store.profileEpoch;
     var succeeded = 0;
     final failures = <String>[];
     final notices = <String>[];
-    for (final (index, file) in files.indexed) {
+    for (final pickedPath in paths) {
       if (!_store.profile.admin ||
           _store.locked ||
           _store.profileEpoch != epoch) {
@@ -305,12 +335,14 @@ class _ModulesPageState extends State<ModulesPage>
       }
       try {
         final result = await _applyInstall(
-          await _repository.prepareModule(file: await locate(file, index)),
+          await _repository.prepareModule(file: pickedPath),
         );
         succeeded += result.installed;
         if (result.warning != null) notices.add(result.warning!);
       } catch (failure) {
-        failures.add(tr('{0}：{1}', [file.name, failure]));
+        failures.add(
+          tr('{0}：{1}', [path.basename(pickedPath), failure]),
+        );
       }
     }
     _show(
@@ -322,7 +354,7 @@ class _ModulesPageState extends State<ModulesPage>
       ].join(tr('，')),
       kind: failures.isEmpty ? NoticeKind.success : NoticeKind.info,
     );
-  });
+  }
 
   Future<void> _installAddress() async {
     final address = await showDialog<String>(
@@ -349,7 +381,15 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _installLan() async {
-    final payload = await showLanTransferDialog(context);
+    final payload = await showLanTransferDialog(
+      context,
+      config: const LanTransferConfig(
+        title: '局域网传输安装',
+        hint: '提交模块下载地址，或上传 .zip 模块包 / .js / .py / .json / .txt 源文件，提交后请在目标设备确认安装。',
+        urlPlaceholder: 'https://…/module.zip',
+      ),
+      guide: '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送下载地址或上传本地源文件。',
+    );
     if (payload == null || !mounted) return;
     await _run(() async {
       switch (payload) {
@@ -1008,7 +1048,7 @@ class _ModulesPageState extends State<ModulesPage>
           SettingsTile(
             title: tr('选择本地文件'),
             subtitle: tr(
-              '可多选，多个源一起添加；支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装',
+              '可多选，多个源一起添加；支持 .zip 模块包、.js 源、.py 源与 CMS 配置/订阅 JSON，转换后安装（电视用内置文件浏览）',
             ),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
@@ -1039,7 +1079,7 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('局域网传输安装'),
-            subtitle: tr('同一局域网下扫码发送地址或上传 .zip 安装包'),
+            subtitle: tr('同一局域网下扫码发送地址或上传 .zip / .js / .py / .json / .txt 源文件'),
             enabled: enabled,
             onTap: enabled ? _installLan : null,
           ),

@@ -92,4 +92,24 @@ void main() {
     expect(parseBiliItems({'code': 0}), isEmpty);
     expect(parseMaoyanItems({}, 'coming'), isEmpty);
   });
+
+  test('television sections merge extras in order without duplicates', () {
+    DiscoverSection section(String title) =>
+        DiscoverSection(title: title, items: const []);
+    final merged = mergeTelevisionSections(
+      [section('今日剧集'), section('热门电影'), section('纪录片')],
+      [section('即将上映'), section('热门电影'), section('综艺精选')],
+    );
+    expect(
+      merged.map((s) => s.title),
+      ['今日剧集', '热门电影', '即将上映', '综艺精选', '纪录片'],
+    );
+    // 电视增补 5 分类，基础 8 + 增补 5 = 13（手机发现页不变）。
+    expect(televisionExtraSectionTitles, hasLength(5));
+    expect(televisionSectionOrder, hasLength(13));
+    expect(
+      televisionSectionOrder.toSet(),
+      containsAll(televisionExtraSectionTitles),
+    );
+  });
 }

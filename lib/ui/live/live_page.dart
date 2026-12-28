@@ -9,18 +9,23 @@ import 'package:path/path.dart' as path;
 
 import '../../app_language.dart';
 import '../../header_preferences.dart';
+import '../../lan_module_server.dart';
 import '../../live_sources.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../theme/motion.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/frosted_header.dart';
+import '../widgets/group_card.dart';
 import '../widgets/notice_bar.dart';
 import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
+import '../modules/lan_transfer_dialog.dart';
+import '../widgets/local_file_browser.dart';
 import '../widgets/status_view.dart';
 import 'live_channel_drawer.dart';
 import 'live_player_page.dart';
@@ -59,25 +64,60 @@ PlaybackHandle _liveHandleFor(
   );
 }
 
+/// 全部订阅源的解析缓存：抽屉左栏要列多条源，进播放器时
+/// 不预解析（大列表挡入场），抽屉首次打开才懒加载，
+/// 之后切台共用同一份。
+class _LiveCatalog {
+  Future<List<LiveSwitchSource>>? future;
+}
+
+Future<List<LiveSwitchSource>> _loadLiveCatalog(
+  LocalStore store,
+  LiveSwitchSource known,
+) async {
+  final liveStore = LiveSourceStore(store.files.root, store.profile.id);
+  final sources = await liveStore.load();
+  final entries = <LiveSwitchSource>[];
+  for (final source in sources) {
+    if (source.id == known.source.id) {
+      entries.add(known);
+      continue;
+    }
+    final text = await liveStore.readText(source.id);
+    if (text == null) continue;
+    final playlist = await compute(parseLivePlaylistEntry, (text, source.url));
+    if (playlist.isEmpty) continue;
+    entries.add(LiveSwitchSource(source: source, playlist: playlist));
+  }
+  if (!entries.any((entry) => entry.source.id == known.source.id)) {
+    entries.insert(0, known);
+  }
+  return entries;
+}
+
 /// 播放页频道抽屉的切台上下文：切台时以新 handle pushReplacement
-/// 新的横屏直播播放器，并带上更新后的上下文（可连续切台）。
+/// 新的横屏直播播放器，并带上更新后的上下文（可连续切台，
+/// 可跨订阅源切台）。
 LiveChannelSwitch _liveSwitchFor(
   LocalStore store,
-  LiveSource source,
-  LivePlaylist playlist,
+  LiveSwitchSource entry,
   LiveChannel channel,
+  _LiveCatalog catalog,
 ) => LiveChannelSwitch(
-  playlist: playlist,
+  sources: [entry],
+  currentSourceId: entry.source.id,
   channel: channel,
-  onSwitch: (context, next) {
+  loadSources: () =>
+      catalog.future ??= _loadLiveCatalog(store, entry),
+  onSwitch: (context, nextEntry, next) {
     AppScope.of(context).backgroundPlayback?.stop();
     // handle 在 builder 外建好：路由重建时不能重复创建播放会话。
-    final handle = _liveHandleFor(context, store, source, next);
-    final liveSwitch = _liveSwitchFor(store, source, playlist, next);
+    final handle = _liveHandleFor(context, store, nextEntry.source, next);
+    final liveSwitch = _liveSwitchFor(store, nextEntry, next, catalog);
     unawaited(
       LiveSourceStore(store.files.root, store.profile.id).saveLastChannel(
         LiveLastChannel(
-          sourceId: source.id,
+          sourceId: nextEntry.source.id,
           group: next.group,
           name: next.name,
           url: next.urls.first,
@@ -104,7 +144,12 @@ void playLiveChannel(
   if (channel.urls.isEmpty) return;
   AppScope.of(context).backgroundPlayback?.stop();
   final handle = _liveHandleFor(context, store, source, channel);
-  final liveSwitch = _liveSwitchFor(store, source, playlist, channel);
+  final liveSwitch = _liveSwitchFor(
+    store,
+    LiveSwitchSource(source: source, playlist: playlist),
+    channel,
+    _LiveCatalog(),
+  );
   unawaited(
     LiveSourceStore(store.files.root, store.profile.id).saveLastChannel(
       LiveLastChannel(
@@ -385,15 +430,29 @@ class _LivePageState extends State<LivePage> {
   Future<void> _showAddMenu() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
+      sheetAnimationStyle: Motion.of(context, Motion.short) == Duration.zero
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: Motion.short,
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeInCubic,
+            ),
       builder: (context) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              autofocus: true,
               leading: const Icon(Icons.folder_open_rounded),
               title: Text(tr('从本地文件导入')),
-              subtitle: Text(tr('可多选 m3u / txt 直播源文件')),
+              subtitle: Text(tr('可多选 m3u / txt 直播源文件（电视用内置文件浏览）')),
               onTap: () => Navigator.pop(context, 'file'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.wifi_rounded),
+              title: Text(tr('局域网上传')),
+              subtitle: Text(tr('电视没有文件管理器时，用手机/电脑扫码上传 m3u / txt 或发送订阅地址')),
+              onTap: () => Navigator.pop(context, 'lan'),
             ),
             ListTile(
               leading: const Icon(Icons.link_rounded),
@@ -407,6 +466,7 @@ class _LivePageState extends State<LivePage> {
     );
     if (!mounted) return;
     if (choice == 'file') await _importFiles();
+    if (choice == 'lan') await _importLan();
     if (choice == 'url') await _importUrl();
   }
 
@@ -444,22 +504,78 @@ class _LivePageState extends State<LivePage> {
     return saved;
   }
 
+  /// 本地文件导入：电视没有系统文件管理器，直接用内置文件
+  /// 浏览（遥控可操作）；手机/平板走系统选择器，设备没有
+  /// 文件管理器时也回落到内置浏览，不再只报错。
   Future<void> _importFiles() async {
     if (_busy) return;
-    final List<PlatformFile> files;
-    try {
-      files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['txt', 'm3u', 'm3u8'],
+    final television =
+        AppScope.formFactorOf(context) == FormFactor.television;
+    List<({String name, String? path, Future<List<int>> Function() read})>
+    files;
+    if (television) {
+      final picked = await showLocalFileBrowser(
+        context,
+        title: tr('选择直播源文件'),
+        extensions: const ['txt', 'm3u', 'm3u8'],
       );
-    } on PlatformException catch (error) {
-      if (error.code == 'explorer_not_found') {
-        _notice(tr('当前设备没有系统文件管理器，请使用「输入订阅地址」'), kind: NoticeKind.error);
+      if (picked == null || picked.isEmpty || !mounted) return;
+      files = [
+        for (final pickedPath in picked)
+          (
+            name: path.basename(pickedPath),
+            path: pickedPath,
+            read: () => File(pickedPath).readAsBytes(),
+          ),
+      ];
+    } else {
+      final List<PlatformFile> picked;
+      try {
+        picked = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['txt', 'm3u', 'm3u8'],
+        );
+      } on PlatformException catch (error) {
+        if (error.code != 'explorer_not_found') rethrow;
+        if (!mounted) return;
+        final browsed = await showLocalFileBrowser(
+          context,
+          title: tr('选择直播源文件'),
+          extensions: const ['txt', 'm3u', 'm3u8'],
+        );
+        if (browsed == null || browsed.isEmpty || !mounted) return;
+        await _importLocalPaths(browsed);
         return;
       }
-      rethrow;
+      if (picked.isEmpty || !mounted) return;
+      files = [
+        for (final file in picked)
+          (
+            name: file.name,
+            path: file.path,
+            read: () => file.path != null
+                ? File(file.path!).readAsBytes()
+                : file.readAsBytes(),
+          ),
+      ];
     }
-    if (files.isEmpty || !mounted) return;
+    await _importLocalFiles(files);
+  }
+
+  Future<void> _importLocalPaths(List<String> paths) => _importLocalFiles([
+    for (final pickedPath in paths)
+      (
+        name: path.basename(pickedPath),
+        path: pickedPath,
+        read: () => File(pickedPath).readAsBytes(),
+      ),
+  ]);
+
+  Future<void> _importLocalFiles(
+    List<({String name, String? path, Future<List<int>> Function() read})>
+    files,
+  ) async {
+    if (_busy || files.isEmpty) return;
     setState(() => _busy = true);
     var imported = 0;
     var channels = 0;
@@ -469,9 +585,7 @@ class _LivePageState extends State<LivePage> {
     try {
       for (final file in files) {
         try {
-          final bytes = file.path != null
-              ? await File(file.path!).readAsBytes()
-              : await file.readAsBytes();
+          final bytes = await file.read();
           if (bytes.length > livePlaylistMaxBytes) {
             throw LiveSourceException(tr('直播源文件过大，未能导入'));
           }
@@ -517,6 +631,42 @@ class _LivePageState extends State<LivePage> {
     }
   }
 
+  /// 局域网上传直播源：扫码后手机/电脑上传 m3u/txt 文件，
+  /// 或发送订阅地址（与「输入订阅地址」同一条导入路径）。
+  Future<void> _importLan() async {
+    if (_busy) return;
+    final payload = await showLanTransferDialog(
+      context,
+      config: const LanTransferConfig(
+        extensions: ['txt', 'm3u', 'm3u8'],
+        maxBytes: livePlaylistMaxBytes,
+        title: '局域网上传直播源',
+        hint: '上传 m3u / txt 直播源文件，或发送订阅地址，提交后请在目标设备确认。',
+        urlPlaceholder: 'https://…/live.m3u',
+      ),
+      guide: '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可上传 m3u / txt 直播源文件或发送订阅地址。',
+    );
+    if (payload == null || !mounted) return;
+    switch (payload) {
+      case LanModuleUrl(:final url):
+        await _importUrlText(url, '');
+      case LanModuleFile(:final path, :final name):
+        try {
+          await _importLocalFiles([
+            (
+              name: name.isEmpty ? tr('直播源') : name,
+              path: path,
+              read: () => File(path).readAsBytes(),
+            ),
+          ]);
+        } finally {
+          try {
+            await File(path).delete();
+          } catch (_) {}
+        }
+    }
+  }
+
   Future<void> _importUrl() async {
     if (_busy) return;
     final input = await showDialog<({String name, String url})>(
@@ -524,16 +674,21 @@ class _LivePageState extends State<LivePage> {
       builder: (_) => const _LiveUrlDialog(),
     );
     if (input == null || input.url.isEmpty || !mounted) return;
+    await _importUrlText(input.url, input.name);
+  }
+
+  Future<void> _importUrlText(String url, String name) async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
-      final text = await fetchLivePlaylist(input.url);
-      final playlist = await compute(parseLivePlaylistEntry, (text, input.url));
+      final text = await fetchLivePlaylist(url);
+      final playlist = await compute(parseLivePlaylistEntry, (text, url));
       if (playlist.isEmpty) {
         throw LiveSourceException(tr('没有解析到频道'));
       }
       final saved = await _saveSource(
-        name: input.name.isEmpty ? _nameFromUrl(input.url) : input.name,
-        url: input.url,
+        name: name.isEmpty ? _nameFromUrl(url) : name,
+        url: url,
         text: text,
         playlist: playlist,
       );
@@ -739,6 +894,16 @@ class _LivePageState extends State<LivePage> {
                 child: TextButton(
                   onPressed: () async {
                     Navigator.pop(context);
+                    await _importLan();
+                  },
+                  child: Text(tr('局域网上传')),
+                ),
+              ),
+              FocusRing(
+                radius: 20,
+                child: TextButton(
+                  onPressed: () async {
+                    Navigator.pop(context);
                     await _importUrl();
                   },
                   child: Text(tr('输入地址')),
@@ -770,6 +935,8 @@ class _LivePageState extends State<LivePage> {
     hint: tr('搜索频道'),
     controller: _query,
     height: 40,
+    // 电视 iptv 胶囊气泡：搜索框全胶囊；手机/平板不变。
+    capsule: AppScope.of(context).television,
     letterKeyboard: _store.televisionKeyboard,
     onChanged: (value) {
       _debounce?.cancel();
@@ -784,6 +951,19 @@ class _LivePageState extends State<LivePage> {
       setState(() => _appliedQuery = value.trim().toLowerCase());
     },
   );
+
+  bool get _television => AppScope.of(context).television;
+
+  /// 电视 iptv 胶囊气泡芯片形；手机/平板保持原芯片形。
+  ShapeBorder? get _chipShape => _television
+      ? StadiumBorder(
+          side: BorderSide(
+            color: Theme.of(
+              context,
+            ).colorScheme.outlineVariant.withValues(alpha: 0.55),
+          ),
+        )
+      : null;
 
   @override
   Widget build(BuildContext context) {
@@ -974,8 +1154,9 @@ class _LivePageState extends State<LivePage> {
         return Padding(
           padding: const EdgeInsets.only(right: 8),
           child: FocusRing(
-            radius: 8,
+            radius: _television ? 999 : 8,
             child: ChoiceChip(
+              shape: _chipShape,
               key: ValueKey('live-source-${source.id}'),
               label: Text(source.name),
               showCheckmark: false,
@@ -999,8 +1180,9 @@ class _LivePageState extends State<LivePage> {
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FocusRing(
-              radius: 8,
+              radius: _television ? 999 : 8,
               child: ChoiceChip(
+                shape: _chipShape,
                 key: const ValueKey('live-group-all'),
                 label: Text(tr('全部 {0}', [playlist.channelCount])),
                 showCheckmark: false,
@@ -1015,8 +1197,9 @@ class _LivePageState extends State<LivePage> {
         return Padding(
           padding: const EdgeInsets.only(right: 8),
           child: FocusRing(
-            radius: 8,
+            radius: _television ? 999 : 8,
             child: ChoiceChip(
+              shape: _chipShape,
               // key 用原始分组名：未分组（空名）与真名为「未分组」的
               // 分组显示相同，用 label 会撞 key。
               key: ValueKey('live-group-${group.name}'),
@@ -1034,8 +1217,28 @@ class _LivePageState extends State<LivePage> {
   Widget _channelTile(BuildContext context, LiveChannel channel, double inset) {
     final colors = Theme.of(context).colorScheme;
     final group = channel.group.isEmpty ? tr('未分组') : channel.group;
-    return ListTile(
-      contentPadding: EdgeInsets.symmetric(horizontal: inset),
+    final television = _television;
+    final tile = ListTile(
+      dense: television,
+      minVerticalPadding: television ? 2 : null,
+      // 电视 iptv 胶囊气泡行；手机/平板原整行列表不变。
+      shape: television
+          ? StadiumBorder(
+              side: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: 0.55),
+              ),
+            )
+          : null,
+      tileColor: television
+          ? glassSurface(
+              context,
+              colors.surfaceContainer.withValues(alpha: 0.72),
+              alpha: 0.62,
+            )
+          : null,
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: television ? 20 : inset,
+      ),
       leading: SizedBox.square(
         dimension: 40,
         child: channel.logo.isEmpty
@@ -1077,11 +1280,26 @@ class _LivePageState extends State<LivePage> {
       color: colors.onSurfaceVariant,
       size: 36,
     );
+    final television = _television;
+    final radius = television ? 28.0 : 14.0;
     return FocusRing(
-      radius: 14,
+      radius: radius,
       child: Material(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
+        color: television
+            ? glassSurface(
+                context,
+                colors.surfaceContainer.withValues(alpha: 0.72),
+                alpha: 0.62,
+              )
+            : colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: television
+              ? BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.55),
+                )
+              : BorderSide.none,
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _play(channel),

@@ -41,7 +41,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
 
   Duration get _duration => PageAnimationScope.of(context) == PageAnimation.none
       ? Duration.zero
-      : Motion.of(context, Motion.medium);
+      : Motion.of(context, PageMotion.entranceDuration);
 
   @override
   void didUpdateWidget(covariant CategoryTabs<T> oldWidget) {

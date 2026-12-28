@@ -9,14 +9,22 @@ import '../../lan_module_server.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 
-Future<LanModulePayload?> showLanTransferDialog(BuildContext context) =>
-    showDialog<LanModulePayload>(
-      context: context,
-      builder: (_) => const _LanTransferDialog(),
-    );
+/// 局域网接收弹窗：模块安装与直播源导入共用，[config] 决定
+/// 允许的文件类型与文案；收到文件/地址后以 payload 关闭。
+Future<LanModulePayload?> showLanTransferDialog(
+  BuildContext context, {
+  LanTransferConfig config = const LanTransferConfig(),
+  String guide = '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送下载地址或上传本地文件。',
+}) => showDialog<LanModulePayload>(
+  context: context,
+  builder: (_) => _LanTransferDialog(config: config, guide: guide),
+);
 
 class _LanTransferDialog extends StatefulWidget {
-  const _LanTransferDialog();
+  const _LanTransferDialog({required this.config, required this.guide});
+
+  final LanTransferConfig config;
+  final String guide;
 
   @override
   State<_LanTransferDialog> createState() => _LanTransferDialogState();
@@ -36,7 +44,10 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
   Future<void> _start() async {
     try {
       final cache = await getApplicationCacheDirectory();
-      final server = await LanModuleServer.start(cacheDirectory: cache);
+      final server = await LanModuleServer.start(
+        cacheDirectory: cache,
+        config: widget.config,
+      );
       if (!mounted) {
         await server.close();
         return;
@@ -100,7 +111,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送模块下载地址或上传本地 .zip 安装包。')),
+          Text(tr(widget.guide)),
           SelectableText(
             currentUrl,
             style: theme.textTheme.bodyMedium?.copyWith(
@@ -138,7 +149,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
     }
 
     return AlertDialog(
-      title: Text(tr('局域网传输安装')),
+      title: Text(tr(widget.config.title)),
       content: body,
       actions: [
         if (urls.length > 1)

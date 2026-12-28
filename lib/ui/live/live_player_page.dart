@@ -10,8 +10,9 @@ import '../player/playback_page.dart';
 import 'live_channel_drawer.dart';
 
 /// 横屏直播播放器：底栏点直播 / iptv 页点频道都进这里，
-/// 全屏横屏播放，左边缘右滑三栏选台抽屉由 PlaybackPage
-/// 的 liveSwitch 机制提供（分类/频道/节目单）。
+/// 全屏横屏播放，确认键/左边缘右滑三栏选台抽屉由 PlaybackPage
+/// 的 liveSwitch 机制提供（订阅源/分类/频道），左下频道
+/// 信息节目单与右上网速由直播信息层提供。
 ///
 /// 入场强制横屏：进页先锁横屏；宽视频横屏页挂载时会把方向
 /// 重置为跟随传感器，竖握手机可能被转回竖屏，所以入场后

@@ -21,6 +21,7 @@ import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
@@ -153,6 +154,47 @@ class ExplorePageState extends State<ExplorePage> {
     final english = _tabTranslation(tab);
     return english == null ? name : '$name · $english';
   }
+
+  /// 电视换源按钮：胶囊形与分类同高（44），遥控焦点环，
+  /// 点开全部站源面板（与手机点源名同一 pickSource）。
+  Widget _televisionSourceButton(SourceSite source) => Builder(
+    builder: (context) {
+      final colors = Theme.of(context).colorScheme;
+      return FocusRing(
+        radius: 22,
+        scale: 1.05,
+        child: Tooltip(
+          message: tr('切换站源'),
+          child: TextButton.icon(
+            key: const ValueKey('tv-source-switch'),
+            onPressed: () => pickSource(context, widget.store),
+            icon: const Icon(Icons.swap_horiz_rounded, size: 19),
+            label: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: Text(
+                tr('换源 · {0}', [source.name]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              foregroundColor: colors.onSurface,
+              backgroundColor: colors.surfaceContainer.withValues(alpha: 0.6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 
   Future<void> _pickCategory(BuildContext anchor) async {
     final explore = _explore!;
@@ -307,11 +349,13 @@ class ExplorePageState extends State<ExplorePage> {
         FormFactor.pad || FormFactor.window => 32.0,
         FormFactor.television => televisionInset,
       };
-      final tabs = ListenableBuilder(
+      final categoryTabs = ListenableBuilder(
         listenable: _translationListenable,
         builder: (context, _) => Padding(
+          // 电视分类行左端让给换源按钮（见下 tabs 行），
+          // 分类整体右移，不再贴左上角；其余形态左距由
+          // CategoryTabs.startInset 给。
           padding: EdgeInsets.only(
-            left: television ? inset : 0,
             right: form == FormFactor.phone || desktop ? 0 : inset,
           ),
           child: CategoryTabs<String>(
@@ -328,6 +372,20 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         ),
       );
+      // 电视点播顶行：换源按钮在左上角、与分类同行，分类
+      // 右移占余宽。原电视不渲染 SourceBar，换源入口消失；
+      // 空列表与有内容两种状态共用这一行（tabs 两处互斥）。
+      final tabs = television
+          ? Row(
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(left: inset, right: 12),
+                  child: _televisionSourceButton(source),
+                ),
+                Expanded(child: categoryTabs),
+              ],
+            )
+          : categoryTabs;
       final sourceBar = ListenableBuilder(
         listenable: widget.store,
         builder: (context, _) => SourceBar(

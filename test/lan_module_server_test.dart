@@ -10,10 +10,14 @@ Future<({int status, String body})> _send(
   Uri uri, {
   String? contentType,
   List<int>? bytes,
+  String? fileName,
 }) async {
   final request = await client.openUrl(method, uri);
   if (contentType != null) {
     request.headers.set(HttpHeaders.contentTypeHeader, contentType);
+  }
+  if (fileName != null) {
+    request.headers.set('x-file-name', Uri.encodeComponent(fileName));
   }
   if (bytes != null) {
     request.add(bytes);
@@ -58,7 +62,7 @@ void main() {
 
     final page = await _send(client, 'GET', base);
     expect(page.status, HttpStatus.ok);
-    expect(page.body, contains('局域网安装模块'));
+    expect(page.body, contains('局域网传输安装'));
 
     final badUrl = await _send(
       client,
@@ -112,6 +116,7 @@ void main() {
       base.resolve('upload'),
       contentType: 'application/octet-stream',
       bytes: utf8.encode('not-a-zip'),
+      fileName: 'module.zip',
     );
     expect(invalid.status, HttpStatus.badRequest);
 
@@ -122,12 +127,76 @@ void main() {
       base.resolve('upload'),
       contentType: 'application/octet-stream',
       bytes: zipBytes,
+      fileName: 'module.zip',
     );
     expect(uploaded.status, HttpStatus.ok);
     final payload = await server.received;
     expect(payload, isA<LanModuleFile>());
-    final saved = File((payload as LanModuleFile).path);
+    expect((payload as LanModuleFile).name, 'module.zip');
+    final saved = File(payload.path);
     expect(await saved.exists(), isTrue);
     expect(await saved.readAsBytes(), zipBytes);
+  });
+
+  test('accepts live playlist uploads and rejects other extensions',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('lan_live_test_');
+    final server = await LanModuleServer.start(
+      cacheDirectory: temp,
+      resolveAddresses: () async => ['127.0.0.1'],
+      bindAddress: InternetAddress.loopbackIPv4,
+      config: const LanTransferConfig(
+        extensions: ['txt', 'm3u', 'm3u8'],
+        maxBytes: 1024 * 1024,
+        title: '局域网上传直播源',
+      ),
+    );
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close();
+      if (await temp.exists()) await temp.delete(recursive: true);
+    });
+
+    final base = Uri.parse(server.urls.single);
+    final page = await _send(client, 'GET', base);
+    expect(page.body, contains('局域网上传直播源'));
+    expect(page.body, contains('accept=".txt,.m3u,.m3u8"'));
+
+    final rejected = await _send(
+      client,
+      'POST',
+      base.resolve('upload'),
+      contentType: 'application/octet-stream',
+      bytes: utf8.encode('MZ'),
+      fileName: 'evil.exe',
+    );
+    expect(rejected.status, HttpStatus.badRequest);
+
+    final playlist = '#EXTM3U\n#EXTINF:-1,CCTV-1\nhttps://example.com/1.m3u8\n';
+    final uploaded = await _send(
+      client,
+      'POST',
+      base.resolve('upload'),
+      contentType: 'application/octet-stream',
+      bytes: utf8.encode(playlist),
+      fileName: '我的直播.m3u',
+    );
+    expect(uploaded.status, HttpStatus.ok);
+    final payload = await server.received;
+    expect(payload, isA<LanModuleFile>());
+    final file = payload as LanModuleFile;
+    expect(file.name, '我的直播.m3u');
+    expect(file.path, endsWith('.m3u'));
+    expect(await File(file.path).readAsString(), playlist);
+  });
+
+  test('sanitizeLanFileName strips paths and rejects extensionless names',
+      () {
+    expect(sanitizeLanFileName('../../etc/live.m3u'), 'live.m3u');
+    expect(sanitizeLanFileName(r'C:\\Users\\a\\source.js'), 'source.js');
+    expect(sanitizeLanFileName('no-extension'), '');
+    expect(sanitizeLanFileName('.hidden.m3u'), '');
+    expect(sanitizeLanFileName('a<b>.txt'), 'a_b_.txt');
   });
 }

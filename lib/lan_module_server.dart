@@ -18,11 +18,42 @@ final class LanModuleUrl extends LanModulePayload {
 }
 
 final class LanModuleFile extends LanModulePayload {
-  const LanModuleFile(this.path);
+  const LanModuleFile(this.path, {this.name = ''});
   final String path;
+
+  /// 上传时的原始文件名（带扩展名），导入时按它命名/分发。
+  final String name;
 }
 
-const _maxUploadBytes = 8 * 1024 * 1024;
+/// 局域网接收的用途配置：模块安装（默认）与直播源导入共用
+/// 同一套服务，只差允许的扩展名、大小上限与页面文案。
+class LanTransferConfig {
+  const LanTransferConfig({
+    this.extensions = const ['zip', 'js', 'py', 'json', 'txt'],
+    this.maxBytes = 8 * 1024 * 1024,
+    this.title = '局域网传输安装',
+    this.hint = '提交下载地址或本地文件，提交后请在目标设备确认。',
+    this.urlPlaceholder = 'https://…',
+    this.fileHint = '',
+  });
+
+  /// 允许上传的扩展名（小写、不带点）。
+  final List<String> extensions;
+  final int maxBytes;
+  final String title;
+  final String hint;
+  final String urlPlaceholder;
+
+  /// 上传卡片下的补充说明（可空）。
+  final String fileHint;
+
+  String get accept =>
+      [for (final extension in extensions) '.$extension'].join(',');
+
+  String get extensionLabel =>
+      [for (final extension in extensions) '.$extension'].join(' / ');
+}
+
 const _maxUrlLength = 2048;
 
 bool isPrivateIpv4(String address) {
@@ -63,7 +94,13 @@ Future<List<String>> localLanAddresses() async {
 }
 
 class LanModuleServer {
-  LanModuleServer._(this._server, this.token, this.addresses, this._directory) {
+  LanModuleServer._(
+    this._server,
+    this.token,
+    this.addresses,
+    this._directory,
+    this.config,
+  ) {
     _server.listen(_handle, onError: (_, _) {});
   }
 
@@ -71,6 +108,7 @@ class LanModuleServer {
   final String token;
   final List<String> addresses;
   final Directory _directory;
+  final LanTransferConfig config;
   final _received = Completer<LanModulePayload>();
   var _closed = false;
 
@@ -86,6 +124,7 @@ class LanModuleServer {
     required Directory cacheDirectory,
     Future<List<String>> Function()? resolveAddresses,
     InternetAddress? bindAddress,
+    LanTransferConfig config = const LanTransferConfig(),
   }) async {
     final addresses = await (resolveAddresses ?? localLanAddresses)();
     final server = await HttpServer.bind(
@@ -93,7 +132,7 @@ class LanModuleServer {
       0,
     );
     final token = _randomToken();
-    return LanModuleServer._(server, token, addresses, cacheDirectory);
+    return LanModuleServer._(server, token, addresses, cacheDirectory, config);
   }
 
   static String _randomToken() {
@@ -124,7 +163,7 @@ class LanModuleServer {
         await _respond(
           request,
           HttpStatus.ok,
-          _pageHtml(token),
+          _pageHtml(token, config),
           contentType: ContentType.html,
         );
         return;
@@ -147,7 +186,7 @@ class LanModuleServer {
 
   Future<void> _handleUrl(HttpRequest request) async {
     if (_received.isCompleted) {
-      await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
+      await _respond(request, HttpStatus.conflict, tr('已收到文件，请在目标设备确认'));
       return;
     }
     final bytes = await _readLimited(request, _maxUrlLength * 4);
@@ -183,45 +222,66 @@ class LanModuleServer {
     if (!_received.isCompleted) {
       _received.complete(LanModuleUrl(trimmed));
     }
-    await _respond(request, HttpStatus.ok, tr('已发送下载地址，请在设备屏幕上确认安装'));
+    await _respond(request, HttpStatus.ok, tr('已发送下载地址，请在设备屏幕上确认'));
   }
 
   Future<void> _handleUpload(HttpRequest request) async {
     if (_received.isCompleted) {
-      await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
+      await _respond(request, HttpStatus.conflict, tr('已收到文件，请在目标设备确认'));
       return;
     }
     final declared = request.contentLength;
-    if (declared > _maxUploadBytes) {
+    if (declared > config.maxBytes) {
       await _respond(
         request,
         HttpStatus.requestEntityTooLarge,
-        tr('文件超过 8 MB'),
+        tr('文件超过 {0} MB', [config.maxBytes ~/ (1024 * 1024)]),
       );
       return;
     }
-    final bytes = await _readLimited(request, _maxUploadBytes);
+    // 原始文件名走 X-File-Name 头（encodeURIComponent 编码），
+    // 扩展名决定能不能收、落盘后按什么类型导入。
+    var rawName = request.headers.value('x-file-name') ?? '';
+    try {
+      rawName = Uri.decodeComponent(rawName);
+    } catch (_) {}
+    final name = sanitizeLanFileName(rawName);
+    final extension = path.extension(name).replaceFirst('.', '').toLowerCase();
+    if (name.isEmpty || !config.extensions.contains(extension)) {
+      await _respond(
+        request,
+        HttpStatus.badRequest,
+        tr('只支持 {0} 文件', [config.extensionLabel]),
+      );
+      return;
+    }
+    final bytes = await _readLimited(request, config.maxBytes);
     if (bytes == null) {
       await _respond(
         request,
         HttpStatus.requestEntityTooLarge,
-        tr('文件超过 8 MB'),
+        tr('文件超过 {0} MB', [config.maxBytes ~/ (1024 * 1024)]),
       );
       return;
     }
-    if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B) {
+    if (bytes.isEmpty) {
+      await _respond(request, HttpStatus.badRequest, tr('文件是空的'));
+      return;
+    }
+    if (extension == 'zip' &&
+        (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B)) {
       await _respond(request, HttpStatus.badRequest, tr('请选择有效的 .zip 模块安装包'));
       return;
     }
     if (!await _directory.exists()) {
       await _directory.create(recursive: true);
     }
-    final file = File(path.join(_directory.path, 'module-lan-$token.zip'));
+    final file = File(path.join(_directory.path, 'lan-$token-$name'));
     await file.writeAsBytes(bytes, flush: true);
     if (!_received.isCompleted) {
-      _received.complete(LanModuleFile(file.path));
+      _received.complete(LanModuleFile(file.path, name: name));
     }
-    await _respond(request, HttpStatus.ok, tr('已上传安装包，请在设备屏幕上确认安装'));
+    await _respond(request, HttpStatus.ok, tr('已上传文件，请在设备屏幕上确认'));
   }
 
   Future<List<int>?> _readLimited(HttpRequest request, int limit) async {
@@ -248,13 +308,28 @@ class LanModuleServer {
   }
 }
 
-String _pageHtml(String token) =>
+/// 上传文件名清洗：只留最后一段、去掉路径分隔与控制字符，
+/// 防止借文件名写到缓存目录外；无扩展名时返回空串。
+String sanitizeLanFileName(String raw) {
+  var name = raw.trim().replaceAll('\\', '/');
+  name = name.split('/').last.trim();
+  name = name.replaceAll(RegExp(r'[\x00-\x1F<>:"|?*]'), '_');
+  if (name.length > 120) {
+    final extension = path.extension(name);
+    name =
+        name.substring(0, 120 - extension.length) + extension;
+  }
+  if (name.startsWith('.') || !name.contains('.')) return '';
+  return name;
+}
+
+String _pageHtml(String token, LanTransferConfig config) =>
     '''<!doctype html>
 <html lang="${englishActive ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${tr('局域网安装模块')}</title>
+<title>${tr(config.title)}</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:24px 16px;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f7;color:#1d1d1f}
@@ -272,17 +347,18 @@ button:disabled{opacity:.5;cursor:default}
 </head>
 <body>
 <main>
-<h1>${tr('局域网安装模块')}</h1>
-<p class="hint">${tr('提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。')}</p>
+<h1>${tr(config.title)}</h1>
+<p class="hint">${tr(config.hint)}</p>
 <section class="card">
 <h2>${tr('发送下载地址')}</h2>
-<input id="url" type="url" placeholder="https://…/module.zip" autocomplete="off">
+<input id="url" type="url" placeholder="${config.urlPlaceholder}" autocomplete="off">
 <button id="sendUrl" type="button">${tr('发送地址')}</button>
 </section>
 <section class="card">
-<h2>${tr('上传本地安装包')}</h2>
-<input id="file" type="file" accept=".zip,application/zip">
-<button id="sendFile" type="button">${tr('上传 .zip 文件')}</button>
+<h2>${tr('上传本地文件')}</h2>
+<input id="file" type="file" accept="${config.accept}">
+<p class="hint">${tr('支持 {0}，最大 {1} MB', [config.extensionLabel, config.maxBytes ~/ (1024 * 1024)])}${config.fileHint.isEmpty ? '' : ' · ${tr(config.fileHint)}'}</p>
+<button id="sendFile" type="button">${tr('上传文件')}</button>
 </section>
 <div id="msg" role="status"></div>
 </main>
@@ -316,12 +392,12 @@ urlBtn.onclick = async () => {
 };
 fileBtn.onclick = async () => {
   const file = document.getElementById('file').files[0];
-  if (!file) return setMsg(${jsonEncode(tr('请先选择 .zip 文件'))}, true);
-  if (file.size > 8 * 1024 * 1024) return setMsg(${jsonEncode(tr('文件超过 8 MB'))}, true);
+  if (!file) return setMsg(${jsonEncode(tr('请先选择文件'))}, true);
+  if (file.size > ${config.maxBytes}) return setMsg(${jsonEncode(tr('文件超过 {0} MB', [config.maxBytes ~/ (1024 * 1024)]))}, true);
   lock(true);
   setMsg(${jsonEncode(tr('正在上传…'))}, false);
   try {
-    const res = await fetch(base + 'upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    const res = await fetch(base + 'upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
     const text = await res.text();
     setMsg(text, !res.ok);
     if (!res.ok) lock(false);

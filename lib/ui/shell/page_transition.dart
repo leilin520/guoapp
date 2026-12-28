@@ -6,15 +6,18 @@ import '../widgets/background_scope.dart';
 // Adapted from LimbusCalc's lib/shell/page_transition.dart (GPL-3.0).
 
 abstract final class PageMotion {
-  static const Duration entranceDuration = Duration(milliseconds: 220);
+  // 页栈切换极短时长（原 220/320）：标签/分类/设置分组
+  // 进出近秒切，旧页垫底逻辑不变，背景内容同步不闪；
+  // 电视另由 PageAnimationScope 强制 none 直切。
+  static const Duration entranceDuration = Duration(milliseconds: 120);
   static const Curve entranceCurve = Curves.easeOutCubic;
 
   static const double entranceDistance = 24;
 
-  static const Duration nonlinearDuration = Duration(milliseconds: 320);
+  static const Duration nonlinearDuration = Duration(milliseconds: 160);
   static const Curve nonlinearCurve = Curves.easeInOutCubic;
 
-  static const Duration railIndicatorDuration = Duration(milliseconds: 380);
+  static const Duration railIndicatorDuration = Duration(milliseconds: 200);
   static const Curve railIndicatorCurve = Curves.easeInOutCubic;
 
   static Duration durationFor(PageAnimation mode) =>
@@ -144,7 +147,7 @@ class _AnimatedPageStackState extends State<AnimatedPageStack>
         _leaving = oldWidget.index;
         _controller.duration = widget.keepAlive
             ? PageMotion.entranceDuration
-            : const Duration(milliseconds: 200);
+            : const Duration(milliseconds: 100);
       case PageAnimation.nonlinear:
         _leaving = null;
         _retargetSlide(oldWidget.index, next);

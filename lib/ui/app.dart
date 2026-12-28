@@ -496,7 +496,6 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final seed =
         systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    final paletteChanged = _themeKey?.$1 != seed;
     if ((seed, television, pureBlack) != _themeKey) {
       _themeKey = (seed, television, pureBlack);
       _themes = (
@@ -571,7 +570,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                         context,
                         store,
                         PageAnimationScope(
-                        animation: Motion.reduced(context)
+                        // 电视强制关闭页动画直切（原只靠各页自查，
+                        // 分类下划线/面板等仍按用户档位拖时长）。
+                        animation: Motion.reduced(context) || television
                             ? PageAnimation.none
                             : store?.pageAnimation ?? PageAnimation.defaultMode,
                           child: FocusOutlineMotion(
@@ -592,8 +593,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      themeAnimationDuration: paletteChanged ? Duration.zero : Motion.long,
-      themeAnimationCurve: Motion.standard,
+      // 主题色/明暗切换同帧生效，不交叉淡化拖出残影。
+      themeAnimationDuration: Duration.zero,
       home: switch (store) {
         null => _BootScreen(
           error: widget.bootstrapError,

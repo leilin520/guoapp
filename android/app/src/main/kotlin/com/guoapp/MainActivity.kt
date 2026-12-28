@@ -629,6 +629,40 @@ class MainActivity : FlutterActivity() {
                                 DocumentsContract.deleteDocument(contentResolver, Uri.parse(uri))
                             }.getOrDefault(false))
                         }
+                        "storageReadGranted" -> {
+                            result.success(storageReadGranted())
+                        }
+                        "requestStorageRead" -> {
+                            when {
+                                storageReadGranted() -> result.success(true)
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                                    // Android 11+ 直读共享存储要「所有文件访问」，
+                                    // 跳系统设置页授权，回来后 Dart 侧复查。
+                                    val opened = runCatching {
+                                        startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:$packageName")
+                                            )
+                                        )
+                                    }.isSuccess || runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                        )
+                                    }.isSuccess
+                                    result.success(opened && storageReadGranted())
+                                }
+                                permissionResult != null ->
+                                    result.error("permission_pending", "正在申请存储权限", null)
+                                else -> {
+                                    permissionResult = result
+                                    requestPermissions(
+                                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                                        STORAGE_PERMISSION_REQUEST
+                                    )
+                                }
+                            }
+                        }
                         "requestVideoExport" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
                                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
@@ -696,6 +730,16 @@ class MainActivity : FlutterActivity() {
                 PackageManager.DONT_KILL_APP,
             )
         }
+    }
+
+    /** 内置文件浏览直读共享存储的授权状态（见 requestStorageRead）。 */
+    private fun storageReadGranted(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+            Environment.isExternalStorageManager()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        else -> true
     }
 
     private fun exportVideo(source: File, folder: String, name: String) {

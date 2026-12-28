@@ -219,4 +219,43 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
     },
   );
+  testWidgets(
+    'television explore shows source switch left of categories, same row',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repository = _ExploreTestRepository();
+      final store = await openStore();
+      await store.setExploreBanner(false);
+
+      await tester.pumpWidget(
+        _buildExploreApp(
+          repository: repository,
+          store: store,
+          formFactor: FormFactor.television,
+        ),
+      );
+      await tester.pump();
+
+      final button = find.byKey(const ValueKey('tv-source-switch'));
+      expect(button, findsOneWidget);
+      expect(find.textContaining('换源 · '), findsOneWidget);
+      final buttonRect = tester.getRect(button);
+      final categoryRect = tester.getRect(find.text('真人剧'));
+      // 换源在左上角、分类右移，且两者同行。
+      expect(buttonRect.left, greaterThanOrEqualTo(58));
+      expect(categoryRect.left, greaterThan(buttonRect.right));
+      expect(
+        (categoryRect.center.dy - buttonRect.center.dy).abs(),
+        lessThan(4),
+      );
+
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump();
+      // 标题与筛选胶囊同名，至少一处即面板已打开。
+      expect(find.text('全部站源'), findsWidgets);
+    },
+  );
 }

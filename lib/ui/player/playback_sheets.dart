@@ -47,6 +47,13 @@ Future<void> showPlayerSheet(
   final height = MediaQuery.sizeOf(context).height * .6;
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: Motion.of(context, Motion.short) == Duration.zero
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Motion.short,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          ),
     isScrollControlled: true,
     barrierColor: barrierColor,
     backgroundColor: theme.colorScheme.surfaceContainerLow,
@@ -307,7 +314,7 @@ Future<void> showDanmakuSettingsDrawer(
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: const Color(0x4D000000),
-    transitionDuration: Motion.of(context, Motion.long),
+    transitionDuration: Motion.of(context, Motion.pageEnter),
     pageBuilder: (context, _, _) {
       final padding = MediaQuery.viewPaddingOf(context);
       return Align(

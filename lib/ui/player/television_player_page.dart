@@ -40,8 +40,12 @@ final _confirms = {
 };
 
 class TelevisionPlayerPage extends StatefulWidget {
-  const TelevisionPlayerPage({super.key, required this.handle});
+  const TelevisionPlayerPage({super.key, required this.handle, this.live = false});
   final PlaybackHandle handle;
+
+  /// 直播模式：网速/时钟由直播信息层常驻显示（右上），
+  /// 控制栏里不再重复一份。
+  final bool live;
 
   @override
   State<TelevisionPlayerPage> createState() => _TelevisionPlayerPageState();
@@ -748,7 +752,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   ),
                 ),
               ),
-              if (_visible &&
+              if (!widget.live &&
+                  _visible &&
                   (preferences.showNetworkSpeed || preferences.showClock)) ...[
                 Row(
                   spacing: 16,

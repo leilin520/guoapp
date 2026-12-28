@@ -20,7 +20,7 @@ import 'appearance_settings.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
 
-/// 打开设置页，默认落在外观分组（电视主页主题按钮同走这里）。
+/// 打开设置页，默认落在外观分组。
 Future<void> openSettings(
   BuildContext context,
   LocalStore store, {
@@ -30,6 +30,15 @@ Future<void> openSettings(
     builder: (_) => SettingsPage(store: store, initialGroup: initialGroup),
   ),
 );
+
+/// 电视主页主题按钮直达外观界面：整页只有外观内容，
+/// 无左侧设置分组栏，返回直接回电视主页。
+Future<void> openAppearanceSettings(BuildContext context, LocalStore store) =>
+    Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsPage(store: store, appearanceOnly: true),
+      ),
+    );
 
 typedef _Subpage = ({String title, WidgetBuilder body});
 
@@ -110,9 +119,14 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.store,
     this.initialGroup = SettingsGroup.appearance,
+    this.appearanceOnly = false,
   });
   final LocalStore store;
   final SettingsGroup initialGroup;
+
+  /// true 时只显示外观分组、无左侧设置栏（电视主题按钮直达）；
+  /// 默认 false，手机/平板/桌面设置页完全不变。
+  final bool appearanceOnly;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -129,7 +143,9 @@ class _SettingsPageState extends State<SettingsPage> {
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
-  late var _group = widget.initialGroup;
+  late var _group = widget.appearanceOnly
+      ? SettingsGroup.appearance
+      : widget.initialGroup;
   _Subpage? _subpage;
   FocusNode? _opener;
 
@@ -138,6 +154,15 @@ class _SettingsPageState extends State<SettingsPage> {
   final _headerCollapsed = ValueNotifier<bool>(false);
   var _savedHeaderCollapsed = false;
   var _detailFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.appearanceOnly) {
+      // 无左侧栏可 autofocus，进页焦点直接落外观内容首项。
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -273,13 +298,43 @@ class _SettingsPageState extends State<SettingsPage> {
     if (focus != null && focus.focusInDirection(TraversalDirection.left)) {
       return KeyEventResult.handled;
     }
+    // 外观直达无左侧栏：左到边就停在原地，不跳不存在的分组。
+    if (widget.appearanceOnly) return KeyEventResult.handled;
     revealFocus(_groupFocus[_group.index]);
     return KeyEventResult.handled;
   }
 
   @override
-  Widget build(BuildContext context) =>
-      settingsSplit(context) ? _split(context) : _phone(context);
+  Widget build(BuildContext context) => widget.appearanceOnly
+      ? _appearanceOnly(context)
+      : settingsSplit(context)
+      ? _split(context)
+      : _phone(context);
+
+  /// 外观直达：整页外观详情（二级子页仍在页内打开、返回先关
+  /// 子页），没有左侧设置分组栏。
+  Widget _appearanceOnly(BuildContext context) {
+    final television = AppScope.of(context).television;
+    return PopScope(
+      canPop: _subpage == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _subpage != null) _closeSubpage();
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (_, event) => _onDetailKey(event),
+            child: FocusScope(
+              node: _detailScope,
+              child: _detail(television, fullWidth: true),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _phone(BuildContext context) {
     final scope = AppScope.of(context);
@@ -514,17 +569,19 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
   ];
 
-  Widget _detail(bool television) {
+  Widget _detail(bool television, {bool fullWidth = false}) {
     final subpage = _subpage;
     final top = television ? 27.0 : 20.0;
     final right = television ? televisionInset : 24.0;
+    // 外观直达无左栏：左右同为电视边距，内容整宽展开。
+    final left = fullWidth && television ? televisionInset : 24.0;
     // 非当前分组/被二级页盖住的分组仍会发滚动指标通知，
     // 不能让它驱动标题行收缩，只有当前可见内容的滚动算数。
     Widget content(SettingsGroup group) =>
         NotificationListener<ScrollNotification>(
           onNotification: (_) => group != _group || subpage != null,
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
+            padding: EdgeInsets.fromLTRB(left, 8, right, television ? 27 : 32),
             child: _section(group),
           ),
         );
@@ -555,9 +612,12 @@ class _SettingsPageState extends State<SettingsPage> {
               keepAlive: false,
               fullWidthSlide:
                   AppScope.formFactorOf(context) == FormFactor.window,
-              index: _group.index,
+              index: fullWidth ? 0 : _group.index,
               children: [
-                for (final group in SettingsGroup.values)
+                for (final group
+                    in fullWidth
+                        ? const [SettingsGroup.appearance]
+                        : SettingsGroup.values)
                   Builder(
                     builder: (_) => Column(
                       key: ValueKey(group),
@@ -567,6 +627,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           title: group.label,
                           top: top,
                           right: right,
+                          left: left,
                           collapsed: television ? null : _headerCollapsed,
                         ),
                         Expanded(child: content(group)),
@@ -586,12 +647,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: subpage.title,
                 top: top,
                 right: right,
+                left: left,
                 onBack: television ? null : _closeSubpage,
                 collapsed: television ? null : _headerCollapsed,
               ),
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.only(left: 8, right: right - 16),
+                  padding: EdgeInsets.only(
+                    left: fullWidth ? left - 16 : 8,
+                    right: right - 16,
+                  ),
                   child: subpage.body(context),
                 ),
               ),
@@ -661,12 +726,14 @@ class _DetailHeader extends StatelessWidget {
     required this.title,
     required this.top,
     required this.right,
+    this.left = 24,
     this.onBack,
     this.collapsed,
   });
   final String title;
   final double top;
   final double right;
+  final double left;
   final VoidCallback? onBack;
 
   /// 非空时标题行随内容滚动收缩：上边距收窄、行高 48→40、
@@ -690,7 +757,7 @@ class _DetailHeader extends StatelessWidget {
 
   Widget _row(BuildContext context, double factor) => Padding(
     padding: EdgeInsets.fromLTRB(
-      onBack == null ? 24 : 16,
+      onBack == null ? left : 16,
       top - 14 * factor,
       right,
       0,

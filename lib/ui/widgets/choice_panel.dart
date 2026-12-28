@@ -93,7 +93,7 @@ Future<T?> showChoicePanel<T>({
                 PageAnimationScope.of(context) == PageAnimation.none
             ? AnimationStyle.noAnimation
             : const AnimationStyle(
-                duration: Motion.long,
+                duration: Motion.short,
                 curve: Curves.easeInOutCubic,
                 reverseCurve: Curves.easeInOutCubic,
               ),
@@ -122,7 +122,8 @@ Future<T?> showChoicePanel<T>({
           context,
         ).modalBarrierDismissLabel,
         barrierColor: Colors.black54,
-        transitionDuration: const Duration(milliseconds: 220),
+        // 电视面板秒开秒关，与零时长路由一致（原 220ms 滑入）。
+        transitionDuration: Duration.zero,
         pageBuilder: (context, _, _) => Align(
           alignment: Alignment.centerRight,
           child: Material(
@@ -139,12 +140,7 @@ Future<T?> showChoicePanel<T>({
             ),
           ),
         ),
-        transitionBuilder: (_, animation, _, child) => SlideTransition(
-          position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(
-            CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-          ),
-          child: child,
-        ),
+        transitionBuilder: (_, _, _, child) => child,
       );
   }
 }
@@ -489,7 +485,7 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
   @override
   bool get barrierDismissible => true;
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 150);
+  Duration get transitionDuration => Motion.pageEnter;
 
   @override
   Widget buildPage(BuildContext context, _, _) {

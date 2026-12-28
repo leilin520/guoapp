@@ -11,6 +11,13 @@ abstract final class Motion {
   static const medium = Duration(milliseconds: 250);
   static const long = Duration(milliseconds: 300);
 
+  /// 整页路由进/出时长（非电视）：极短滑动保留边缘/预测返回
+  /// 手势，观感近秒切；电视走零时长直切（见 pageTransitions）。
+  /// 原 300/250（iOS 甚至走 Cupertino 默认更长）是进出页
+  /// 延迟感的主源，详情回点播在电视上零时长无此问题。
+  static const pageEnter = Duration(milliseconds: 120);
+  static const pageExit = Duration(milliseconds: 100);
+
   static const enter = Easing.emphasizedDecelerate;
   static const exit = Easing.emphasizedAccelerate;
   static const standard = Curves.easeInOutCubic;
@@ -21,9 +28,9 @@ abstract final class Motion {
   static Duration of(BuildContext context, Duration duration) {
     if (reduced(context)) return Duration.zero;
     final scope = context.getInheritedWidgetOfExactType<AppScope>();
-    if (scope?.television ?? false) {
-      return duration > short ? short : duration;
-    }
+    // 电视全部秒切：内容淡入/面板/指示器不再拖 150ms，
+    // 与零时长路由一致，背景与内容同帧出现不闪。
+    if (scope?.television ?? false) return Duration.zero;
     return duration;
   }
 }
@@ -83,10 +90,10 @@ class _SlidePageTransitionsBuilder extends PageTransitionsBuilder {
   const _SlidePageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => Motion.long;
+  Duration get transitionDuration => Motion.pageEnter;
 
   @override
-  Duration get reverseTransitionDuration => Motion.medium;
+  Duration get reverseTransitionDuration => Motion.pageExit;
 
   @override
   Widget buildTransitions<T>(
@@ -290,6 +297,14 @@ class _CupertinoPageTransitionsBuilder
     extends CupertinoPageTransitionsBuilder {
   const _CupertinoPageTransitionsBuilder();
 
+  // 不覆写时长会走 Cupertino 默认长转场（进出页明显拖沓），
+  // 与 Android 滑动统一极短时长，边缘滑动返回手势保留。
+  @override
+  Duration get transitionDuration => Motion.pageEnter;
+
+  @override
+  Duration get reverseTransitionDuration => Motion.pageExit;
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -341,8 +356,8 @@ Route<T> fadeRoute<T>(WidgetBuilder builder, {RouteSettings? settings}) =>
       // opaque 与 MaterialPageRoute 一致：转场结束前页被遮蔽，
       // 配合 PageBackdrop 不透底，前页不在转场中透出、结束不闪。
       opaque: true,
-      transitionDuration: Motion.medium,
-      reverseTransitionDuration: Motion.short,
+      transitionDuration: Motion.pageEnter,
+      reverseTransitionDuration: Motion.pageExit,
       pageBuilder: (context, _, _) => builder(context),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
           Motion.reduced(context)
