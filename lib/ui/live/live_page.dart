@@ -955,7 +955,7 @@ class _LivePageState extends State<LivePage> {
   bool get _television => AppScope.of(context).television;
 
   /// 电视 iptv 胶囊气泡芯片形；手机/平板保持原芯片形。
-  ShapeBorder? get _chipShape => _television
+  OutlinedBorder? get _chipShape => _television
       ? StadiumBorder(
           side: BorderSide(
             color: Theme.of(
@@ -1269,6 +1269,11 @@ class _LivePageState extends State<LivePage> {
         color: colors.onSurfaceVariant,
       ),
       onTap: () => _play(channel),
+    );
+    if (!television) return tile;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset, vertical: 3),
+      child: tile,
     );
   }
 
