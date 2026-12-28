@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -164,5 +165,202 @@ func TestConvertSingleTVBoxSiteObject(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].remote == nil || entries[0].remote.kind != "js" || entries[0].remote.name != "单JS站" {
 		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+// TVBox 配置全形态：spider/wallpaper 忽略，sites 分类转换
+// （type 0 XML CMS / type 1 JSON CMS / type 3 JS·PY / jar 标注），
+// lives 可导入的进 extras、不支持的逐项说明，parses 说明未导入，
+// searchable=0 的 CMS 不声明搜索能力，hide 站点标注未导入。
+func TestConvertTVBoxConfigExtras(t *testing.T) {
+	config := `{
+		"spider": "https://example.net/spider.jar;md5;abc",
+		"wallpaper": "https://example.net/wall.jpg",
+		"sites": [
+			{"key":"xml","name":"XML站","type":0,"api":"https://xml.example.net/api.php/provide/vod/at/xml/","searchable":1},
+			{"key":"json","name":"JSON站","type":1,"api":"https://json.example.net/api.php/provide/vod/","searchable":0,"quickSearch":0,"filterable":1},
+			{"key":"js","name":"JS站","type":3,"api":"https://example.net/a.js","searchable":0,"ext":"token"},
+			{"key":"jar","name":"JAR站","type":3,"api":"csp_XBPQ","jar":"https://example.net/x.jar"},
+			{"key":"hidden","name":"隐藏站","type":1,"api":"https://hidden.example.net/api.php/provide/vod/","hide":1}
+		],
+		"lives": [
+			{"name":"直播一","type":0,"url":"https://live.example.net/list.txt","epg":"https://epg.example.net/guide.xml","ua":"TestUA/1.0"},
+			{"name":"相对直播","type":0,"url":"./live.m3u"},
+			{"name":"代理直播","type":0,"url":"proxy://do=live&type=txt&ext=abc"},
+			{"name":"本地直播","type":0,"url":"http://127.0.0.1:9978/live.txt"},
+			{"name":"隐藏直播","type":0,"url":"https://live.example.net/hide.txt","hide":1}
+		],
+		"parses": [
+			{"name":"解析一","type":0,"url":"https://parse.example.net/?url="},
+			{"name":"解析二","type":1,"url":"https://parse2.example.net/"}
+		]
+	}`
+	entries, extras, err := convertSourcePackagesDetailedFull(
+		[]byte(config), "https://config.example.net/tvbox/index.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extras == nil {
+		t.Fatal("tvbox config should return extras")
+	}
+	if len(entries) != 5 {
+		t.Fatalf("entries = %d, want 5", len(entries))
+	}
+	// type 0/1 CMS 直接成包；searchable=0 的 JSON站不声明搜索。
+	for index, wantSearch := range []bool{true, false} {
+		module, err := unpackModule(entries[index].pkg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasSearch := false
+		for _, capability := range module.manifest.Capabilities {
+			if capability == "search" {
+				hasSearch = true
+			}
+		}
+		if hasSearch != wantSearch {
+			t.Fatalf("entry %d search = %v, want %v (capabilities %v)",
+				index, hasSearch, wantSearch, module.manifest.Capabilities)
+		}
+		if !strings.HasPrefix(module.manifest.ID, "cms-") {
+			t.Fatalf("cms module id = %q, want cms- prefix (限制级手动标记按前缀判)", module.manifest.ID)
+		}
+	}
+	if entries[2].remote == nil || entries[2].remote.kind != "js" ||
+		entries[2].remote.ext != "token" || entries[2].remote.searchable != 0 {
+		t.Fatalf("js remote = %+v", entries[2].remote)
+	}
+	skipped := entries[3].skipped + "\n" + entries[4].skipped
+	for _, want := range []string{"JAR站（JAR）", "spider jar", "隐藏站", "hide"} {
+		if !strings.Contains(skipped, want) {
+			t.Fatalf("site skipped missing %q:\n%s", want, skipped)
+		}
+	}
+	if len(extras.Lives) != 2 {
+		t.Fatalf("lives = %+v, want 2 importable", extras.Lives)
+	}
+	if extras.Lives[0].URL != "https://live.example.net/list.txt" ||
+		extras.Lives[0].EPG != "https://epg.example.net/guide.xml" ||
+		extras.Lives[0].UA != "TestUA/1.0" {
+		t.Fatalf("live[0] = %+v", extras.Lives[0])
+	}
+	// 相对直播地址按配置地址补全。
+	if extras.Lives[1].URL != "https://config.example.net/tvbox/live.m3u" {
+		t.Fatalf("relative live url = %q", extras.Lives[1].URL)
+	}
+	extraSkipped := strings.Join(extras.Skipped, "\n")
+	for _, want := range []string{"代理直播", "proxy", "本地直播", "内网", "隐藏直播", "hide", "parses", "2 个未导入"} {
+		if !strings.Contains(extraSkipped, want) {
+			t.Fatalf("extras skipped missing %q:\n%s", want, extraSkipped)
+		}
+	}
+	if len(extras.Warehouses) != 0 {
+		t.Fatalf("warehouses = %+v, want none", extras.Warehouses)
+	}
+}
+
+// 多仓配置只返回仓库列表待选择；与 sites 并存时不展开、只说明。
+func TestConvertTVBoxWarehouses(t *testing.T) {
+	entries, extras, err := convertSourcePackagesDetailedFull([]byte(`{"urls":[
+		{"name":"仓一","url":"https://example.net/one.json"},
+		{"name":"仓二","url":"./two.json"},
+		"https://example.net/three.json",
+		{"name":"本地仓","url":"clan://localhost/tvbox.json"}
+	]}`), "https://config.example.net/index.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 || extras == nil || len(extras.Warehouses) != 3 {
+		t.Fatalf("entries=%d extras=%+v", len(entries), extras)
+	}
+	if extras.Warehouses[1].URL != "https://config.example.net/two.json" {
+		t.Fatalf("relative warehouse = %q", extras.Warehouses[1].URL)
+	}
+	if extras.Warehouses[2].Name != "example.net" {
+		t.Fatalf("bare warehouse name = %q", extras.Warehouses[2].Name)
+	}
+
+	_, extras, err = convertSourcePackagesDetailedFull([]byte(`{
+		"sites":[{"key":"a","name":"站","type":1,"api":"https://a.example.net/api.php/provide/vod/"}],
+		"urls":[{"name":"仓","url":"https://example.net/one.json"}]
+	}`), "https://config.example.net/index.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(extras.Warehouses) != 0 ||
+		!strings.Contains(strings.Join(extras.Skipped, "\n"), "多仓") {
+		t.Fatalf("mixed config extras = %+v", extras)
+	}
+}
+
+// base64 编码配置与带杂质的 JSON 都能识别。
+func TestConvertTVBoxBase64AndNoisyConfig(t *testing.T) {
+	plain := `{"sites":[{"key":"a","name":"站","type":1,"api":"https://a.example.net/api.php/provide/vod/"}],"lives":[{"name":"直播","type":0,"url":"https://live.example.net/l.txt"}]}`
+	encoded := base64.StdEncoding.EncodeToString([]byte(plain))
+	entries, extras, err := convertSourcePackagesDetailedFull([]byte(encoded), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].pkg == nil || extras == nil || len(extras.Lives) != 1 {
+		t.Fatalf("base64 config entries=%+v extras=%+v", entries, extras)
+	}
+
+	entries, extras, err = convertSourcePackagesDetailedFull(
+		[]byte("配置说明文字\n"+plain+"\n-- 完 --"), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || extras == nil || len(extras.Lives) != 1 {
+		t.Fatalf("noisy config entries=%+v extras=%+v", entries, extras)
+	}
+}
+
+// 中文域名（IDN）配置/CMS/直播地址转 punycode，ASCII 不动。
+func TestPunycodeAddress(t *testing.T) {
+	converted := punycodeAddress("http://tvbox.王二小放牛娃.top")
+	if !strings.HasPrefix(converted, "http://tvbox.xn--") ||
+		!strings.HasSuffix(converted, ".top") {
+		t.Fatalf("punycode = %q", converted)
+	}
+	if got := punycodeAddress("https://example.net:8443/a.js?x=1"); got != "https://example.net:8443/a.js?x=1" {
+		t.Fatalf("ascii address changed: %q", got)
+	}
+	normalized, _, host, err := normalizeCMSAPI("https://采集.示例站.top/api.php/provide/vod/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(host, "xn--") || !strings.Contains(normalized, "xn--") {
+		t.Fatalf("cms idn normalized=%q host=%q", normalized, host)
+	}
+}
+
+// 没有可装站源的 TVBox 配置（全 jar + lives）prepare 返回占位
+// 信息承载跳过原因与直播源，而不是抛错丢掉 lives。
+func TestPrepareTVBoxLivesOnlyConfig(t *testing.T) {
+	engine := &nativeEngine{
+		downloader:     &Downloader{cfg: Config{dataDir: t.TempDir()}},
+		cacheDirectory: t.TempDir(),
+	}
+	config := `{"sites":[
+		{"key":"jar","name":"JAR站","type":3,"api":"csp_XBPQ"}
+	],"lives":[
+		{"name":"直播","type":0,"url":"https://live.example.net/l.txt"}
+	]}`
+	file := filepath.Join(t.TempDir(), "tvbox.json")
+	if err := os.WriteFile(file, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := engine.prepareModule(context.Background(), file, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Token != "" || len(info.Batch) != 0 {
+		t.Fatalf("placeholder should have no token/batch: %+v", info)
+	}
+	if len(info.BatchLives) != 1 || info.BatchLives[0].URL != "https://live.example.net/l.txt" {
+		t.Fatalf("batchLives = %+v", info.BatchLives)
+	}
+	if !strings.Contains(strings.Join(info.BatchSkipped, "\n"), "JAR站") {
+		t.Fatalf("batchSkipped = %v", info.BatchSkipped)
 	}
 }

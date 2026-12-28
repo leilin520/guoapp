@@ -33,6 +33,42 @@ class DynamicHostPolicy {
   bool get isDiscovered => mode == 'discovered';
 }
 
+/// TVBox 配置 lives 里一条可导入的直播源（Go 侧解析，确认后
+/// Dart 侧走现有 iptv 导入）。epg 为节目单地址（模板式忽略），
+/// ua 为配置给的请求 UA。
+class TvBoxLiveSource {
+  const TvBoxLiveSource({
+    required this.name,
+    required this.url,
+    this.epg = '',
+    this.ua = '',
+  });
+  factory TvBoxLiveSource.fromJson(Map<String, dynamic> json) =>
+      TvBoxLiveSource(
+        name: json['name'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        epg: json['epg'] as String? ?? '',
+        ua: json['ua'] as String? ?? '',
+      );
+  final String name;
+  final String url;
+  final String epg;
+  final String ua;
+}
+
+/// TVBox 多仓配置（{"urls":[...]}）里的一条配置地址，弹窗
+/// 选择后按该地址重新导入。
+class TvBoxWarehouse {
+  const TvBoxWarehouse({required this.name, required this.url});
+  factory TvBoxWarehouse.fromJson(Map<String, dynamic> json) =>
+      TvBoxWarehouse(
+        name: json['name'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+      );
+  final String name;
+  final String url;
+}
+
 class SourceModule {
   const SourceModule({
     required this.id,
@@ -50,6 +86,8 @@ class SourceModule {
     this.error = '',
     this.batch = const [],
     this.batchSkipped = const [],
+    this.batchLives = const [],
+    this.batchWarehouses = const [],
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -78,6 +116,16 @@ class SourceModule {
     batchSkipped: (json['batchSkipped'] as List? ?? const [])
         .whereType<String>()
         .toList(),
+    batchLives: [
+      for (final row in json['batchLives'] as List? ?? const [])
+        if (row is Map)
+          TvBoxLiveSource.fromJson(Map<String, dynamic>.from(row)),
+    ],
+    batchWarehouses: [
+      for (final row in json['batchWarehouses'] as List? ?? const [])
+        if (row is Map)
+          TvBoxWarehouse.fromJson(Map<String, dynamic>.from(row)),
+    ],
   );
   final String id;
   final String name;
@@ -97,6 +145,12 @@ class SourceModule {
   /// 多站点导入时非空；batchSkipped 是被跳过的站点说明。
   final List<SourceModule> batch;
   final List<String> batchSkipped;
+
+  /// TVBox 配置随附的可导入直播源与多仓地址。没有可装站源时
+  /// 本对象是占位信息（token 为空），只承载这两者与
+  /// batchSkipped，确认后导入直播源或选择仓库。
+  final List<TvBoxLiveSource> batchLives;
+  final List<TvBoxWarehouse> batchWarehouses;
 }
 
 String describeDynamicHostPolicy(SourceModule module) {

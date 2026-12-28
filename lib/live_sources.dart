@@ -96,6 +96,7 @@ class LiveSource {
     this.updatedAt = 0,
     this.channelCount = 0,
     this.groupCount = 0,
+    this.ua = '',
   });
 
   final String id;
@@ -103,6 +104,10 @@ class LiveSource {
 
   /// 订阅地址；本地文件导入为空串。
   final String url;
+
+  /// 抓取订阅时用的 User-Agent（TVBox lives 的 ua 字段）；
+  /// 空表示用默认 UA。刷新订阅时沿用。
+  final String ua;
 
   /// 最近导入/刷新时间（毫秒）。
   final int updatedAt;
@@ -117,6 +122,7 @@ class LiveSource {
     int? updatedAt,
     int? channelCount,
     int? groupCount,
+    String? ua,
   }) => LiveSource(
     id: id,
     name: name ?? this.name,
@@ -124,6 +130,7 @@ class LiveSource {
     updatedAt: updatedAt ?? this.updatedAt,
     channelCount: channelCount ?? this.channelCount,
     groupCount: groupCount ?? this.groupCount,
+    ua: ua ?? this.ua,
   );
 
   Map<String, Object?> toJson() => {
@@ -133,6 +140,7 @@ class LiveSource {
     'updatedAt': updatedAt,
     'channelCount': channelCount,
     'groupCount': groupCount,
+    if (ua.isNotEmpty) 'ua': ua,
   };
 
   factory LiveSource.fromJson(Map<String, dynamic> json) => LiveSource(
@@ -142,6 +150,7 @@ class LiveSource {
     updatedAt: intValue(json['updatedAt']),
     channelCount: intValue(json['channelCount']),
     groupCount: intValue(json['groupCount']),
+    ua: json['ua'] as String? ?? '',
   );
 }
 
@@ -590,7 +599,8 @@ String _decodeUtf16(List<int> bytes, {required bool littleEndian}) {
 }
 
 /// 抓取订阅地址的播放列表文本（跟随重定向，限大小与超时）。
-Future<String> fetchLivePlaylist(String url) async {
+/// [ua] 非空时用它作 User-Agent（TVBox lives 的 ua 字段）。
+Future<String> fetchLivePlaylist(String url, {String ua = ''}) async {
   final uri = Uri.tryParse(url.trim());
   if (uri == null ||
       (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -599,10 +609,11 @@ Future<String> fetchLivePlaylist(String url) async {
   }
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent =
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
-        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
-        'Mobile/15E148 Safari/604.1';
+    ..userAgent = ua.isNotEmpty
+        ? ua
+        : 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+              'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
+              'Mobile/15E148 Safari/604.1';
   try {
     final request = await client
         .getUrl(uri)

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../app_scope.dart';
 import '../search/search_page.dart';
 import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
@@ -34,6 +35,9 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     ],
     selected: store.source,
     grid: ChoiceGrid.sources,
+    // 桌面/Mac：源选择框锚定在切换源按钮正下方（左缘对齐）；
+    // 手机底 sheet、平板/电视保持原样。
+    belowAnchor: desktopPlatform,
     action: store.profile.admin
         ? (
             label: tr('管理站源'),

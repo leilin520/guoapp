@@ -557,9 +557,14 @@ class _DetailPageState extends State<DetailPage> {
       if (_curtain) return _transition(widget.drama);
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
+      // macOS（平板模式、鼠标操作）：详情走桌面左右布局
+      // （封面全屏背景、左信息、右选集面板），不借电视布局
+      // （焦点/遥控语义不适合桌面），也不走平板单列/分屏。
+      // 用户手动切电视/手机模式时 form 不是 pad，不进这里。
+      if (macOSPlatform && form == FormFactor.pad) {
+        return _macPage(details);
+      }
       // 平板横向用电视模式详情布局，竖向用当前平板布局。
-      // macOS 是平板模式但用鼠标操作，详情走平板布局，
-      // 不借电视布局（焦点/遥控语义不适合桌面）。
       final size = MediaQuery.sizeOf(context);
       if (form == FormFactor.pad &&
           !macOSPlatform &&
@@ -1097,6 +1102,131 @@ class _DetailPageState extends State<DetailPage> {
                       ),
                     ],
                   ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// macOS 详情页：封面铺满全屏作背景，左侧信息区（标题/元
+  /// 信息/标签/播放+收藏+下载按钮/简介），右侧选集面板（毛
+  /// 玻璃半透明卡片，季/线路/分段固定在面板头、集数网格在
+  /// 面板内滚动）。数据与回调与桌面/平板页共用同一套组件，
+  /// 只换排版；窗口最小宽下内容区约 728，左栏钳到 280、
+  /// 右面板仍有约 370，左右布局不塌成单列。
+  Widget _macPage(DramaDetails details) {
+    const m = _desktop;
+    final drama = details.drama;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        _enter(0, _headline(details, m, spacing: 6, onCover: true)),
+        if (_stats(drama, m, onCover: true) case final stats?)
+          _enter(1, stats),
+        if (_tags(drama, m) case final tags?) _enter(2, tags),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButtonTheme(
+            data: FilledButtonThemeData(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.surfaceContainerHighest.withValues(
+                  alpha: 0.88,
+                ),
+                foregroundColor: colors.onSurface,
+                shape: const StadiumBorder(),
+              ),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(width: 206, child: _playButton(details, m)),
+                ..._followActions(drama, m),
+                if (_canDownload) _downloadButton(m),
+              ],
+            ),
+          ),
+        ),
+        if (drama.description.isNotEmpty || details.warning.isNotEmpty)
+          _enter(
+            3,
+            _frostedBubble(
+              padding: const EdgeInsets.all(20),
+              radius: 24,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 10,
+                children: [
+                  if (drama.description.isNotEmpty) ...[
+                    Text(tr('简介'), style: theme.textTheme.titleMedium),
+                    _description(drama, m),
+                  ],
+                  if (details.warning.isNotEmpty)
+                    _warning(details.warning, m),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+    final episodes = _frostedBubble(
+      key: const ValueKey('mac-episodes'),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      radius: 24,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          if (details.seasons.isNotEmpty) _seasonRow(details, m),
+          if (details.episodes.isNotEmpty) ...[
+            if (details.lines.length > 1) _lineRow(details, m),
+            _episodeHeader(details, m),
+            if (details.groupCount > 1) _wideGroupBar(details, m),
+            Expanded(
+              child: SingleChildScrollView(child: _grid(details, m)),
+            ),
+          ] else if (details.loading)
+            Expanded(
+              child: SingleChildScrollView(
+                child: _loadingEpisodes(details.drama.episodes),
+              ),
+            )
+          else
+            Expanded(child: _episodeError(details, false)),
+        ],
+      ),
+    );
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: _appBar(details, 56),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _detailBackground(drama, size.height * 0.66),
+          LayoutBuilder(
+            builder: (context, box) {
+              final gutter = (box.maxWidth * .03).clamp(24.0, 48.0);
+              final leftWidth = (box.maxWidth * .36).clamp(280.0, 430.0);
+              return Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 72, gutter, 32),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 28,
+                  children: [
+                    SizedBox(
+                      width: leftWidth,
+                      child: SingleChildScrollView(child: info),
+                    ),
+                    Expanded(child: episodes),
+                  ],
                 ),
               );
             },

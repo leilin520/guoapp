@@ -57,6 +57,9 @@ typedef ChoiceAction = ({String label, IconData icon, VoidCallback onPressed});
 /// [filters] 非空时标题下多一行分类筛选胶囊：首项是「全部」
 /// （显示名自定），其余每项既是显示名、也与 [ChoiceOption.group]
 /// 匹配，点哪类只列哪类。默认打开停在「全部」。
+/// [belowAnchor]（桌面/Mac 换源）：面板左缘对齐锚点左缘、弹在
+/// 按钮正下方；默认右缘对齐锚点右缘（锚点是整行标题区时面板
+/// 会跑到右侧/中间，手机底 sheet、平板、电视不走这条或保持原样）。
 Future<T?> showChoicePanel<T>({
   required BuildContext context,
   required String title,
@@ -65,6 +68,7 @@ Future<T?> showChoicePanel<T>({
   required ChoiceGrid grid,
   ChoiceAction? action,
   List<String>? filters,
+  bool belowAnchor = false,
 }) {
   final form = AppScope.formFactorOf(context);
   final twoLine = options.any((option) => option.translate != null);
@@ -112,6 +116,7 @@ Future<T?> showChoicePanel<T>({
       return showAnchoredPanel<T>(
         context: context,
         width: grid.wideWidth,
+        belowAnchor: belowAnchor,
         builder: panel,
       );
     case FormFactor.television:
@@ -150,6 +155,7 @@ Future<T?> showAnchoredPanel<T>({
   required double width,
   required WidgetBuilder builder,
   ThemeData? theme,
+  bool belowAnchor = false,
 }) {
   final navigator = Navigator.of(context);
   final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
@@ -161,6 +167,7 @@ Future<T?> showAnchoredPanel<T>({
       width: width,
       builder: builder,
       theme: theme,
+      belowAnchor: belowAnchor,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     ),
   );
@@ -471,12 +478,14 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
     required this.width,
     required this.builder,
     this.theme,
+    this.belowAnchor = false,
     required this.barrierLabel,
   });
   final Rect anchor;
   final double width;
   final WidgetBuilder builder;
   final ThemeData? theme;
+  final bool belowAnchor;
   @override
   final String barrierLabel;
 
@@ -502,7 +511,7 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
       child: Builder(builder: builder),
     );
     return CustomSingleChildLayout(
-      delegate: _AnchoredLayout(anchor, width),
+      delegate: _AnchoredLayout(anchor, width, belowAnchor: belowAnchor),
       child: theme != null ? Theme(data: activeTheme, child: panel) : panel,
     );
   }
@@ -520,9 +529,14 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
 }
 
 class _AnchoredLayout extends SingleChildLayoutDelegate {
-  const _AnchoredLayout(this.anchor, this.width);
+  const _AnchoredLayout(this.anchor, this.width, {this.belowAnchor = false});
   final Rect anchor;
   final double width;
+
+  /// true 时面板左缘对齐锚点左缘（按钮正下方）；false 时右缘
+  /// 对齐锚点右缘（原行为）。两种都钳在窗口边距内，下方空间
+  /// 不够时仍翻到锚点上方（见 _placeAbove）。
+  final bool belowAnchor;
   static const _margin = 16.0;
   static const _gap = 6.0;
 
@@ -548,10 +562,11 @@ class _AnchoredLayout extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    final x = (anchor.right - childSize.width).clamp(
-      _margin,
-      math.max(_margin, size.width - childSize.width - _margin),
-    );
+    final x = (belowAnchor ? anchor.left : anchor.right - childSize.width)
+        .clamp(
+          _margin,
+          math.max(_margin, size.width - childSize.width - _margin),
+        );
     final y = _placeAbove(size.height)
         ? math.max(_margin, anchor.top - _gap - childSize.height)
         : anchor.bottom + _gap;
@@ -560,5 +575,7 @@ class _AnchoredLayout extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_AnchoredLayout oldDelegate) =>
-      anchor != oldDelegate.anchor || width != oldDelegate.width;
+      anchor != oldDelegate.anchor ||
+      width != oldDelegate.width ||
+      belowAnchor != oldDelegate.belowAnchor;
 }

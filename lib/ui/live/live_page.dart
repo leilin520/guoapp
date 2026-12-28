@@ -722,7 +722,7 @@ class _LivePageState extends State<LivePage> {
     if (_busy || !source.remote) return;
     setState(() => _busy = true);
     try {
-      final text = await fetchLivePlaylist(source.url);
+      final text = await fetchLivePlaylist(source.url, ua: source.ua);
       final playlist = await compute(
         parseLivePlaylistEntry,
         (text, source.url),

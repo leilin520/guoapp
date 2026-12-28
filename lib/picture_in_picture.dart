@@ -467,7 +467,13 @@ class PictureInPicture extends ChangeNotifier {
     final bounds = await windowManager.getBounds();
     await windowManager.setAlwaysOnTop(false);
     await windowManager.setAspectRatio(0);
-    await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+    // 主窗口本就是无标题栏（MainFlutterWindow fullSizeContentView
+    // + 透明标题栏），退出画中画恢复 hidden 但红绿灯可见；
+    // 用 normal 会把白色顶栏带回来。
+    await windowManager.setTitleBarStyle(
+      TitleBarStyle.hidden,
+      windowButtonVisibility: true,
+    );
     await windowManager.setMinimumSize(desktopMinimumSize);
     if (_macRestore case final restore?) {
       await windowManager.setBounds(restore.bounds);

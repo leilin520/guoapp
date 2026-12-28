@@ -97,6 +97,13 @@ func convertPythonSourceExt(raw []byte, extend string) (manifest, code []byte, o
 // convertPythonSourceNamedExt 同 convertPythonSourceExt，name 非空
 // 时覆盖从源码提取的名称（订阅站点名/手动添加名优先）。
 func convertPythonSourceNamedExt(raw []byte, extend, name string) (manifest, code []byte, ok bool, err error) {
+	return convertPythonSourceNamedExtSearch(raw, extend, name, -1)
+}
+
+// convertPythonSourceNamedExtSearch 同 convertPythonSourceNamedExt，
+// searchable 是 TVBox 站点的 searchable 字段（0 时不声明搜索能力，
+// 其余保持默认声明）。
+func convertPythonSourceNamedExtSearch(raw []byte, extend, name string, searchable int) (manifest, code []byte, ok bool, err error) {
 	source, isPY, detectErr := detectPythonSource(raw)
 	if !isPY {
 		return nil, nil, false, nil
@@ -125,6 +132,10 @@ func convertPythonSourceNamedExt(raw []byte, extend, name string) (manifest, cod
 
 	hosts := pythonSourceHosts(source)
 	adult := false
+	capabilities := []string{"search"}
+	if searchable == 0 {
+		capabilities = []string{}
+	}
 	manifestValue := ModuleManifest{
 		ID:                id,
 		Name:              name,
@@ -133,7 +144,7 @@ func convertPythonSourceNamedExt(raw []byte, extend, name string) (manifest, cod
 		Runtime:           moduleRuntimeJS,
 		API:               1,
 		Hosts:             hosts,
-		Capabilities:      []string{"search"},
+		Capabilities:      capabilities,
 		Adult:             &adult,
 		AllowEmptyCatalog: true,
 	}

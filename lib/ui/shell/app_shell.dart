@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../page_animation.dart';
 import '../theme/app_theme.dart';
@@ -1153,6 +1154,25 @@ class _SideBar extends StatelessWidget {
               children: [
                 if (onToggle != null)
                   _RailHeader(expanded: expanded, onToggle: onToggle!)
+                else if (macOSPlatform)
+                  // macOS 无标题栏（fullSizeContentView）：红绿灯
+                  // 叠在侧栏左上角，顶部留 36 安全区免得压住首个
+                  // 标签；这条空白同时作窗口拖动区（透明标题栏
+                  // 本身不再提供拖动，红绿灯是原生按钮不走这里）。
+                  GestureDetector(
+                    key: const ValueKey('mac-titlebar-drag'),
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (_) =>
+                        unawaited(windowManager.startDragging()),
+                    onDoubleTap: () => unawaited(() async {
+                      if (await windowManager.isMaximized()) {
+                        await windowManager.unmaximize();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    }()),
+                    child: const SizedBox(height: 36),
+                  )
                 else
                   const SizedBox(height: 12),
                 Expanded(

@@ -54,9 +54,16 @@ type nativeModuleInfo struct {
 	Error        string                    `json:"error,omitempty"`
 	// Batch 是同一次导入要一起安装的全部模块（含自身），仅
 	// MacCMS 订阅等多站点导入时非空；BatchSkipped 是转换/
-	// 校验失败被跳过的站点说明，确认弹窗展示。
-	Batch        []nativeModuleInfo `json:"batch,omitempty"`
-	BatchSkipped []string           `json:"batchSkipped,omitempty"`
+	// 校验失败被跳过的站点说明，确认弹窗展示。BatchLives 是
+	// TVBox 配置 lives 里可导入的直播源（确认后 Dart 侧走
+	// iptv 导入），BatchWarehouses 是多仓配置的配置地址
+	// （Dart 侧弹窗选择后重新 prepare）。没有可装站源但有
+	// lives/多仓/跳过说明时，prepareModule 返回一个无 token
+	// 的占位信息承载这三者，而不是只抛错误。
+	Batch           []nativeModuleInfo   `json:"batch,omitempty"`
+	BatchSkipped    []string             `json:"batchSkipped,omitempty"`
+	BatchLives      []convertedLive      `json:"batchLives,omitempty"`
+	BatchWarehouses []convertedWarehouse `json:"batchWarehouses,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -155,11 +162,13 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	}
 	packages := [][]byte{raw}
 	convertSkipped := []string{}
+	var extras *convertedConfigExtras
 	if _, err := unpackModule(raw); err != nil && indexed == "" && !bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
 		// 非 zip 输入尝试转换安装：JS 爬虫源、DRpy 规则、MacCMS
-		// 配置/接口、TVBox 订阅 JSON（见 source_convert.go）。
-		// 订阅里的 CMS 直接转换，JS/PY 站点联网下载源文件后转换，
-		// 无法转换的逐条列明原因；批量准备、一次确认、逐个安装。
+		// 配置/接口、TVBox 配置 JSON（见 source_convert.go）。
+		// 配置里的 CMS 直接转换，JS/PY 站点联网下载源文件后转换，
+		// 无法转换的逐条列明原因，lives/多仓随结果返回；
+		// 批量准备、一次确认、逐个安装。
 		origin := file
 		if address != "" {
 			origin = address
@@ -168,10 +177,11 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		if len(names) > 0 {
 			manualName = names[0]
 		}
-		entries, convertErr := convertSourcePackagesDetailed(raw, origin, manualName)
+		entries, configExtras, convertErr := convertSourcePackagesDetailedFull(raw, origin, manualName)
 		if convertErr != nil {
 			return nativeModuleInfo{}, convertErr
 		}
+		extras = configExtras
 		entries = engine.resolveRemoteConvertedSites(ctx, entries)
 		packages = packages[:0]
 		for _, entry := range entries {
@@ -182,9 +192,12 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 				convertSkipped = append(convertSkipped, entry.skipped)
 			}
 		}
+		if extras != nil {
+			convertSkipped = append(convertSkipped, extras.Skipped...)
+		}
 		if len(convertSkipped) > 100 {
 			convertSkipped = append(convertSkipped[:100],
-				fmt.Sprintf("…另有 %d 个站点无法转换，原因同上类", len(convertSkipped)-100))
+				fmt.Sprintf("…另有 %d 项无法转换或未导入，原因同上类", len(convertSkipped)-100))
 		}
 	}
 	folder := filepath.Join(engine.cacheDirectory, modulePackageFolder)
@@ -218,6 +231,20 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 		infos = append(infos, info)
 	}
 	if len(infos) == 0 {
+		if extras != nil {
+			// TVBox 配置没有可装站源（全是 jar 站点、只有
+			// lives、或多仓待选）：返回占位信息，确认弹窗
+			// 逐项展示跳过原因并导入直播源/选择仓库。
+			return nativeModuleInfo{
+				Name:            "tvbox 配置",
+				Description:     "TVBox 配置里没有可直接安装的站源。",
+				Hosts:           []string{},
+				Capabilities:    []string{},
+				BatchSkipped:    skipped,
+				BatchLives:      extras.Lives,
+				BatchWarehouses: extras.Warehouses,
+			}, nil
+		}
 		return nativeModuleInfo{}, fmt.Errorf("没有可安装的站源：%s", strings.Join(skipped, "；"))
 	}
 	primary := infos[0]
@@ -226,6 +253,10 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	}
 	if len(skipped) > 0 {
 		primary.BatchSkipped = skipped
+	}
+	if extras != nil {
+		primary.BatchLives = extras.Lives
+		primary.BatchWarehouses = extras.Warehouses
 	}
 	return primary, nil
 }
@@ -297,10 +328,10 @@ func (engine *nativeEngine) convertRemoteSite(ctx context.Context, site *remoteC
 	}
 	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 	tryJS := func() ([]byte, error) {
-		return convertJSSourceNamed(text, site.address, site.name, site.ext)
+		return convertJSSourceNamedSearch(text, site.address, site.name, site.ext, site.searchable)
 	}
 	tryPY := func() ([]byte, error) {
-		manifest, code, ok, err := convertPythonSourceNamedExt(raw, site.ext, site.name)
+		manifest, code, ok, err := convertPythonSourceNamedExtSearch(raw, site.ext, site.name, site.searchable)
 		if err != nil {
 			return nil, err
 		}
@@ -462,7 +493,7 @@ func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address s
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return nil, errors.New("请填写以 http:// 或 https:// 开头的安装包地址")
 	}
-	raw, err := engine.fetchLimited(ctx, parsed.String(), modulePackageBytes)
+	raw, err := engine.fetchLimited(ctx, punycodeAddress(parsed.String()), modulePackageBytes)
 	if err != nil {
 		return nil, fmt.Errorf("下载安装包失败：%w", err)
 	}
@@ -470,7 +501,9 @@ func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address s
 }
 
 func (engine *nativeEngine) fetchLimited(ctx context.Context, address string, limit int) ([]byte, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	// 中文域名配置地址（如 tvbox.王二小放牛娃.top）先转 punycode，
+	// Go 的 http 栈不会自动做 IDNA 转换。
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, punycodeAddress(address), nil)
 	if err != nil {
 		return nil, err
 	}

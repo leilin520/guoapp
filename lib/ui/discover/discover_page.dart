@@ -183,13 +183,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
             aspectRatio: 16 / 10,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
-              child: PageView.builder(
+              clipBehavior: Clip.antiAlias,
+              // 内层 Material 承接 InkWell 的悬停/水波：此前墨迹
+              // 画在裁切外的祖先 Material 上，桌面悬停时四角露出
+              // 直角矩形；放进裁切内 + InkWell 圆角后与封面一致。
+              child: Material(
+                color: Colors.transparent,
+                child: PageView.builder(
                 controller: _bannerController,
                 itemCount: items.length,
                 onPageChanged: (i) => setState(() => _bannerIndex = i),
                 itemBuilder: (_, i) {
                   final item = items[i];
                   return InkWell(
+                    borderRadius: BorderRadius.circular(24),
                     onTap: () => _openSearch(item.title),
                     child: Stack(
                       fit: StackFit.expand,
@@ -272,6 +279,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     ),
                   );
                 },
+                ),
               ),
             ),
           ),

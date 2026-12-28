@@ -610,7 +610,36 @@ const englishTexts = <String, String>{
   '该源自带限制级标记，无法取消':
       'This source is marked restricted by its module and cannot be unmarked',
   '包含 {0} 个限制级站源。': 'Includes {0} restricted sources.',
-  '以下站点无法转换，已跳过：': 'These sources could not be converted and were skipped:',
+  '以下内容无法转换或未导入，已跳过：':
+      'The following could not be converted or were not imported and were skipped:',
+  '以下直播源将一并导入到 iptv：':
+      'These live sources will also be imported into iptv:',
+  '导入 {0} 个直播源？': 'Import {0} live sources?',
+  '导入直播源': 'Import live sources',
+  '没有可安装的站源': 'No installable sources',
+  '直播源已导入 {0} 个（{1} 个频道），在 iptv 里看':
+      'Imported {0} live sources ({1} channels); watch them under iptv',
+  '{0} 个直播源导入失败：{1}': '{0} live sources failed to import: {1}',
+  '{0} 项无法转换或未导入，已跳过（原因见确认页）':
+      '{0} items could not be converted or were not imported and were skipped (see the confirmation page for reasons)',
+  '输入 tvbox 配置地址': 'Enter tvbox config URL',
+  '粘贴配置链接，批量安装其中可支持的站源，直播源一并导入':
+      'Paste a config link to batch-install its supported sources and import its live sources',
+  '选择本地配置文件': 'Choose a local config file',
+  '导入本机的 tvbox 配置 JSON（或 base64 编码配置）':
+      'Import a tvbox config JSON file on this device (base64-encoded configs also work)',
+  '支持 TVBox 标准配置：sites 里的 CMS（type 0/1）与 JS/PY 源（api 为 .js/.py 链接，ext 参数透传）会转换安装；jar 爬虫（csp_ 类）、T4、本地代理等无法运行的站点会在确认页逐项标注原因，不会隐藏。lives 直播源导入到 iptv；parses 解析接口不导入，播放走站源自身线路。多仓配置会先让你选择一个仓库。':
+      'Supports standard TVBox configs: CMS sites (type 0/1) and JS/PY sources (api links ending in .js/.py, ext passed through) are converted and installed; jar spiders (csp_ classes), T4 and local-proxy sites that cannot run are listed with reasons on the confirmation page, never hidden. lives are imported into iptv; parses are not imported, playback uses each source\'s own lines. Multi-repository configs ask you to pick a repository first.',
+  '粘贴 tvbox 配置链接，没写协议时按 https 处理':
+      'Paste a tvbox config link; https is assumed when no scheme is given',
+  '选择 tvbox 仓库': 'Choose a tvbox repository',
+  '这是多仓配置，选择一个仓库导入其中的站源与直播源。':
+      'This is a multi-repository config. Choose one repository to import its sources and live sources.',
+  '请输入 tvbox 配置地址': 'Enter a tvbox config URL',
+  '不支持本地或代理配置地址，请填 http(s) 配置链接，或选择本地配置文件导入':
+      'Local or proxy config addresses are not supported. Enter an http(s) config link, or import a local config file',
+  'tvbox 配置地址无效，请输入 http(s) 链接':
+      'Invalid tvbox config URL. Enter an http(s) link',
   '安装失败的会跳过，完成后提示结果。':
       'Failed installs are skipped; results are shown when done.',
   '全部安装': 'Install all',

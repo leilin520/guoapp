@@ -85,6 +85,21 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     disableFirstMouseClickThrough(for: flutterViewController.view)
     self.setFrame(windowFrame, display: true)
+    // 无白色标题栏：内容顶满整个窗口（含原标题栏区域），标题
+    // 文字隐藏、标题栏透明且无分隔线；保留 .titled/.closable/
+    // .miniaturizable/.resizable（xib），红绿灯按钮照常显示可用，
+    // 只是叠在内容左上角（Dart 侧栏顶部已留出安全区并作拖动区）。
+    // 画中画退出恢复时 Dart 侧同样回到 hidden+按钮可见
+    // （picture_in_picture.dart _exitMac），不要改回 normal，
+    // 否则白顶栏会回来。
+    self.styleMask.insert(.fullSizeContentView)
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.titlebarSeparatorStyle = .none
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton,
+                   .zoomButton] {
+      self.standardWindowButton(button)?.isHidden = false
+    }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     mediaControls = MediaControls(messenger: flutterViewController.engine.binaryMessenger)

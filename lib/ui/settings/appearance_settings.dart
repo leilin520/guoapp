@@ -182,13 +182,15 @@ class AppearanceSettings extends StatelessWidget {
         ),
         if (englishActive && ContentTranslation.supported)
           TranslationTile(store: store),
-        ValueTile(
-          title: tr('界面模式'),
-          options: availableDisplayModes,
-          value: platformDisplayMode(store.displayMode),
-          onChanged: (value) =>
-              saveSetting(context, () => store.setDisplayMode(value)),
-        ),
+        // macOS 固定平板模式，不提供界面模式选择；其余平台保留。
+        if (!macOSPlatform)
+          ValueTile(
+            title: tr('界面模式'),
+            options: availableDisplayModes,
+            value: platformDisplayMode(store.displayMode),
+            onChanged: (value) =>
+                saveSetting(context, () => store.setDisplayMode(value)),
+          ),
         ValueTile(
           title: tr('页面动画'),
           options: {for (final mode in PageAnimation.values) mode: mode.label},
@@ -289,7 +291,7 @@ class AppearanceSettings extends StatelessWidget {
 
 
 /// 在线壁纸：必应最近六天壁纸，点一张下载 1920x1080 原图设为
-/// 全局背景，不透明度沿用自定义背景的滑杆。进外观页按当日接口
+/// 全局背景，不透明度沿用自定义背景的档位。进外观页按当日接口
 /// 拉取（同日走内存缓存，跨天换新六张）；加载/失败只在本区块
 /// 占位重试，不影响其他设置。
 class _OnlineWallpaperSection extends StatefulWidget {
@@ -610,7 +612,7 @@ class _OnlineWallpaperSectionState extends State<_OnlineWallpaperSection> {
   }
 }
 
-/// 自定义背景：选一张本地图片做全局背景，不透明度滑杆调节。
+/// 自定义背景：选一张本地图片做全局背景，不透明度五档调节。
 class _BackgroundSection extends StatefulWidget {
   const _BackgroundSection({required this.store});
   final LocalStore store;
@@ -674,6 +676,8 @@ class _BackgroundSectionState extends State<_BackgroundSection> {
     final store = widget.store;
     final hasImage = store.backgroundImage.isNotEmpty;
     final opacity = _draftOpacity ?? store.backgroundOpacity;
+    const opacitySteps = [0.0, 0.25, 0.5, 0.75, 1.0];
+    final selectedStep = opacitySteps[(opacity * 4).round().clamp(0, 4)];
     return _Section(
       title: tr('自定义背景'),
       children: [
@@ -683,7 +687,7 @@ class _BackgroundSectionState extends State<_BackgroundSection> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(14),
               // 预览图按显示宽解码、modulate 乘不透明度：
-              // 拖滑竿时父级逐帧重建，不再全尺寸解码 +
+              // 切档重建时不再全尺寸解码 +
               // Opacity saveLayer 拖慢/闪烁。
               child: Image.file(
                 File(store.backgroundImagePath),
@@ -707,18 +711,38 @@ class _BackgroundSectionState extends State<_BackgroundSection> {
           onTap: _busy ? null : _pick,
         ),
         if (hasImage) ...[
-          SliderTile(
+          // 图片不透明度五档数值选择（不用滑竿）：存量任意值
+          // 选中最接近的一档，点击即生效并持久化。
+          Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            title: tr('图片不透明度'),
-            value: opacity,
-            min: 0,
-            max: 1,
-            divisions: 100,
-            label: (value) => '${(value * 100).round()}%',
-            onPreview: (value) => setState(() => _draftOpacity = value),
-            onChanged: (value) => saveSetting(
-              context,
-              () => store.setBackgroundOpacity(value),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  tr('图片不透明度'),
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  spacing: 8,
+                  children: [
+                    for (final step in opacitySteps)
+                      Expanded(
+                        child: _MaterialButton(
+                          label: '${(step * 100).round()}%',
+                          selected: step == selectedStep,
+                          onTap: () {
+                            setState(() => _draftOpacity = step);
+                            saveSetting(
+                              context,
+                              () => store.setBackgroundOpacity(step),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           SettingsTile(

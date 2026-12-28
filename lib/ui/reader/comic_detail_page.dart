@@ -427,19 +427,48 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       );
 
   /// 开始阅读 / 加入书架（已在书架）/ 收藏三胶囊强制一行：
-  /// 窄屏按三钮自然宽度比例 Expanded 分配，放不下时各钮内容
-  /// 等比缩小、文字不换行；宽屏（平板/横屏/桌面）保持开始阅读
-  /// 撑满剩余、另两钮按内容宽度的原排版。
+  /// 电视模式三钮等宽等高（各 Expanded 一份、高度同为 50），
+  /// 与影视详情按钮一致；窄屏按三钮自然宽度比例 Expanded
+  /// 分配，放不下时各钮内容等比缩小、文字不换行；其余宽屏
+  /// （平板/横屏/桌面）保持开始阅读撑满剩余、另两钮按内容
+  /// 宽度的原排版。
   Widget _actions(
     Drama drama,
     List<Episode> episodes,
     int resume,
     bool started,
   ) {
+    final television =
+        AppScope.formFactorOf(context) == FormFactor.television;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
       child: LayoutBuilder(
         builder: (context, box) {
+          if (television) {
+            return Row(
+              children: [
+                Expanded(child: _startButton(episodes, resume, started)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: BookshelfPill(
+                    store: widget.store,
+                    drama: drama,
+                    height: 50,
+                    fillWidth: true,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FollowPill(
+                    store: widget.store,
+                    drama: drama,
+                    height: 50,
+                    fillWidth: true,
+                  ),
+                ),
+              ],
+            );
+          }
           if (box.maxWidth >= 440) {
             return Row(
               children: [
