@@ -355,11 +355,15 @@ class FocusOutline extends StatefulWidget {
     required this.radius,
     required this.child,
     this.offset = 3,
+    this.color,
   });
   final bool visible;
   final double radius;
   final Widget child;
   final double offset;
+
+  /// 焦点环颜色覆盖（海报用白光，避免封面外黑边框）。
+  final Color? color;
 
   @override
   State<FocusOutline> createState() => _FocusOutlineState();
@@ -458,7 +462,7 @@ class _FocusOutlineState extends State<FocusOutline> {
     }
     _ensureTracking(context);
     final colors = Theme.of(context).colorScheme;
-    _color = television ? colors.onSurface : colors.primary;
+    _color = widget.color ?? (television ? colors.onSurface : colors.primary);
     final _Outline? outline = widget.visible
         ? (
             link: _link!,
@@ -488,11 +492,13 @@ class FocusRing extends StatefulWidget {
     required this.child,
     this.offset = 3,
     this.scale = 1.06,
+    this.color,
   });
   final double radius;
   final Widget child;
   final double offset;
   final double scale;
+  final Color? color;
 
   @override
   State<FocusRing> createState() => _FocusRingState();
@@ -509,6 +515,7 @@ class _FocusRingState extends State<FocusRing> {
       visible: visible,
       radius: widget.radius,
       offset: widget.offset,
+      color: widget.color,
       child: widget.child,
     );
     if (television) {

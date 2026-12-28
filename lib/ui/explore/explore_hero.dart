@@ -298,7 +298,11 @@ class ExploreHero extends StatelessWidget {
               backdrop,
               Padding(
                 padding: metrics.padding,
+                // 电视点播「继续观看」整组左右居中；其他形态靠左。
                 child: Row(
+                  mainAxisAlignment: television
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: metrics.gap,
                   children: [
@@ -326,12 +330,15 @@ class ExploreHero extends StatelessWidget {
                       ),
                     ),
                     if (metrics.width case final width?)
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: width),
-                          child: info,
-                        ),
-                      )
+                      if (television)
+                        SizedBox(width: width, child: info)
+                      else
+                        Flexible(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: width),
+                            child: info,
+                          ),
+                        )
                     else
                       Expanded(child: info),
                   ],

@@ -662,6 +662,7 @@ const englishTexts = <String, String>{
   '短剧': 'Short drama',
   '动漫': 'Anime',
   '直播': 'Live',
+  '直播频道': 'Live Channels',
   '直播源': 'Live source',
   '直播不支持下载': 'Live streams can\'t be downloaded',
   '频道过多，仅保留前 {0} 个': 'Too many channels; keeping the first {0}',
