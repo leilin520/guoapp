@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'live_sources.dart';
@@ -169,13 +170,38 @@ final _epgCache = <String, ({DateTime at, Future<LiveEpg?> future})>{};
 Future<LiveEpg?> loadLiveEpg(String url) {
   final trimmed = url.trim();
   if (trimmed.isEmpty) return Future.value(null);
+  final now = DateTime.now();
+  // 顺手淘汰过期项，缓存不随换源无限增长。
+  _epgCache.removeWhere(
+    (key, entry) =>
+        key != trimmed &&
+        now.difference(entry.at) >= const Duration(hours: 3),
+  );
   final cached = _epgCache[trimmed];
   if (cached != null &&
-      DateTime.now().difference(cached.at) < const Duration(hours: 3)) {
+      now.difference(cached.at) < const Duration(hours: 3)) {
     return cached.future;
   }
   final future = _fetchLiveEpg(trimmed);
-  _epgCache[trimmed] = (at: DateTime.now(), future: future);
+  _epgCache[trimmed] = (at: now, future: future);
+  // 失败只缓存约 5 分钟（把时间戳回拨到接近过期），网络
+  // 恢复后切台即可重试，不被一次瞬断锁满 3 小时。
+  unawaited(
+    future.then(
+      (result) {
+        if (result == null &&
+            identical(_epgCache[trimmed]?.future, future)) {
+          _epgCache[trimmed] = (
+            at: DateTime.now().subtract(
+              const Duration(hours: 2, minutes: 55),
+            ),
+            future: future,
+          );
+        }
+      },
+      onError: (Object _) {},
+    ),
+  );
   return future;
 }
 

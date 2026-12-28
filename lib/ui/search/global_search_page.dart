@@ -68,6 +68,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       widget.store.rememberSearch(query).catchError((Object _) {}),
     );
     final generation = ++_generation;
+    // 青少年模式：store.sources 已不含限制级源，不向其发搜索。
     final sources = widget.store.sources;
     setState(() {
       _submitted = query;
@@ -83,7 +84,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             final page = await SourceCatalog(repository, source)
                 .search(query)
                 .timeout(const Duration(seconds: 25));
-            items = page.items;
+            items = [
+              for (final drama in page.items)
+                if (!widget.store.youthHidden(drama.source)) drama,
+            ];
           } catch (_) {
             // 单个源失败/超时不影响其他源的结果。
           }
@@ -186,7 +190,12 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         },
       );
     }
-    if (_groups.isEmpty) {
+    // 青少年模式在结果展示期间开启时，已有分组也即时隐藏。
+    final groups = [
+      for (final group in _groups)
+        if (!widget.store.youthHidden(group.$1.id)) group,
+    ];
+    if (groups.isEmpty) {
       return _pending > 0
           ? StatusView.loading(title: tr('正在搜索'))
           : StatusView(
@@ -199,7 +208,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       slivers: [
         if (_pending > 0)
           const SliverToBoxAdapter(child: LinearProgressIndicator()),
-        for (final (groupIndex, (source, items)) in _groups.indexed) ...[
+        for (final (groupIndex, (source, items)) in groups.indexed) ...[
           SliverPadding(
             padding: EdgeInsets.fromLTRB(inset, 16, inset, 8),
             sliver: SliverToBoxAdapter(

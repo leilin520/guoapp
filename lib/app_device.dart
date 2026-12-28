@@ -221,6 +221,11 @@ class AppDevice {
     if (defaultTargetPlatform != TargetPlatform.android) return true;
     try {
       return await channel.invokeMethod<bool>('requestStorageRead') ?? false;
+    } on PlatformException catch (error) {
+      // 设置页打不开要让界面提示，不能与「已跳设置页待授权」
+      // 的 false 混为一谈；permission_pending 仍按 false 处理。
+      if (error.code == 'settings_unavailable') rethrow;
+      return false;
     } catch (_) {
       return false;
     }

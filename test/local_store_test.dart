@@ -477,6 +477,48 @@ void main() {
       expect(restarted.sourceEnabled('hongguo'), isFalse);
     });
 
+    test('youth mode hides restricted sources and survives a round trip',
+        () async {
+      installSourceFixture();
+      final store = await _open();
+      final restricted = drama('y1', source: 'guipian');
+      await store.setSource('guipian');
+      await store.toggleFavorite(restricted);
+      await store.saveWatch(watching(restricted));
+      await store.toggleBookshelf(restricted);
+      await store.setRestrictedOverride('guipian', true);
+      expect(SourceSite.isAdult('guipian'), isTrue);
+      expect(store.favorites, isNotEmpty);
+
+      await store.setYouthMode(true);
+      expect(store.source, isNot('guipian'));
+      expect(store.sources.map((site) => site.id), isNot(contains('guipian')));
+      expect(store.favorites, isEmpty);
+      expect(store.history, isEmpty);
+      expect(store.bookshelf, isEmpty);
+
+      final backup = jsonDecode(await store.exportBackup()) as Map;
+      expect(backup['youthMode'], isTrue);
+      expect(backup['restrictedOverrides'], {'guipian': true});
+
+      await store.setYouthMode(false);
+      expect(store.source, 'guipian');
+      expect(store.favorites.single.id, restricted.id);
+      await store.setRestrictedOverride('guipian', false);
+      expect(SourceSite.isAdult('guipian'), isFalse);
+
+      await store.importBackup(jsonEncode(backup));
+      final restarted = await restartStore(store);
+      expect(restarted.youthMode, isTrue);
+      expect(restarted.restrictedOverride('guipian'), isTrue);
+      expect(SourceSite.isAdult('guipian'), isTrue);
+      expect(restarted.favorites, isEmpty);
+
+      // 清理静态标记，避免污染后续用例。
+      await restarted.setYouthMode(false);
+      await restarted.setRestrictedOverride('guipian', false);
+    });
+
     test(
       'the admin source order sorts sources and survives a round trip',
       () async {

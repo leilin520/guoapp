@@ -464,6 +464,30 @@ class _ModulesPageState extends State<ModulesPage>
       ? (value) => _toggle(module, value)
       : null;
 
+  /// 限制级手动标记只给 cms/js-py 源，guo/内置不加。开关状态为
+  /// 有效限制级（模块自带 adult 或手动标记）；自带 adult 的锁定
+  /// 不可关（禁用 + tooltip 说明）。
+  bool _showRestricted(SourceModule module) =>
+      _moduleGroupOf(module.id) != 'guo';
+
+  bool _restrictedOf(SourceModule module) =>
+      module.adult || SourceSite.isAdult(module.id);
+
+  bool _restrictedLocked(SourceModule module) =>
+      module.adult ||
+      (SourceSite.isAdult(module.id) &&
+          !_store.restrictedOverride(module.id));
+
+  ValueChanged<bool>? _restrictedToggleFor(SourceModule module) =>
+      _showRestricted(module) &&
+          _store.profile.admin &&
+          !_restrictedLocked(module)
+      ? (value) => saveSetting(
+          context,
+          () => _store.setRestrictedOverride(module.id, value),
+        )
+      : null;
+
   /// 图册/列表选择只存本机 SharedPreferences（同 liveGridView 的
   /// 界面偏好定位），不进备份；LocalStore 不在本组改动范围，
   /// 故在此直存直读。
@@ -751,6 +775,11 @@ class _ModulesPageState extends State<ModulesPage>
               update: update,
               enabled: _store.sourceEnabled(module.id),
               onToggle: _toggleFor(module),
+              restricted: _showRestricted(module)
+                  ? _restrictedOf(module)
+                  : null,
+              restrictedLocked: _restrictedLocked(module),
+              onRestrictedChanged: _restrictedToggleFor(module),
               admin: _store.profile.admin,
               onUpdate: update != null && enabled
                   ? () {
@@ -851,6 +880,9 @@ class _ModulesPageState extends State<ModulesPage>
       selecting: _selecting,
       checked: _checked.contains(module.id),
       onCheck: (value) => check(module, value),
+      restricted: _showRestricted(module) ? _restrictedOf(module) : null,
+      restrictedLocked: _restrictedLocked(module),
+      onRestrictedChanged: _restrictedToggleFor(module),
       onDetails: AppScope.of(context).television
           ? () => _menu(module, _updateFor(module, latest[module.id]))
           : () => _details(module),
@@ -866,6 +898,9 @@ class _ModulesPageState extends State<ModulesPage>
       selecting: _selecting,
       checked: _checked.contains(module.id),
       onCheck: (value) => check(module, value),
+      restricted: _showRestricted(module) ? _restrictedOf(module) : null,
+      restrictedLocked: _restrictedLocked(module),
+      onRestrictedChanged: _restrictedToggleFor(module),
       onTap: AppScope.of(context).television
           ? () => _menu(module, _updateFor(module, latest[module.id]))
           : () => _details(module),
@@ -1452,6 +1487,84 @@ ButtonStyle _cardButton(ColorScheme colors, {bool primary = false}) =>
       foregroundColor: primary ? colors.onPrimaryContainer : null,
     );
 
+/// 「限制级」开关按钮（药丸）：开 = errorContainer 底色，关 =
+/// 描边；模块自带 adult 时锁定禁用，tooltip 说明无法取消。
+/// 内层 InkWell 吃掉点击，不触发卡片详情。
+class _RestrictedToggle extends StatelessWidget {
+  const _RestrictedToggle({
+    required this.value,
+    required this.locked,
+    required this.onChanged,
+    this.compact = false,
+  });
+  final bool value;
+  final bool locked;
+  final ValueChanged<bool>? onChanged;
+
+  /// 图册卡底行空间紧，只显示文字。
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final foreground = value
+        ? colors.onErrorContainer
+        : colors.onSurfaceVariant;
+    return Tooltip(
+      message: locked ? tr('该源自带限制级标记，无法取消') : tr('限制级'),
+      child: FocusRing(
+        radius: 20,
+        child: Semantics(
+          button: true,
+          toggled: value,
+          label: tr('限制级'),
+          child: Material(
+            color: value ? colors.errorContainer : Colors.transparent,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: value ? Colors.transparent : colors.outlineVariant,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onChanged == null ? null : () => onChanged!(!value),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 7 : 10,
+                  vertical: compact ? 5 : 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!compact) ...[
+                      Icon(
+                        locked
+                            ? Icons.lock_outline_rounded
+                            : Icons.shield_outlined,
+                        size: 15,
+                        color: foreground,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      tr('限制级'),
+                      style: TextStyle(
+                        fontSize: compact ? 11 : 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _InstalledCard extends StatelessWidget {
   const _InstalledCard({
     super.key,
@@ -1464,6 +1577,9 @@ class _InstalledCard extends StatelessWidget {
     required this.onDetails,
     required this.onUpdate,
     required this.onUninstall,
+    this.restricted,
+    this.restrictedLocked = false,
+    this.onRestrictedChanged,
     this.selecting = false,
     this.checked = false,
     this.onCheck,
@@ -1481,13 +1597,18 @@ class _InstalledCard extends StatelessWidget {
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
 
+  /// 有效限制级状态，null = 不显示开关（guo/内置）。
+  final bool? restricted;
+  final bool restrictedLocked;
+  final ValueChanged<bool>? onRestrictedChanged;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final card = _ModuleCard(
       name: module.name,
-      adult: module.adult,
+      adult: restricted ?? module.adult,
       version: module.version,
       id: module.id,
       body: [
@@ -1518,6 +1639,15 @@ class _InstalledCard extends StatelessWidget {
             ),
       onTap: selecting ? () => onCheck?.call(!checked) : onDetails,
       leading: [
+        // 限制级开关在 actions 行最左，与卸载同一行；电视走菜单。
+        if (!selecting && !television && restricted != null)
+          // compact：与账号/更新/卸载同行时防窄屏溢出。
+          _RestrictedToggle(
+            value: restricted!,
+            locked: restrictedLocked,
+            onChanged: onRestrictedChanged,
+            compact: true,
+          ),
         if (!selecting && !television && sourceAccountAvailable(module.id))
           SourceAccountButton(
             key: ValueKey(module.id),
@@ -1581,6 +1711,9 @@ class _InstalledGridCard extends StatelessWidget {
     required this.onCheck,
     required this.onTap,
     required this.onUninstall,
+    this.restricted,
+    this.restrictedLocked = false,
+    this.onRestrictedChanged,
   });
   final SourceModule module;
   final ModuleIndexEntry? update;
@@ -1591,6 +1724,11 @@ class _InstalledGridCard extends StatelessWidget {
   final ValueChanged<bool> onCheck;
   final VoidCallback onTap;
   final VoidCallback? onUninstall;
+
+  /// 有效限制级状态，null = 不显示开关（guo/内置）。
+  final bool? restricted;
+  final bool restrictedLocked;
+  final ValueChanged<bool>? onRestrictedChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1616,7 +1754,7 @@ class _InstalledGridCard extends StatelessWidget {
                     style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
                     child: _ModuleTitle(
                       module.name,
-                      adult: module.adult,
+                      adult: restricted ?? module.adult,
                       maxLines: 2,
                     ),
                   ),
@@ -1646,23 +1784,34 @@ class _InstalledGridCard extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          _moduleGroupOf(module.id),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
+                      // 限制级开关在底行左侧与卸载同一行；底行空间
+                      // 紧，显示时顶替分类徽标。电视走菜单、选择
+                      // 模式保留徽标。
+                      if (!selecting && !television && restricted != null)
+                        _RestrictedToggle(
+                          value: restricted!,
+                          locked: restrictedLocked,
+                          onChanged: onRestrictedChanged,
+                          compact: true,
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            _moduleGroupOf(module.id),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
                       const Spacer(),
                       if (!selecting)
                         FocusRing(
@@ -2165,6 +2314,9 @@ class _ModuleMenu extends StatelessWidget {
     required this.admin,
     required this.onUpdate,
     required this.onUninstall,
+    this.restricted,
+    this.restrictedLocked = false,
+    this.onRestrictedChanged,
   });
   final SourceModule module;
   final ModuleIndexEntry? update;
@@ -2173,6 +2325,11 @@ class _ModuleMenu extends StatelessWidget {
   final bool admin;
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
+
+  /// 有效限制级状态，null = 不显示（guo/内置）。
+  final bool? restricted;
+  final bool restrictedLocked;
+  final ValueChanged<bool>? onRestrictedChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2207,6 +2364,25 @@ class _ModuleMenu extends StatelessWidget {
               onPressed: onUpdate,
               icon: const Icon(Icons.cloud_upload_outlined),
               label: Text(tr('更新')),
+            ),
+          ),
+        if (restricted != null)
+          FocusRing(
+            radius: 20,
+            child: FilledButton.tonalIcon(
+              onPressed: onRestrictedChanged == null
+                  ? null
+                  : () => onRestrictedChanged!(!restricted!),
+              icon: Icon(
+                restrictedLocked
+                    ? Icons.lock_outline_rounded
+                    : Icons.shield_outlined,
+              ),
+              label: Text(
+                restrictedLocked
+                    ? tr('该源自带限制级标记，无法取消')
+                    : '${tr('限制级')} · ${restricted! ? tr('已开启') : tr('关闭')}',
+              ),
             ),
           ),
         FocusRing(

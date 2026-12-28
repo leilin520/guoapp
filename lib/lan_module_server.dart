@@ -112,6 +112,11 @@ class LanModuleServer {
   final _received = Completer<LanModulePayload>();
   var _closed = false;
 
+  /// 已有提交进入落盘/完成阶段：并发提交（两台设备/两个
+  /// 标签页同时传）只有一个能赢，其余回 409，避免同名文件
+  /// 互相截断覆盖、输家文件成孤儿。校验失败不占位，可重试。
+  var _claimed = false;
+
   int get port => _server.port;
 
   Future<LanModulePayload> get received => _received.future;
@@ -219,9 +224,12 @@ class LanModuleServer {
       );
       return;
     }
-    if (!_received.isCompleted) {
-      _received.complete(LanModuleUrl(trimmed));
+    if (_claimed || _received.isCompleted) {
+      await _respond(request, HttpStatus.conflict, tr('已收到文件，请在目标设备确认'));
+      return;
     }
+    _claimed = true;
+    _received.complete(LanModuleUrl(trimmed));
     await _respond(request, HttpStatus.ok, tr('已发送下载地址，请在设备屏幕上确认'));
   }
 
@@ -273,13 +281,23 @@ class LanModuleServer {
       await _respond(request, HttpStatus.badRequest, tr('请选择有效的 .zip 模块安装包'));
       return;
     }
-    if (!await _directory.exists()) {
-      await _directory.create(recursive: true);
+    // 落盘前同步占位（校验已全部通过）：并发的另一提交
+    // 在此被拒，不写文件、不覆盖先到者。
+    if (_claimed || _received.isCompleted) {
+      await _respond(request, HttpStatus.conflict, tr('已收到文件，请在目标设备确认'));
+      return;
     }
-    final file = File(path.join(_directory.path, 'lan-$token-$name'));
-    await file.writeAsBytes(bytes, flush: true);
-    if (!_received.isCompleted) {
+    _claimed = true;
+    try {
+      if (!await _directory.exists()) {
+        await _directory.create(recursive: true);
+      }
+      final file = File(path.join(_directory.path, 'lan-$token-$name'));
+      await file.writeAsBytes(bytes, flush: true);
       _received.complete(LanModuleFile(file.path, name: name));
+    } catch (_) {
+      _claimed = false;
+      rethrow;
     }
     await _respond(request, HttpStatus.ok, tr('已上传文件，请在设备屏幕上确认'));
   }

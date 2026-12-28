@@ -123,13 +123,22 @@ class ExploreFeed extends ChangeNotifier {
         .firstOrNull;
   }
 
+  /// 青少年模式过滤限制级源条目（当前源本身限制级时 store.source
+  /// 已自动切走，这里再挡同列表里混入的其他限制级源内容）。
+  List<Drama> _visible(List<Drama> items) => store.youthMode
+      ? [
+          for (final drama in items)
+            if (!SourceSite.isAdult(drama.source)) drama,
+        ]
+      : items;
+
   Drama? featuredIn(CatalogCategory tab) =>
       store.exploreBanner && tab.id == recommendTab.id && resumeIn(tab) == null
-      ? _feeds[tab.id]?.items.firstOrNull
+      ? _visible(_feeds[tab.id]?.items ?? const <Drama>[]).firstOrNull
       : null;
 
   List<Drama> itemsIn(CatalogCategory tab) {
-    final items = _feeds[tab.id]?.items ?? const <Drama>[];
+    final items = _visible(_feeds[tab.id]?.items ?? const <Drama>[]);
     return featuredIn(tab) == null ? items : items.skip(1).toList();
   }
 

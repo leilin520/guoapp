@@ -716,6 +716,15 @@ class _FollowPageState extends State<FollowPage> {
                 icon: view.follows.isEmpty
                     ? Icons.bookmark_border_rounded
                     : Icons.search_off_rounded,
+                // 电视收藏为空时头部整行不渲染，给可聚焦的
+                // 返回按钮，方向键/确认键不全无反应。
+                action:
+                    AppScope.of(context).television && view.follows.isEmpty
+                    ? tr('返回')
+                    : null,
+                autofocus:
+                    AppScope.of(context).television && view.follows.isEmpty,
+                onAction: () => Navigator.of(context).maybePop(),
               ),
             ),
           )

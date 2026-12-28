@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 
 import '../../app_language.dart';
+import '../../bing_wallpaper.dart';
 import '../../content_translation.dart';
 import '../../desktop_icon.dart';
 import '../../dock_preferences.dart';
@@ -164,6 +165,7 @@ class AppearanceSettings extends StatelessWidget {
     final icon = desktopIconSupported
         ? const _DesktopIconSection()
         : null;
+    final wallpaper = _OnlineWallpaperSection(store: store);
     final background = _BackgroundSection(store: store);
     final interface = _Section(
       title: tr('界面与语言'),
@@ -241,7 +243,17 @@ class AppearanceSettings extends StatelessWidget {
         if (box.maxWidth < 920) {
           return Column(
             spacing: gap,
-            children: [theme, palette, background, ?icon, ?dock, ?header, interface, content],
+            children: [
+              theme,
+              palette,
+              wallpaper,
+              background,
+              ?icon,
+              ?dock,
+              ?header,
+              interface,
+              content,
+            ],
           );
         }
         return Row(
@@ -252,7 +264,15 @@ class AppearanceSettings extends StatelessWidget {
               flex: 6,
               child: Column(
                 spacing: gap,
-                children: [theme, palette, background, ?icon, ?dock, ?header],
+                children: [
+                  theme,
+                  palette,
+                  wallpaper,
+                  background,
+                  ?icon,
+                  ?dock,
+                  ?header,
+                ],
               ),
             ),
             Expanded(
@@ -266,6 +286,328 @@ class AppearanceSettings extends StatelessWidget {
   }
 }
 
+
+/// 在线壁纸：必应最近六天壁纸，点一张下载 1920x1080 原图设为
+/// 全局背景，不透明度沿用自定义背景的滑杆。进外观页按当日接口
+/// 拉取（同日走内存缓存，跨天换新六张）；加载/失败只在本区块
+/// 占位重试，不影响其他设置。
+class _OnlineWallpaperSection extends StatefulWidget {
+  const _OnlineWallpaperSection({required this.store});
+  final LocalStore store;
+
+  @override
+  State<_OnlineWallpaperSection> createState() =>
+      _OnlineWallpaperSectionState();
+}
+
+class _OnlineWallpaperSectionState extends State<_OnlineWallpaperSection> {
+  List<BingWallpaper>? _wallpapers;
+  var _loading = true;
+  var _failed = false;
+  String? _applying;
+  var _requestedDay = '';
+  var _dayRefreshQueued = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool force = false}) async {
+    _requestedDay = wallpaperDayKey();
+    if (!_loading || _failed) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
+    try {
+      final wallpapers = await fetchBingWallpapers(forceRefresh: force);
+      if (!mounted) return;
+      setState(() {
+        _wallpapers = wallpapers;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        // 已有旧六张时静默保留，只在无数据时显示失败重试。
+        _failed = _wallpapers == null;
+      });
+    }
+  }
+
+  Future<void> _apply(BingWallpaper wallpaper) async {
+    if (_applying != null) return;
+    if (widget.store.backgroundImage == wallpaper.fileName) return;
+    setState(() => _applying = wallpaper.startDate);
+    try {
+      final bytes = await downloadBingWallpaper(wallpaper);
+      final root = widget.store.files.root;
+      await root.create(recursive: true);
+      final name = wallpaper.fileName;
+      await File(path.join(root.path, name)).writeAsBytes(bytes, flush: true);
+      // 与选本地图一致：换掉旧背景文件；其余必应壁纸一并清掉，
+      // 只留当前一张，避免按天攒文件。
+      final old = widget.store.backgroundImage;
+      if (old.isNotEmpty && old != name) {
+        try {
+          await File(path.join(root.path, old)).delete();
+        } catch (_) {}
+      }
+      try {
+        await for (final entity in root.list()) {
+          final base = path.basename(entity.path);
+          if (entity is File &&
+              base.startsWith('bing-wallpaper-') &&
+              base != name) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+      await widget.store.setBackgroundImage(name);
+      PaintingBinding.instance.imageCache.clear();
+    } catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('背景图设置失败：{0}', [failure]))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _applying = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 页面开着跨过午夜时，下一次重建自动换新一天的六张。
+    if (!_loading &&
+        !_dayRefreshQueued &&
+        _requestedDay != wallpaperDayKey()) {
+      _dayRefreshQueued = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _dayRefreshQueued = false;
+        if (mounted) _load();
+      });
+    }
+    final colors = Theme.of(context).colorScheme;
+    return _Section(
+      title: tr('在线壁纸'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              tr('必应每日壁纸，点击设为背景'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: _body(context),
+        ),
+      ],
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final wallpapers = _wallpapers;
+    if (wallpapers != null) {
+      return _grid(wallpapers.length, (index) => _cell(wallpapers[index]));
+    }
+    if (_failed) {
+      final colors = Theme.of(context).colorScheme;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_off_outlined, color: colors.onSurfaceVariant),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                tr('壁纸加载失败，请检查网络'),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            FocusRing(
+              radius: 999,
+              child: TextButton(
+                onPressed: () => _load(force: true),
+                child: Text(tr('重试')),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    // 加载中：六个占位格，高度与真图一致，页面不跳。
+    return _grid(6, (_) => _placeholder());
+  }
+
+  Widget _grid(int count, Widget Function(int index) cell) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = box.maxWidth >= 780 ? 6 : 3;
+        const gap = 8.0;
+        return Column(
+          spacing: gap,
+          children: [
+            for (var start = 0; start < count; start += columns)
+              Row(
+                spacing: gap,
+                children: [
+                  for (var index = start; index < start + columns; index++)
+                    Expanded(
+                      child: index < count
+                          ? cell(index)
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _placeholder() {
+    final colors = Theme.of(context).colorScheme;
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: glassSurface(
+            context,
+            colors.surfaceContainerHighest,
+            alpha: 0.6,
+          ),
+          shape: smoothShape(AppRadius.item),
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(BingWallpaper wallpaper) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = widget.store.backgroundImage == wallpaper.fileName;
+    final applying = _applying == wallpaper.startDate;
+    final raw = wallpaper.startDate;
+    final date = raw.length == 8
+        ? '${raw.substring(0, 4)}-${raw.substring(4, 6)}-${raw.substring(6, 8)}'
+        : raw;
+    final caption = wallpaper.title.isEmpty
+        ? date
+        : '$date · ${wallpaper.title}';
+    Widget cell = FocusRing(
+      radius: AppRadius.item,
+      child: Material(
+        color: colors.surfaceContainerHighest,
+        animationDuration: Duration.zero,
+        shape: smoothShape(
+          AppRadius.item,
+          side: BorderSide(
+            color: selected ? colors.primary : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _applying == null ? () => _apply(wallpaper) : null,
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.network(
+                  wallpaper.thumbUrl,
+                  fit: BoxFit.cover,
+                  cacheWidth: 640,
+                  loadingBuilder: (_, child, progress) =>
+                      progress == null ? child : _placeholder(),
+                  errorBuilder: (_, _, _) => Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.55),
+                        ],
+                      ),
+                    ),
+                    child: Text(
+                      caption,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ),
+                if (selected)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Icon(
+                      Icons.check_circle_rounded,
+                      size: 20,
+                      color: colors.primary,
+                      shadows: const [
+                        Shadow(color: Colors.white, blurRadius: 6),
+                      ],
+                    ),
+                  ),
+                if (applying)
+                  ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    child: const Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (wallpaper.copyright.isNotEmpty) {
+      cell = Tooltip(message: wallpaper.copyright, child: cell);
+    }
+    return Semantics(selected: selected, button: true, child: cell);
+  }
+}
 
 /// 自定义背景：选一张本地图片做全局背景，不透明度滑杆调节。
 class _BackgroundSection extends StatefulWidget {

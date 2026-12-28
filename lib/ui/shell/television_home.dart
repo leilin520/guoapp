@@ -30,20 +30,22 @@ import '../widgets/search_field.dart';
 import 'app_shell.dart' show openPage;
 
 /// 电视唯一一级界面（2.1/2.2）：顶行上移、向两边延展成一整条
-/// 胶囊气泡（映果/缩小后的胶囊搜索框/刷新/主题/日期时间），
-/// 分类行胶囊气泡、点按进二级分类视频界面（焦点横移不换内容），
-/// 左列与底部海报固定「今日剧集」不随分类变，中间直播左右
-/// 收窄给左海报列与右列横版胶囊按钮（点播/收藏/历史记录/
-/// 我的/书架，图标+文字横排，全部推二级页）让位；主题按钮
-/// 直达外观界面、无左侧设置栏。整页（及 iptv 页电视形态）
-/// 统一胶囊气泡：大圆角 + 毛玻璃面 + 细边框。
+/// 胶囊气泡（自绘渐变艺术字「映果」/胶囊气泡搜索框/刷新/主题/
+/// 日期时间），分类行胶囊气泡、点按进二级分类视频界面（焦点
+/// 横移不换内容），左列胶囊按钮（点播/收藏/历史记录/我的/书架，
+/// 与分类按钮同高同字号、顶部对齐成簇，全部推二级页），中间
+/// 直播左右收窄，右列与底部海报固定「今日剧集」不随分类变、
+/// 只显横版 16:9 封面不显剧名；底排封面整宽铺在左列按钮与
+/// 右列封面下方，不与任何按钮重合。主题按钮直达外观界面、无
+/// 左侧设置栏。整页（及 iptv 页电视形态）统一胶囊气泡：大圆角
+/// + 毛玻璃面 + 细边框。
 /// 手机/平板不走这里，仍是原胶囊底栏标签页。
 ///
 /// 直播按钮封面：有直播源时每分钟从首个直播源的第一个频道
 /// 抽一帧画面（FFmpegKit），失败保留电视图/上一帧；无源只显
 /// 电视图。点按走 [onOpenLive]（openLivePlayer 续播/引导添加）。
-/// 左下海报固定分区：永远「今日剧集」，不随分类焦点/点按变化；
-/// 该分区拉取失败时回退首个分区，避免左下整片空白。
+/// 右列/底排海报固定分区：永远「今日剧集」，不随分类焦点/
+/// 点按变化；该分区拉取失败时回退首个分区，避免整片空白。
 DiscoverSection? televisionTodaySection(List<DiscoverSection> sections) {
   for (final section in sections) {
     if (section.title == '今日剧集') return section;
@@ -52,22 +54,39 @@ DiscoverSection? televisionTodaySection(List<DiscoverSection> sections) {
 }
 
 /// 电视主页横向布局指标（[width] 为内容区宽）：直播左右收窄
-/// （约占 63%–73%，旧版约 77%），让出的宽度给左海报列与右列
-/// 横版胶囊按钮；搜索框定宽缩小（旧版 Expanded 占满顶行）。
+/// （约占 63%–73%，旧版约 77%），让出的宽度给左列胶囊按钮与
+/// 右列横版封面（右列略宽，横版封面更舒展）；搜索框定宽缩小
+/// （旧版 Expanded 占满顶行）。
 ({double leftWidth, double liveWidth, double rightWidth, double searchWidth})
 televisionHomeLayout(double width) {
-  final leftWidth = (width * 0.14).clamp(132.0, 220.0);
-  final rightWidth = (width * 0.15).clamp(164.0, 240.0);
+  // 窄宽（手机上手动选电视模式等）时左右列下限等比收缩，
+  // 保证 liveWidth 不为负（负宽 SizedBox 必布局错误）；
+  // 正常电视宽度（≥332）与原指标完全一致。
+  final squeeze = ((width - 36) / 296).clamp(0.0, 1.0);
+  final leftWidth = (width * 0.14).clamp(132.0 * squeeze, 220.0);
+  final rightWidth = (width * 0.15).clamp(164.0 * squeeze, 240.0);
   return (
     leftWidth: leftWidth,
-    liveWidth: width - leftWidth - rightWidth - 36,
+    liveWidth: (width - leftWidth - rightWidth - 36).clamp(
+      0.0,
+      double.infinity,
+    ),
     rightWidth: rightWidth,
-    searchWidth: (width * 0.34).clamp(300.0, 520.0),
+    searchWidth: (width * 0.34).clamp(300.0, 520.0).clamp(0.0, width / 2),
   );
 }
 
+/// 分类胶囊与左列按钮共用尺寸：同高、同字号、同胶囊样式
+/// （搜索框亦同高，顶行与分类行节奏一致）。
+const _tvChipHeight = 46.0;
+const _tvChipFontSize = 16.0;
+
+/// 底排横版封面卡定宽；高 = 内边距 6*2 + (宽-12)*9/16。
+const _tvBottomCoverWidth = 232.0;
+const _tvBottomCoverHeight = 136.0;
+
 /// 胶囊气泡面：毛玻璃半透明底（背景图开启时透出）+ 细边框
-/// + 柔和投影。电视主页顶行/分类/海报/右列按钮统一用它。
+/// + 柔和投影。电视主页顶行/分类/海报/左列按钮统一用它。
 BoxDecoration _bubbleDecoration(
   BuildContext context, {
   required double radius,
@@ -137,7 +156,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
 
   bool get _canBrowse => widget.store.canBrowse;
 
-  /// 左下海报固定「今日剧集」，与分类行当前高亮无关。
+  /// 右列/底排海报固定「今日剧集」，与分类行当前高亮无关。
   DiscoverSection? get _todaySection =>
       televisionTodaySection(_feed?.sections ?? const <DiscoverSection>[]);
 
@@ -253,7 +272,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
     widget.onOpenLive();
   }
 
-  /// 分类点按进二级分类视频界面；主页左下海报仍固定今日剧集。
+  /// 分类点按进二级分类视频界面；主页右列/底排仍固定今日剧集。
   void _openCategory(int index) {
     final sections = _feed?.sections ?? const <DiscoverSection>[];
     if (index < 0 || index >= sections.length) return;
@@ -410,10 +429,10 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    // 左下固定今日剧集：分类焦点/点按都不换这里的内容。
+    // 右列/底排固定今日剧集：分类焦点/点按都不换这里的内容。
     final section = _todaySection;
     final items = section?.items ?? const <DiscoverItem>[];
-    final leftItems = items.take(4).toList();
+    final rightItems = items.take(4).toList();
     final bottomItems = items.skip(4).toList();
     return Scaffold(
       body: SafeArea(
@@ -430,49 +449,47 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                   _topRow(layout.searchWidth),
                   _categoryRow(),
                   Expanded(
-                    child: Row(
-                      spacing: 18,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: Column(
+                      spacing: 14,
                       children: [
                         Expanded(
-                          child: Column(
-                            spacing: 14,
+                          child: Row(
+                            spacing: 18,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: Row(
-                                  spacing: 18,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    SizedBox(
-                                      width: layout.leftWidth,
-                                      child: _leftPosters(
-                                        section,
-                                        leftItems,
-                                        layout.leftWidth,
-                                      ),
-                                    ),
-                                    // 中间直播左右收窄：宽度由布局
-                                    // 指标定死，不再 Expanded 占满。
-                                    SizedBox(
-                                      width: layout.liveWidth,
-                                      child: _liveButton(),
-                                    ),
-                                  ],
+                              // 左列五按钮与分类同高、顶部对齐
+                              // 成簇；簇下方留空，底排封面整宽
+                              // 铺在其下方，不与我的/书架重合，
+                              // 遥控下移直达底排、上移回按钮列，
+                              // 右移进直播。
+                              SizedBox(
+                                width: layout.leftWidth,
+                                child: _leftColumn(),
+                              ),
+                              // 中间直播左右收窄：宽度由布局
+                              // 指标定死，不再 Expanded 占满；
+                              // 左移回按钮列、右移进右列封面。
+                              SizedBox(
+                                width: layout.liveWidth,
+                                child: _liveButton(),
+                              ),
+                              // 右列横版封面纵排（今日剧集前 4）；
+                              // 左移回直播，下移到底排封面。
+                              SizedBox(
+                                width: layout.rightWidth,
+                                child: _rightPosters(
+                                  rightItems,
+                                  layout.rightWidth,
                                 ),
                               ),
-                              if (bottomItems.isNotEmpty)
-                                SizedBox(
-                                  height: 198,
-                                  child: _bottomPosters(section, bottomItems),
-                                ),
                             ],
                           ),
                         ),
-                        SizedBox(
-                          width: layout.rightWidth,
-                          child: _rightColumn(),
-                        ),
+                        if (bottomItems.isNotEmpty)
+                          SizedBox(
+                            height: _tvBottomCoverHeight,
+                            child: _bottomPosters(bottomItems),
+                          ),
                       ],
                     ),
                   ),
@@ -496,32 +513,52 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       child: Row(
         spacing: 14,
         children: [
-          Text(
-            tr('映果'),
-            style: TextStyle(
-              fontSize: 30,
-              fontWeight: FontWeight.w800,
-              color: colors.onSurface,
-              height: 1.1,
-            ),
-          ),
+          const _YingguoWordmark(),
           const Spacer(),
           SizedBox(
             width: searchWidth,
-            child: SearchField(
-              hint: tr('在所有站源中搜索'),
-              controller: _search,
-              height: 46,
-              capsule: true,
-              onSubmitted: _openGlobalSearch,
-              letterKeyboard: widget.store.televisionKeyboard,
+            // 与分类/左列一致的胶囊气泡：全圆角毛玻璃底 + 细
+            // 边框 + 焦点环放大。SearchField 自身填充色取主题
+            // surfaceContainer，此处局部置透明让气泡底透出
+            // （字母键盘弹窗用 surfaceContainerHigh，不受影响）；
+            // 聚焦时其 primary 全圆角描边与外层焦点环叠加。
+            child: FocusRing(
+              radius: 999,
+              scale: 1.03,
+              child: Container(
+                height: _tvChipHeight,
+                decoration: _bubbleDecoration(
+                  context,
+                  radius: 999,
+                  color: colors.surfaceContainerHighest.withValues(
+                    alpha: 0.72,
+                  ),
+                ),
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    colorScheme: colors.copyWith(
+                      surfaceContainer: Colors.transparent,
+                    ),
+                  ),
+                  child: SearchField(
+                    hint: tr('在所有站源中搜索'),
+                    controller: _search,
+                    height: _tvChipHeight,
+                    capsule: true,
+                    onSubmitted: _openGlobalSearch,
+                    letterKeyboard: widget.store.televisionKeyboard,
+                  ),
+                ),
+              ),
             ),
           ),
           const Spacer(),
           BarButton(
             icon: Icons.refresh_rounded,
             tooltip: tr('刷新'),
-            onPressed: _loading ? null : _refreshAll,
+            // 加载中保持可用（空操作）：disabled 会让遥控焦点
+            // 被 unfocus 且加载完不恢复。
+            onPressed: _loading ? () {} : _refreshAll,
           ),
           BarButton(
             icon: Icons.palette_outlined,
@@ -582,7 +619,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                 title: section.title,
                 selected: index == _sectionIndex,
                 // 点按（确认键）进二级分类界面；焦点横移只
-                // 移焦点环，不换左下固定今日剧集。
+                // 移焦点环，不换右列/底排固定今日剧集。
                 onTap: () => _openCategory(index),
               ),
           ],
@@ -591,57 +628,32 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
     );
   }
 
-  /// 左列：顶部「今日剧集」胶囊标签 + 海报气泡卡纵滑。
-  Widget _leftPosters(
-    DiscoverSection? section,
-    List<DiscoverItem> items,
-    double width,
-  ) {
+  /// 右列：固定「今日剧集」横版封面纵滑，只显封面不显剧名
+  /// （无顶部小标签；内容仍固定今日剧集、不随分类变）。
+  Widget _rightPosters(List<DiscoverItem> items, double width) {
     if (items.isEmpty) return _posterPlaceholder();
-    return Column(
-      spacing: 10,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          height: 36,
-          alignment: Alignment.center,
-          decoration: _bubbleDecoration(
-            context,
-            radius: 999,
-            color: Theme.of(context).colorScheme.primaryContainer,
-          ),
-          child: Text(
-            tr(section?.title ?? '今日剧集'),
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Theme.of(context).colorScheme.onPrimaryContainer,
+    return SingleChildScrollView(
+      key: const ValueKey('tv-home-right-today'),
+      clipBehavior: Clip.none,
+      child: Column(
+        spacing: 14,
+        children: [
+          for (final item in items)
+            _TelevisionPosterCard(
+              item: item,
+              width: width,
+              coverOnly: true,
+              onTap: () => _openGlobalSearch(item.title),
             ),
-          ),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            key: const ValueKey('tv-home-left-today'),
-            clipBehavior: Clip.none,
-            child: Column(
-              spacing: 14,
-              children: [
-                for (final item in items)
-                  _TelevisionPosterCard(
-                    item: item,
-                    width: width,
-                    onTap: () => _openGlobalSearch(item.title),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _bottomPosters(DiscoverSection? section, List<DiscoverItem> items) {
+  /// 底排：固定「今日剧集」横版封面横滑，只显封面不显剧名；
+  /// 整宽铺在左列按钮/直播/右列封面下方，与任何按钮不重合；
+  /// 上移按横坐标回左列按钮、直播或右列封面。
+  Widget _bottomPosters(List<DiscoverItem> items) {
     return SingleChildScrollView(
       key: const ValueKey('tv-home-bottom-today'),
       scrollDirection: Axis.horizontal,
@@ -653,7 +665,8 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           for (final item in items)
             _TelevisionPosterCard(
               item: item,
-              width: 118,
+              width: _tvBottomCoverWidth,
+              coverOnly: true,
               onTap: () => _openGlobalSearch(item.title),
             ),
         ],
@@ -830,7 +843,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
     ),
   );
 
-  Widget _rightColumn() {
+  Widget _leftColumn() {
     final entries = <(IconData, String, VoidCallback, bool)>[
       (Icons.explore_outlined, tr('点播'), _openExplore, _canBrowse),
       (Icons.bookmark_border_rounded, tr('收藏'), _openFollow, true),
@@ -848,17 +861,27 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
         true,
       ),
     ];
-    return Column(
-      spacing: 12,
-      children: [
-        for (final (icon, label, onTap, enabled) in entries)
-          Expanded(child: _rightEntry(icon, label, onTap, enabled)),
-      ],
+    // 与分类按钮同高同字号后不再撑满整列：顶部对齐成簇，
+    // 簇下留空给整宽底排封面，焦点下移直达底排。矮屏
+    // （簇高 270 超过上区）时纵滑兜底，不溢出报错。
+    return SingleChildScrollView(
+      clipBehavior: Clip.none,
+      child: Column(
+        spacing: 10,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (icon, label, onTap, enabled) in entries)
+            _leftEntry(icon, label, onTap, enabled),
+        ],
+      ),
     );
   }
 
-  /// 右列横版胶囊按钮：图标圆圈 + 文字横排，整颗气泡。
-  Widget _rightEntry(
+  /// 左列胶囊按钮：与分类芯片同高（46）、同字号（16）、同
+  /// 胶囊气泡样式，仅多一个小图标；无图标圆圈、无箭头。
+  /// 横向内边距 18（分类 22）：左列略窄于原右列，窄宽时
+  /// 「历史记录」+图标不被省略号截断。
+  Widget _leftEntry(
     IconData icon,
     String label,
     VoidCallback onTap,
@@ -869,7 +892,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       opacity: enabled ? 1 : 0.45,
       child: FocusRing(
         radius: 999,
-        scale: 1.04,
+        scale: 1.05,
         child: Container(
           decoration: _bubbleDecoration(context, radius: 999),
           child: Material(
@@ -879,39 +902,23 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
             child: InkWell(
               key: ValueKey('tv-home-entry-$label'),
               onTap: onTap,
-              child: Padding(
+              child: Container(
+                height: _tvChipHeight,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: Row(
-                  spacing: 12,
+                  spacing: 10,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 24,
-                        color: colors.onPrimaryContainer,
-                      ),
-                    ),
+                    Icon(icon, size: 20, color: colors.onSurfaceVariant),
                     Expanded(
                       child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 17,
+                          fontSize: _tvChipFontSize,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 20,
-                      color: colors.onSurfaceVariant,
                     ),
                   ],
                 ),
@@ -925,8 +932,114 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
 }
 
 
+/// 左上角「映果」艺术字：纯排版自绘——主题色渐变填充 + 宽字距
+/// + 细描边 + 柔和投影，下方一道渐变弧线收尾。不用任何第三方
+/// 字体/商标素材，字形仍是系统字体、保持可读；英文界面
+/// （Yingguo）自动缩小字号收字距，不挤顶行。
+class _YingguoWordmark extends StatelessWidget {
+  const _YingguoWordmark();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = tr('映果');
+    final compact = text.length > 2;
+    final style = TextStyle(
+      fontSize: compact ? 23 : 30,
+      fontWeight: FontWeight.w900,
+      letterSpacing: compact ? 1.5 : 7,
+      height: 1.1,
+    );
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [colors.primary, colors.tertiary],
+    );
+    return Semantics(
+      label: text,
+      child: ExcludeSemantics(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Stack(
+              children: [
+                // 描边层：同字形描一圈半透明轮廓，托住渐变字。
+                Text(
+                  text,
+                  style: style.copyWith(
+                    foreground: Paint()
+                      ..style = PaintingStyle.stroke
+                      ..strokeWidth = 1.1
+                      ..color = colors.onSurface.withValues(alpha: 0.28),
+                  ),
+                ),
+                ShaderMask(
+                  shaderCallback: (bounds) => gradient.createShader(bounds),
+                  blendMode: BlendMode.srcIn,
+                  child: Text(
+                    text,
+                    style: style.copyWith(
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(
+                          color: colors.primary.withValues(alpha: 0.35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            // 收尾弧线：与字同渐变的自绘细弧，宽随字宽。
+            CustomPaint(
+              size: Size(compact ? 96 : 74, 5),
+              painter: _WordmarkArcPainter(gradient),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 艺术字下方渐变弧线（自绘，无素材）。
+class _WordmarkArcPainter extends CustomPainter {
+  const _WordmarkArcPainter(this.gradient);
+
+  final LinearGradient gradient;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final path = Path()
+      ..moveTo(1, size.height - 1.5)
+      ..quadraticBezierTo(
+        size.width / 2,
+        -size.height * 0.6,
+        size.width - 1,
+        size.height - 1.5,
+      );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round
+        ..shader = gradient.createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WordmarkArcPainter oldDelegate) =>
+      oldDelegate.gradient != gradient;
+}
+
 /// 分类胶囊气泡芯片：主页与二级分类页共用。点按才动作，
-/// 焦点横移不切换内容（左下固定今日剧集）。
+/// 焦点横移不切换内容（右列/底排固定今日剧集）。
 class _TelevisionCategoryChip extends StatelessWidget {
   const _TelevisionCategoryChip({
     required this.title,
@@ -958,13 +1071,13 @@ class _TelevisionCategoryChip extends StatelessWidget {
             key: ValueKey('tv-home-category-$title'),
             onTap: onTap,
             child: Container(
-              height: 46,
+              height: _tvChipHeight,
               padding: const EdgeInsets.symmetric(horizontal: 22),
               alignment: Alignment.center,
               child: Text(
                 tr(title),
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: _tvChipFontSize,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected
                       ? colors.onPrimaryContainer
@@ -980,20 +1093,24 @@ class _TelevisionCategoryChip extends StatelessWidget {
 }
 
 /// 海报气泡卡：整卡胶囊气泡底，封面内嵌大圆角，标题/评分在下。
+/// [coverOnly] 时（主页右列/底排）只显横版 16:9 封面：无剧名、
+/// 无年份、无评分角标，剧名只作无障碍标签。
 class _TelevisionPosterCard extends StatelessWidget {
   const _TelevisionPosterCard({
     required this.item,
     required this.onTap,
     this.width,
     this.autofocus = false,
+    this.coverOnly = false,
   });
 
   final DiscoverItem item;
   final VoidCallback onTap;
 
-  /// 定宽（主页左列/底行）；null 时撑满网格格宽（二级页）。
+  /// 定宽（主页右列/底排）；null 时撑满网格格宽（二级页）。
   final double? width;
   final bool autofocus;
+  final bool coverOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -1001,6 +1118,47 @@ class _TelevisionPosterCard extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final cardWidth = width ?? box.maxWidth;
+        if (coverOnly) {
+          return SizedBox(
+            width: cardWidth,
+            child: Semantics(
+              button: true,
+              label: item.title,
+              child: FocusRing(
+                radius: 22,
+                scale: 1.05,
+                child: Container(
+                  decoration: _bubbleDecoration(context, radius: 22),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(22),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: ValueKey('tv-home-poster-${item.id}'),
+                      autofocus: autofocus,
+                      onTap: onTap,
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: _TelevisionCover(
+                              item: item,
+                              // 竖版海报裁横版：取景偏上，保人脸/
+                              // 主视觉，不只剩中段。
+                              alignment: const Alignment(0, -0.35),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         final coverWidth = cardWidth - 16;
         return SizedBox(
           width: cardWidth,
@@ -1098,9 +1256,13 @@ class _TelevisionPosterCard extends StatelessWidget {
 }
 
 class _TelevisionCover extends StatelessWidget {
-  const _TelevisionCover({required this.item});
+  const _TelevisionCover({
+    required this.item,
+    this.alignment = Alignment.center,
+  });
 
   final DiscoverItem item;
+  final Alignment alignment;
 
   @override
   Widget build(BuildContext context) {
@@ -1116,6 +1278,7 @@ class _TelevisionCover extends StatelessWidget {
     return Image.network(
       item.cover,
       fit: BoxFit.cover,
+      alignment: alignment,
       gaplessPlayback: true,
       cacheWidth: 360,
       headers: {

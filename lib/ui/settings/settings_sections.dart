@@ -502,6 +502,22 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _privacy(BuildContext context) {
     final television = AppScope.of(context).television;
     return [
+      // 青少年模式手机/平板/电视都显示，不受 television 条件限制。
+      SettingsCard(
+        children: [
+          SwitchTile(
+            title: tr('青少年模式'),
+            subtitle: store.profile.admin
+                ? tr('开启后隐藏限制级源的内容（点播、搜索、收藏、历史与书架）')
+                : adminOnly,
+            value: store.youthMode,
+            onChanged: store.profile.admin
+                ? (value) =>
+                      saveSetting(context, () => store.setYouthMode(value))
+                : null,
+          ),
+        ],
+      ),
       SettingsCard(
         children: [
           ValueTile<String>(

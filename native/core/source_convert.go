@@ -664,6 +664,7 @@ func validStaticHost(host string) bool {
 var (
 	ruleTitlePattern = regexp.MustCompile(`(?m)(?:^|[,{\n])\s*['"]?title['"]?\s*:\s*['"]([^'"]{1,40})['"]`)
 	atNamePattern    = regexp.MustCompile(`(?m)@name\s+([^\n*]{1,40})`)
+	lanUploadPrefixPattern = regexp.MustCompile(`^lan-[0-9a-f]{24}-`)
 )
 
 func extractJSName(source, origin, kind string) string {
@@ -766,6 +767,9 @@ func originFileName(origin string) string {
 	if unescaped, err := url.PathUnescape(name); err == nil {
 		name = unescaped
 	}
+	// 局域网上传落盘名带 lan-<24位hex>- 前缀（防并发覆盖），
+	// 命名回落到文件名时剥掉，别把 token 带进源名。
+	name = lanUploadPrefixPattern.ReplaceAllString(name, "")
 	name = strings.TrimSuffix(name, path.Ext(name))
 	name = cleanSourceName(name)
 	if isGenericSourceName(name) || len([]rune(name)) < 2 {

@@ -308,7 +308,12 @@ class AppShellState extends State<AppShell>
     if (tab == AppTab.live) return _openLive();
     _settleBars(0);
     _visitedTabs.add(tab);
-    setState(() => _tab = tab);
+    // 切标签即作废双击退出窗口，不能跨导航凑满双击。
+    _exitWindow?.cancel();
+    setState(() {
+      _tab = tab;
+      _exitWindow = null;
+    });
     if (tab == AppTab.follow) _followUpdater?.trigger();
   }
 
@@ -400,8 +405,17 @@ class AppShellState extends State<AppShell>
     _select(home);
   }
 
+  void _clearExitWindow() {
+    _exitWindow?.cancel();
+    if (mounted && _exitWindow != null) {
+      setState(() => _exitWindow = null);
+    }
+  }
+
   void _armExit() {
     const window = Duration(seconds: 2);
+    // 旧 timer 必须先取消，否则它会在原定时刻提前清掉新窗口。
+    _exitWindow?.cancel();
     setState(() {
       _exitWindow = Timer(window, () {
         if (mounted) setState(() => _exitWindow = null);
@@ -437,6 +451,12 @@ class AppShellState extends State<AppShell>
       // 历史/我的/书架/搜索/详情都推根导航二级页，返回逐级
       // 弹回主页；主页上返回第一次提示、第二次（2 秒内）退出。
       // Shell 服务（下载/合并/收藏更新）下传主页再转二级页。
+      // 推二级页后主页被盖住：作废双击退出窗口，回主页再按
+      // 返回必须重新提示，不能跨导航凑满双击直接退出。
+      if (_exitWindow != null &&
+          !(ModalRoute.isCurrentOf(context) ?? true)) {
+        scheduleMicrotask(_clearExitWindow);
+      }
       return PopScope(
         canPop: _exitWindow != null,
         onPopInvokedWithResult: (didPop, _) {
@@ -501,6 +521,9 @@ class AppShellState extends State<AppShell>
     final foreground = ModalRoute.isCurrentOf(context) ?? true;
     final pages = ShellForeground(foreground: foreground, child: stack);
     final covered = _navigator?.canPop() ?? false;
+    if (covered && _exitWindow != null) {
+      scheduleMicrotask(_clearExitWindow);
+    }
     return PopScope(
       canPop: _exitWindow != null && _tab == home && !covered,
       onPopInvokedWithResult: (didPop, _) {

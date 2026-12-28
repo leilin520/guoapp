@@ -45,6 +45,11 @@ class ExplorePageState extends State<ExplorePage> {
   final _scroll = ScrollController();
   final _search = TextEditingController();
   final _tabsKey = GlobalKey();
+
+  /// 电视顶行（换源+分类）在空/有内容时互斥地挂在两处：
+  /// GlobalKey 保住元素与焦点节点，数据到达时焦点不被
+  /// 换源按钮重挂载丢掉、再被首张海报 autofocus 抢走。
+  final _televisionTabsKey = GlobalKey();
   final _refreshKey = GlobalKey<PullRefreshState>();
   final _pages = <String, _CategoryPageState>{};
   late final _translationListenable = Listenable.merge([
@@ -165,14 +170,13 @@ class ExplorePageState extends State<ExplorePage> {
         scale: 1.05,
         child: Tooltip(
           message: tr('切换站源'),
-          child: TextButton.icon(
+          child: TextButton(
             key: const ValueKey('tv-source-switch'),
             onPressed: () => pickSource(context, widget.store),
-            icon: const Icon(Icons.swap_horiz_rounded, size: 19),
-            label: ConstrainedBox(
+            child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),
               child: Text(
-                tr('换源 · {0}', [source.name]),
+                source.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -332,11 +336,21 @@ class ExplorePageState extends State<ExplorePage> {
                               ? tr('站源以模块的形式提供，请在 我的 › 模块 安装。')
                               : tr('请联系管理员安装站源模块。'),
                           icon: Icons.extension_off_rounded,
+                          // 电视空状态给可聚焦的返回按钮，
+                          // 方向键/确认键不全无反应。
+                          action: tr('返回'),
+                          autofocus: true,
+                          onAction: () =>
+                              Navigator.of(context).maybePop(),
                         )
                       : StatusView(
                           title: tr('暂无可用站源'),
                           message: tr('请在 我的 › 模块 中开启站源，或联系管理员开放权限。'),
                           icon: Icons.public_off_rounded,
+                          action: tr('返回'),
+                          autofocus: true,
+                          onAction: () =>
+                              Navigator.of(context).maybePop(),
                         ),
                 ),
               ],
@@ -377,6 +391,7 @@ class ExplorePageState extends State<ExplorePage> {
       // 空列表与有内容两种状态共用这一行（tabs 两处互斥）。
       final tabs = television
           ? Row(
+              key: _televisionTabsKey,
               children: [
                 Padding(
                   padding: EdgeInsets.only(left: inset, right: 12),

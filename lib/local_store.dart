@@ -60,6 +60,7 @@ const _backupFlagDefaults = {
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
   'shareUsage': false,
+  'youthMode': false,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
@@ -266,6 +267,7 @@ class LocalStore extends ChangeNotifier {
     blurCoversButton,
     blurCoversLaunch,
     blurAllCovers,
+    youthMode,
     incognitoBrowse,
     canBrowse,
     sideBarExpanded,
@@ -304,6 +306,7 @@ class LocalStore extends ChangeNotifier {
       files.read(_usersFile),
     ]);
     _settings = loaded[0] as Map<String, Object?>;
+    _syncRestrictedOverrides();
     final users = loaded[1];
     SourceSite.arrange(sourceOrder);
     try {
@@ -663,11 +666,16 @@ class LocalStore extends ChangeNotifier {
     return leftover;
   }
 
+  /// 青少年模式下该站源内容是否隐藏（限制级源）。
+  bool youthHidden(String source) =>
+      youthMode && SourceSite.isAdult(source);
+
   bool allowsSource(String source) =>
       !locked &&
       SourceSite.isAvailable(source) &&
       profile.allows(source) &&
-      sourceEnabled(source);
+      sourceEnabled(source) &&
+      !youthHidden(source);
   List<SourceSite> get sources {
     _ensureSourceCacheCurrent();
     return _cachedSources ??= List.unmodifiable(
@@ -874,6 +882,19 @@ class LocalStore extends ChangeNotifier {
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
   bool get shareUsage => _backupFlag('shareUsage');
+  bool get youthMode => _backupFlag('youthMode');
+
+  /// 手动限制级标记（cms/js-py 源卡开关），与模块自带 adult
+  /// 合并为有效限制级（SourceSite.isAdult）。
+  Map<String, bool> get _restrictedOverrides => {
+    for (final entry in _map(_settings['restrictedOverrides']).entries)
+      if (entry.value == true && validSourceId(entry.key)) entry.key: true,
+  };
+
+  bool restrictedOverride(String id) => _restrictedOverrides[id] == true;
+
+  void _syncRestrictedOverrides() =>
+      SourceSite.setRestrictedOverrides(_restrictedOverrides.keys);
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -908,7 +929,10 @@ class LocalStore extends ChangeNotifier {
       return saved;
     }
     if (incognitoBrowse == 'adult') {
-      final safe = sources.where((site) => !site.adult).firstOrNull?.id;
+      final safe = sources
+          .where((site) => !SourceSite.isAdult(site.id))
+          .firstOrNull
+          ?.id;
       if (safe != null) return safe;
     }
     return sources.firstOrNull?.id ?? '';
@@ -1001,6 +1025,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> _saveSettings(Map<String, Object?> settings) async {
     await _write(_settingsFile, settings);
     _settings = settings;
+    _syncRestrictedOverrides();
     SourceSite.arrange(sourceOrder);
     _notify();
   }
@@ -1161,7 +1186,10 @@ class LocalStore extends ChangeNotifier {
                   allowsSource(_lastNonAdultSource!) &&
                   !SourceSite.isAdult(_lastNonAdultSource!)
               ? _lastNonAdultSource
-              : sources.where((site) => !site.adult).firstOrNull?.id;
+              : sources
+                    .where((site) => !SourceSite.isAdult(site.id))
+                    .firstOrNull
+                    ?.id;
           if (fallback != null) {
             settings['source'] = fallback;
             if (nextTransient == null && allowsSource(saved)) {
@@ -1259,6 +1287,32 @@ class LocalStore extends ChangeNotifier {
   Future<void> setDeleteAfterManualExport(bool value) =>
       _setting('deleteAfterManualExport', value);
   Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
+
+  /// 青少年模式与手动限制级标记都是全局设置，仅管理员可改，
+  /// 避免子用户自行关掉隐藏。开启青少年模式后限制级源经
+  /// allowsSource 全面隐藏：点播换源/当前源（source 自动切到
+  /// 非限制级源，原保存值保留，关闭后恢复）、搜索、收藏、
+  /// 历史、书架均不显示；记录本身不删。
+  Future<void> setYouthMode(bool value) => _queue(() async {
+    _requireAdmin();
+    await _saveSettings({..._settings, 'youthMode': value});
+  });
+
+  Future<void> setRestrictedOverride(String id, bool value) {
+    if (!validSourceId(id)) {
+      return Future.error(StateError(tr('站源无效')));
+    }
+    return _queue(() async {
+      _requireAdmin();
+      final overrides = {..._restrictedOverrides};
+      if (value) {
+        overrides[id] = true;
+      } else {
+        overrides.remove(id);
+      }
+      await _saveSettings({..._settings, 'restrictedOverrides': overrides});
+    });
+  }
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
@@ -2056,6 +2110,7 @@ class LocalStore extends ChangeNotifier {
       'header': headerPreferences.toJson(),
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
+      'restrictedOverrides': _restrictedOverrides,
       'sourceOrder': sourceOrder,
       'modules': modules.where(validSourceId).toSet().toList(),
       'libraries': libraries,
@@ -2115,6 +2170,18 @@ class LocalStore extends ChangeNotifier {
       if (switches is! Map ||
           switches.length > 100 ||
           switches.entries.any(
+            (entry) =>
+                entry.key is! String ||
+                !validSourceId(entry.key as String) ||
+                entry.value is! bool,
+          )) {
+        throw FormatException(tr('备份站源设置无效'));
+      }
+    }
+    if (data['restrictedOverrides'] case final Object overrides) {
+      if (overrides is! Map ||
+          overrides.length > 1000 ||
+          overrides.entries.any(
             (entry) =>
                 entry.key is! String ||
                 !validSourceId(entry.key as String) ||
@@ -2232,6 +2299,11 @@ class LocalStore extends ChangeNotifier {
           if (data[key] case final bool value) key: value,
         if (data['sourceSwitches'] case final Map switches)
           'sourceSwitches': switches,
+        if (data['restrictedOverrides'] case final Map overrides)
+          'restrictedOverrides': {
+            for (final entry in overrides.entries)
+              if (entry.value == true) entry.key: true,
+          },
         if (data['sourceOrder'] case final List order) 'sourceOrder': order,
         if (data['blurCoversLaunch'] case final String mode)
           'blurCoversLaunch': mode

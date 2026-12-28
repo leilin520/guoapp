@@ -566,6 +566,7 @@ const englishTexts = <String, String>{
   '读取内置存储 / U 盘需要授权': 'Reading internal storage / USB drives needs permission',
   '授权后才能浏览下载目录等位置；不授权也可以用局域网上传。': 'Grant access to browse Downloads and other folders; without it you can still upload over LAN.',
   '授权读取存储': 'Grant storage access',
+  '打不开系统授权设置，请改用局域网上传。': 'Could not open system permission settings. Use LAN upload instead.',
   '返回上级': 'Up one level',
   '导入所选（{0}）': 'Import selected ({0})',
   '没有可浏览的存储位置，可以用局域网上传。': 'No storage location to browse. You can upload over LAN.',
@@ -603,6 +604,11 @@ const englishTexts = <String, String>{
   '正在安装 {0} 个模块': 'Installing {0} modules',
   '各站源可访问的域名和功能，安装后可在「已安装」里查看。': 'Each source\'s accessible domains and features can be viewed under "Installed" after installation.',
   '限制级': 'Restricted',
+  '青少年模式': 'Youth mode',
+  '开启后隐藏限制级源的内容（点播、搜索、收藏、历史与书架）':
+      'Hides content from restricted sources (browse, search, favorites, history and bookshelf)',
+  '该源自带限制级标记，无法取消':
+      'This source is marked restricted by its module and cannot be unmarked',
   '包含 {0} 个限制级站源。': 'Includes {0} restricted sources.',
   '以下站点无法转换，已跳过：': 'These sources could not be converted and were skipped:',
   '安装失败的会跳过，完成后提示结果。':
@@ -1468,6 +1474,10 @@ const englishTexts = <String, String>{
   '渐变磨砂': 'Frosted gradient',
   '备份顶栏设置无效': 'Invalid top bar settings in backup',
   '在所有站源中搜索': 'Search all sources',
+  '在线壁纸': 'Online wallpapers',
+  '必应每日壁纸，点击设为背景':
+      'Bing daily wallpapers. Select one to set it as the background',
+  '壁纸加载失败，请检查网络': 'Could not load wallpapers. Check your connection',
   '自定义背景': 'Custom background',
   '选择背景图': 'Choose background image',
   '更换背景图': 'Change background image',

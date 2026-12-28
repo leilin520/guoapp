@@ -87,7 +87,12 @@ class _LocalFileBrowserDialogState extends State<_LocalFileBrowserDialog>
     final granted = await AppDevice.storageReadGranted();
     if (!mounted || granted == _granted) return;
     setState(() => _granted = granted);
-    if (granted) await _reload();
+    if (granted) {
+      // 授权前被 exists() 过滤掉的根目录（U 盘等）要重新
+      // 枚举，不能只刷新当前目录。
+      await _loadRoots();
+      if (_current != null) await _reload();
+    }
   }
 
   Future<void> _loadRoots() async {
@@ -134,6 +139,7 @@ class _LocalFileBrowserDialogState extends State<_LocalFileBrowserDialog>
       _roots = roots;
       _granted = granted;
       _loading = false;
+      _error = null;
     });
     _focusFirst();
   }
@@ -218,11 +224,25 @@ class _LocalFileBrowserDialogState extends State<_LocalFileBrowserDialog>
   }
 
   Future<void> _requestGrant() async {
-    final granted = await AppDevice.requestStorageRead();
+    bool granted;
+    try {
+      granted = await AppDevice.requestStorageRead();
+    } catch (_) {
+      // 系统授权设置页打不开（精简 TV 固件）：明确提示，
+      // 不能点了没反应。
+      if (mounted) {
+        setState(() {
+          _error = tr('打不开系统授权设置，请改用局域网上传。');
+          _loading = false;
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     if (granted) {
       setState(() => _granted = true);
-      await _reload();
+      await _loadRoots();
+      if (_current != null) await _reload();
     }
     // 跳设置页授权时 granted 为 false，回来由生命周期复查。
   }

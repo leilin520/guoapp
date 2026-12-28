@@ -88,6 +88,9 @@ class SourceSite {
   String get groupName => groupLabel.isEmpty ? name : groupLabel;
   String get entryName => entryLabel.isEmpty ? name : entryLabel;
 
+  /// 手动标记的限制级站源 id（cms/js-py 源卡开关），由 LocalStore
+  /// 加载/变更时同步；与 install 相互独立，任一先到都不丢标记。
+  static Set<String> _restrictedOverrides = const {};
   static List<SourceSite> _installed = const [];
   static List<String> _order = const [];
   static List<SourceSite> _all = const [];
@@ -127,7 +130,28 @@ class SourceSite {
   static List<SourceSite> get values => _available;
   static bool isAvailable(String id) => _availableIds.contains(id);
   static bool isKnown(String id) => _byId.containsKey(id);
-  static bool isAdult(String id) => _byId[id]?.adult ?? false;
+  static void setRestrictedOverrides(Iterable<String> ids) {
+    _restrictedOverrides = Set.unmodifiable(ids.where((id) => id.isNotEmpty));
+  }
+
+  static bool restrictedOverride(String id) =>
+      _restrictedOverrides.contains(id);
+
+  /// 有效限制级：模块自带 adult、手动标记，或同组（group）任一
+  /// 站源限制级。drama.source 一般是站源 id，偶有 group id 口径，
+  /// 两种都认，避免青少年模式漏过滤。
+  static bool isAdult(String id) {
+    if (_restrictedOverrides.contains(id)) return true;
+    final site = _byId[id];
+    if (site != null) {
+      return site.adult || _restrictedOverrides.contains(site.groupId);
+    }
+    return _all.any(
+      (site) =>
+          site.groupId == id &&
+          (site.adult || _restrictedOverrides.contains(site.id)),
+    );
+  }
   static SourceSite byId(String id) =>
       _byId[id] ?? SourceSite(id, id, '', available: false);
 }

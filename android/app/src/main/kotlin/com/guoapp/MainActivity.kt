@@ -650,7 +650,17 @@ class MainActivity : FlutterActivity() {
                                             Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                                         )
                                     }.isSuccess
-                                    result.success(opened && storageReadGranted())
+                                    // 设置页打不开（精简 TV 固件）要报错让
+                                    // 界面提示，不能与「已跳设置页」同为 false。
+                                    if (opened) {
+                                        result.success(storageReadGranted())
+                                    } else {
+                                        result.error(
+                                            "settings_unavailable",
+                                            "打不开系统授权设置",
+                                            null
+                                        )
+                                    }
                                 }
                                 permissionResult != null ->
                                     result.error("permission_pending", "正在申请存储权限", null)

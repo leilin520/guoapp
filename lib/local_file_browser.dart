@@ -65,14 +65,23 @@ Future<List<BrowserEntry>> listBrowserEntries(
   await for (final entity in Directory(directory).list(followLinks: false)) {
     final name = path.basename(entity.path);
     if (name.startsWith('.')) continue;
-    if (entity is Directory) {
+    // 符号链接（U 盘挂载点常见）按目标类型展示，断链跳过；
+    // followLinks:false 时 Link 既不是 Directory 也不是 File。
+    var isDirectory = entity is Directory;
+    var isFile = entity is File;
+    if (entity is Link) {
+      final type = await FileSystemEntity.type(entity.path);
+      isDirectory = type == FileSystemEntityType.directory;
+      isFile = type == FileSystemEntityType.file;
+    }
+    if (isDirectory) {
       entries.add(
         BrowserEntry(path: entity.path, name: name, isDirectory: true),
       );
-    } else if (entity is File && browserFileMatches(name, extensions)) {
+    } else if (isFile && browserFileMatches(name, extensions)) {
       var size = 0;
       try {
-        size = await entity.length();
+        size = await File(entity.path).length();
       } catch (_) {}
       entries.add(
         BrowserEntry(
