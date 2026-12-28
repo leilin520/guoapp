@@ -682,15 +682,20 @@ class _BackgroundSectionState extends State<_BackgroundSection> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(14),
-              child: Opacity(
-                opacity: opacity.clamp(0.05, 1.0),
-                child: Image.file(
-                  File(store.backgroundImagePath),
-                  height: 110,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox(height: 110),
+              // 预览图按显示宽解码、modulate 乘不透明度：
+              // 拖滑竿时父级逐帧重建，不再全尺寸解码 +
+              // Opacity saveLayer 拖慢/闪烁。
+              child: Image.file(
+                File(store.backgroundImagePath),
+                height: 110,
+                width: double.infinity,
+                cacheWidth: 800,
+                fit: BoxFit.cover,
+                color: Colors.white.withValues(
+                  alpha: opacity.clamp(0.05, 1.0),
                 ),
+                colorBlendMode: BlendMode.modulate,
+                errorBuilder: (_, _, _) => const SizedBox(height: 110),
               ),
             ),
           ),

@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import 'contained_slider.dart';
-
+/// 设置滑竿（背景/顶栏/底栏不透明度等）。
+///
+/// 不用 Material Slider：它在滚动列表里横拖与纵滑手势
+/// 竞争、加上父级 onPreview 重建，真机出现只能点按、
+/// 拖不动。改自绘轨道 + 横拖手势：按下即定位、横拖
+/// 连续跟随，拖动中父级重建不换手势识别器；遥控/键盘
+/// 方向键在聚焦时调值（电视），无障碍增减同样可用。
 class SliderTile extends StatefulWidget {
   const SliderTile({
     super.key,
@@ -35,6 +41,52 @@ class SliderTile extends StatefulWidget {
 class _SliderTileState extends State<SliderTile> {
   double? _draft;
   bool _dragging = false;
+  bool _focused = false;
+
+  double get _value => (_draft ?? widget.value).clamp(widget.min, widget.max);
+
+  double get _fraction => widget.max > widget.min
+      ? ((_value - widget.min) / (widget.max - widget.min)).clamp(0.0, 1.0)
+      : 0;
+
+  double _snap(double value) {
+    var next = value.clamp(widget.min, widget.max);
+    final divisions = widget.divisions;
+    if (divisions != null && divisions > 0) {
+      final step = (widget.max - widget.min) / divisions;
+      next = widget.min + ((next - widget.min) / step).round() * step;
+      next = next.clamp(widget.min, widget.max);
+    }
+    return next;
+  }
+
+  void _preview(double value) {
+    final next = _snap(value);
+    if (next == _draft) return;
+    setState(() => _draft = next);
+    widget.onPreview?.call(next);
+  }
+
+  void _commit() {
+    _dragging = false;
+    final next = _draft;
+    widget.onPreview?.call(null);
+    if (next == null || next == widget.value) {
+      setState(() => _draft = null);
+    } else {
+      widget.onChanged(next);
+    }
+  }
+
+  void _adjust(int direction) {
+    final divisions = widget.divisions;
+    final step = divisions != null && divisions > 0
+        ? (widget.max - widget.min) / divisions
+        : (widget.max - widget.min) / 20;
+    _dragging = true;
+    _preview(_value + step * direction);
+    _commit();
+  }
 
   @override
   void didUpdateWidget(SliderTile oldWidget) {
@@ -46,14 +98,10 @@ class _SliderTileState extends State<SliderTile> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final value = _draft ?? widget.value;
-    final label = Text(
-      widget.label?.call(value) ?? '${(value * 100).round()}%',
-      style: theme.textTheme.bodyMedium?.copyWith(
-        color: colors.onSurfaceVariant,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
+    final value = _value;
+    final fraction = _fraction;
+    final labelText =
+        widget.label?.call(value) ?? '${(value * 100).round()}%';
     return Padding(
       padding: widget.padding,
       child: Column(
@@ -78,45 +126,86 @@ class _SliderTileState extends State<SliderTile> {
                   ],
                 ),
               ),
-              label,
+              Text(
+                labelText,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ],
           ),
-          SizedBox(
-            height: 40,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 4,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-              ),
-              child: MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(navigationMode: NavigationMode.directional),
-                child: ContainedSlider(
-                  slider: Slider(
-                    value: value.clamp(widget.min, widget.max),
-                    min: widget.min,
-                    max: widget.max,
-                    divisions: widget.divisions,
-                    label: widget.label?.call(value),
-                    semanticFormatterCallback: widget.label,
-                    onChangeStart: (_) => _dragging = true,
-                    onChanged: (next) {
-                      setState(() => _draft = next);
-                      widget.onPreview?.call(next);
-                    },
-                    onChangeEnd: (next) {
-                      _dragging = false;
-                      widget.onPreview?.call(null);
-                      if (next == widget.value) {
-                        setState(() => _draft = null);
-                      } else {
-                        widget.onChanged(next);
-                      }
-                    },
-                  ),
+          Semantics(
+            slider: true,
+            label: widget.title,
+            value: labelText,
+            increasedValue: widget.label?.call(
+              _snap(value + (widget.max - widget.min) / 20),
+            ),
+            decreasedValue: widget.label?.call(
+              _snap(value - (widget.max - widget.min) / 20),
+            ),
+            onIncrease: () => _adjust(1),
+            onDecrease: () => _adjust(-1),
+            child: FocusableActionDetector(
+              onShowFocusHighlight: (focused) =>
+                  setState(() => _focused = focused),
+              shortcuts: const {
+                SingleActivator(LogicalKeyboardKey.arrowLeft):
+                    _SliderAdjustIntent(-1),
+                SingleActivator(LogicalKeyboardKey.arrowRight):
+                    _SliderAdjustIntent(1),
+              },
+              actions: {
+                _SliderAdjustIntent: CallbackAction<_SliderAdjustIntent>(
+                  onInvoke: (intent) {
+                    _adjust(intent.direction);
+                    return null;
+                  },
                 ),
+              },
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  // 轨道左右各留拇指半径，拖到两端拇指不裁切。
+                  const inset = 10.0;
+                  double valueAt(double dx) {
+                    final track = (width - inset * 2).clamp(1.0, width);
+                    final f = ((dx - inset) / track).clamp(0.0, 1.0);
+                    return widget.min + (widget.max - widget.min) * f;
+                  }
+
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (details) {
+                      _dragging = true;
+                      _preview(valueAt(details.localPosition.dx));
+                    },
+                    onTapUp: (_) => _commit(),
+                    onHorizontalDragStart: (details) {
+                      _dragging = true;
+                      _preview(valueAt(details.localPosition.dx));
+                    },
+                    onHorizontalDragUpdate: (details) =>
+                        _preview(valueAt(details.localPosition.dx)),
+                    onHorizontalDragEnd: (_) => _commit(),
+                    onHorizontalDragCancel: _commit,
+                    child: SizedBox(
+                      height: 40,
+                      child: CustomPaint(
+                        painter: _SliderPainter(
+                          fraction: fraction,
+                          activeColor: colors.primary,
+                          inactiveColor: colors.surfaceContainerHighest,
+                          thumbColor: colors.primary,
+                          focused: _focused,
+                          focusColor: colors.primary.withValues(alpha: 0.18),
+                          inset: inset,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -124,4 +213,64 @@ class _SliderTileState extends State<SliderTile> {
       ),
     );
   }
+}
+
+class _SliderAdjustIntent extends Intent {
+  const _SliderAdjustIntent(this.direction);
+  final int direction;
+}
+
+class _SliderPainter extends CustomPainter {
+  const _SliderPainter({
+    required this.fraction,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.thumbColor,
+    required this.focused,
+    required this.focusColor,
+    required this.inset,
+  });
+
+  final double fraction;
+  final Color activeColor;
+  final Color inactiveColor;
+  final Color thumbColor;
+  final bool focused;
+  final Color focusColor;
+  final double inset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    final left = inset;
+    final right = size.width - inset;
+    final x = left + (right - left) * fraction;
+    final trackPaint = Paint()
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(left, cy),
+      Offset(right, cy),
+      trackPaint..color = inactiveColor,
+    );
+    if (x > left) {
+      canvas.drawLine(
+        Offset(left, cy),
+        Offset(x, cy),
+        trackPaint..color = activeColor,
+      );
+    }
+    if (focused) {
+      canvas.drawCircle(Offset(x, cy), 16, Paint()..color = focusColor);
+    }
+    canvas.drawCircle(Offset(x, cy), 8, Paint()..color = thumbColor);
+  }
+
+  @override
+  bool shouldRepaint(_SliderPainter old) =>
+      fraction != old.fraction ||
+      activeColor != old.activeColor ||
+      inactiveColor != old.inactiveColor ||
+      thumbColor != old.thumbColor ||
+      focused != old.focused;
 }

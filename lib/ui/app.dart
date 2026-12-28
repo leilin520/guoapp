@@ -73,6 +73,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   (String, int)? _syncedIncognito;
   bool? _syncedTranslating;
   bool? _syncedHighlightTelevision;
+  (String, int)? _backgroundProviderKey;
+  ImageProvider? _backgroundProvider;
 
   @override
   void initState() {
@@ -381,6 +383,31 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   ) {
     final path = store?.backgroundImagePath ?? '';
     final colors = Theme.of(context).colorScheme;
+    // 全 app 共用一个按屏幕像素宽缩放的背景 provider：
+    // 只解码一份屏幕尺寸位图，全局层与每页 PageBackdrop
+    // 同步命中同一缓存。旧实现每页新建 Image.file 全尺寸
+    // 解码 + 整屏 Opacity saveLayer，转场首帧背景先闪现、
+    // 内容随后才到（手机/平板后退闪背景图根因）。
+    final cacheWidth =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round();
+    if (path.isEmpty) {
+      _backgroundProviderKey = null;
+      _backgroundProvider = null;
+    } else if (_backgroundProviderKey != (path, cacheWidth)) {
+      _backgroundProviderKey = (path, cacheWidth);
+      _backgroundProvider = ResizeImage(
+        FileImage(File(path)),
+        width: cacheWidth,
+      );
+      // 提前解码进缓存，首个页面转场前背景已就绪。
+      final toPrecache = _backgroundProvider!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) precacheImage(toPrecache, context).catchError((_) {});
+      });
+    }
+    final provider = _backgroundProvider;
     // 结构恒定（无背景图时图片层透明、作用域关闭），开关背景图
     // 不会让导航子树重挂载、页面状态丢失。
     return Stack(
@@ -391,23 +418,27 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         // 新页自带不透底随转场走，前页不再透过透明 scaffold 残影。
         CompositedTransformTarget(
           link: pageBackgroundLink,
-          child: Opacity(
-            opacity: path.isEmpty ? 0 : store!.backgroundOpacity,
-            child: path.isEmpty
-                ? const SizedBox.expand()
-                : Image.file(
-                    File(path),
+          child: provider == null
+              ? const SizedBox.expand()
+              : RepaintBoundary(
+                  child: Image(
+                    image: provider,
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
+                    color: Colors.white.withValues(
+                      alpha: store!.backgroundOpacity,
+                    ),
+                    colorBlendMode: BlendMode.modulate,
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
-          ),
+                ),
         ),
         // 告诉所有页面卡片走毛玻璃，背景图才能透出来。
         BackgroundImageScope(
           enabled: path.isNotEmpty,
           imagePath: path,
           opacity: path.isEmpty ? 0 : store!.backgroundOpacity,
+          provider: provider,
           child: child,
         ),
       ],

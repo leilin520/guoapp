@@ -12,11 +12,18 @@ class BackgroundImageScope extends InheritedWidget {
     required this.enabled,
     this.imagePath = '',
     this.opacity = 0,
+    this.provider,
     required super.child,
   });
   final bool enabled;
   final String imagePath;
   final double opacity;
+
+  /// 全局背景层与每页 PageBackdrop 共用的同一个已缩放
+  /// ImageProvider：全 app 只解码一份屏幕尺寸位图，新页
+  /// 首帧同步命中缓存出图，不再每页新建 Image.file 全尺寸
+  /// 解码/重栅格，背景图在转场首帧闪现/变亮。
+  final ImageProvider? provider;
 
   static BackgroundImageScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<BackgroundImageScope>();
@@ -28,7 +35,8 @@ class BackgroundImageScope extends InheritedWidget {
   bool updateShouldNotify(BackgroundImageScope oldWidget) =>
       enabled != oldWidget.enabled ||
       imagePath != oldWidget.imagePath ||
-      opacity != oldWidget.opacity;
+      opacity != oldWidget.opacity ||
+      provider != oldWidget.provider;
 }
 
 /// app.dart 全局背景图层（Navigator 之下、全屏）的锚点。
@@ -75,20 +83,31 @@ class PageBackdrop extends StatelessWidget {
               showWhenUnlinked: true,
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  child: Opacity(
-                    opacity: scope!.opacity,
-                    child: Image.file(
-                      File(path),
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
+                  // 不用 Opacity（整屏 saveLayer，转场每帧重栅格）：
+                  // color modulate 直接把不透明度乘进图片绘制。
+                  child: Image(
+                    image:
+                        scope!.provider ??
+                        ResizeImage(
+                          FileImage(File(path)),
+                          width: (screen.width *
+                                  MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                        ),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    color: Colors.white.withValues(alpha: scope.opacity),
+                    colorBlendMode: BlendMode.modulate,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
                 ),
               ),
             ),
           ),
-        child,
+        // 内容单独成层：转场滑动只移动已栅格的图层，
+        // 不逐帧重画整页（被盖页重露时同理），
+        // 背景与内容同帧出现、不先闪背景。
+        RepaintBoundary(child: child),
       ],
     );
   }

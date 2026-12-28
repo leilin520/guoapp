@@ -3,6 +3,7 @@ import 'package:duanju_app/ui/widgets/background_scope.dart';
 import 'package:duanju_app/ui/widgets/contained_slider.dart';
 import 'package:duanju_app/ui/widgets/focus_ring.dart';
 import 'package:duanju_app/ui/widgets/group_card.dart';
+import 'package:duanju_app/ui/widgets/slider_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -67,6 +68,54 @@ void main() {
     await tester.drag(find.byType(Slider), const Offset(160, 0));
     await tester.pump();
     expect(value, greaterThan(0.5));
+  });
+
+  testWidgets('slider tile drags across onPreview parent rebuilds',
+      (tester) async {
+    var value = 0.78;
+    double? preview;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => ListView(
+              children: [
+                SliderTile(
+                  title: 'opacity',
+                  value: preview ?? value,
+                  min: 0,
+                  max: 1,
+                  divisions: 100,
+                  onPreview: (next) => setState(() => preview = next),
+                  onChanged: (next) => setState(() => value = next),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    // 真机路径：滚动列表内横拖，onPreview 逐帧重建父级。
+    await tester.drag(find.byType(SliderTile), const Offset(-220, 0));
+    await tester.pump();
+    expect(value, lessThan(0.5));
+  });
+
+  testWidgets('page backdrop draws shared background without Opacity',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: BackgroundImageScope(
+          enabled: true,
+          imagePath: '/nonexistent/background.png',
+          opacity: 0.5,
+          child: PageBackdrop(child: Scaffold(body: Text('page'))),
+        ),
+      ),
+    );
+    // 整屏 Opacity saveLayer 是转场背景闪烁来源之一。
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.text('page'), findsOneWidget);
   });
 
   test('television selection frames are pure white in theme', () {
