@@ -354,9 +354,13 @@ abstract class AppRepository {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     try {
+      final before = await cacheBytes().catchError((Object _) => -1);
       await clearCache().timeout(timeout);
-    } catch (_) {
-      // 清缓存失败不阻止退出。
+      final after = await cacheBytes().catchError((Object _) => -1);
+      DiaryService.add('[Cache] 强制清除缓存：$before -> $after 字节');
+    } catch (error) {
+      // 清缓存失败不阻止退出，但记日记可查（崩溃日志导出含日记）。
+      DiaryService.add('[Cache] 强制清除缓存失败：$error');
     }
   }
 

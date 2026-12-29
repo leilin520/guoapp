@@ -229,6 +229,12 @@ class _AppBootstrapState extends State<AppBootstrap>
         ),
       ).wait;
       local.sourcesChanged();
+      // 电视「强制清除缓存」启动兜底：Home 键/划掉任务退出没有
+      // 钩子清缓存，冷启动在主页加载前先清一遍（保留源/收藏/
+      // 历史/下载/设置），重进设置看已用即为清后值。
+      if (local.forceClearCacheOnExit) {
+        await repository.clearCacheForExit();
+      }
       if (!mounted) return;
       setState(() {
         store = local;

@@ -472,14 +472,15 @@ class AppShellState extends State<AppShell>
     PaintingBinding.instance.imageCache
       ..clear()
       ..clearLiveImages();
+    if (!Platform.isIOS) {
+      // 直接杀进程：SystemNavigator.pop 只关 Activity，进程常驻
+      // 后台时 Go 后台任务（目录落盘/封面预取/收藏更新）会把
+      // 刚清的缓存回填，重进看已用没变（lei 真机 11.6MB 不变）。
+      exit(0);
+    }
     await SystemNavigator.pop();
     Timer(const Duration(seconds: 2), () {
-      if (!mounted) return;
-      if (!Platform.isIOS) {
-        exit(0);
-      } else {
-        setState(() => _exiting = false);
-      }
+      if (mounted) setState(() => _exiting = false);
     });
   }
 
