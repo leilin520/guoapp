@@ -105,9 +105,9 @@ object JarSpiderBridge {
         private fun initSpider(instance: Any, extend: String) {
             val clazz = instance.javaClass
             val attempts: List<Pair<Array<Class<*>>, Array<Any?>>> = listOf(
-                arrayOf(Context::class.java, String::class.java) to arrayOf(context, extend),
-                arrayOf(String::class.java) to arrayOf(extend),
-                arrayOf(Context::class.java) to arrayOf(context),
+                arrayOf<Class<*>>(Context::class.java, String::class.java) to arrayOf<Any?>(context, extend),
+                arrayOf<Class<*>>(String::class.java) to arrayOf<Any?>(extend),
+                arrayOf<Class<*>>(Context::class.java) to arrayOf<Any?>(context),
             )
             for ((types, values) in attempts) {
                 val method = findMethod(clazz, "init", types) ?: continue
@@ -139,18 +139,18 @@ object JarSpiderBridge {
             }
             val call: Pair<Array<Class<*>>, Array<Any?>> = when (method) {
                 "homeContent" ->
-                    arrayOf(Boolean::class.javaPrimitiveType!!) to arrayOf(bool(0))
+                    arrayOf<Class<*>>(Boolean::class.javaPrimitiveType!!) to arrayOf<Any?>(bool(0))
                 "homeVideoContent" ->
-                    emptyArray<Class<*>>() to emptyArray()
+                    emptyArray<Class<*>>() to emptyArray<Any?>()
                 "categoryContent" ->
-                    arrayOf(
+                    arrayOf<Class<*>>(
                         String::class.java,
                         String::class.java,
                         Boolean::class.javaPrimitiveType!!,
                         HashMap::class.java,
-                    ) to arrayOf(text(0), text(1), bool(2), stringMap(3))
+                    ) to arrayOf<Any?>(text(0), text(1), bool(2), stringMap(3))
                 "detailContent" ->
-                    arrayOf(List::class.java) to arrayOf(stringList(0))
+                    arrayOf<Class<*>>(List::class.java) to arrayOf<Any?>(stringList(0))
                 "searchContent" -> {
                     // 新版三参（带页码），旧版两参；先试三参。
                     val three = findMethod(
@@ -166,12 +166,12 @@ object JarSpiderBridge {
                         three.isAccessible = true
                         return three.invoke(spider, text(0), bool(1), text(2))
                     }
-                    arrayOf(String::class.java, Boolean::class.javaPrimitiveType!!) to
-                        arrayOf(text(0), bool(1))
+                    arrayOf<Class<*>>(String::class.java, Boolean::class.javaPrimitiveType!!) to
+                        arrayOf<Any?>(text(0), bool(1))
                 }
                 "playerContent" ->
-                    arrayOf(String::class.java, String::class.java, List::class.java) to
-                        arrayOf(text(0), text(1), stringList(2))
+                    arrayOf<Class<*>>(String::class.java, String::class.java, List::class.java) to
+                        arrayOf<Any?>(text(0), text(1), stringList(2))
                 else -> throw IllegalArgumentException("JAR 调用方法 $method 不支持")
             }
             val target = findMethod(clazz, method, call.first)
