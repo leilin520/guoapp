@@ -656,10 +656,16 @@ object JarSpiderBridge {
                 val optimized = File(context.codeCacheDir, "jar-dex").apply { mkdirs() }
                 // Android 14+ 要求动态加载的 dex 文件只读，否则抛异常。
                 jarFile.setReadOnly()
+                // parent=宿主类加载器：jar 爬虫继承宿主
+                // com.github.catvod.crawler.Spider 并引用
+                // okhttp3/gson/jsoup，均由宿主提供（FongMi 同构）。
+                // librarySearchPath 给 optimized 目录，jar 内
+                // native 库可被 System.loadLibrary 找到。
+                com.github.catvod.utils.Prefers.init(context)
                 val loader = DexClassLoader(
                     jarFile.absolutePath,
                     optimized.absolutePath,
-                    null,
+                    optimized.absolutePath,
                     context.classLoader,
                 )
                 // 缓存前先 Init：失败抛带 cause 且不缓存 loader，
