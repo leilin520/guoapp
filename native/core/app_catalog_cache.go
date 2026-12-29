@@ -400,15 +400,12 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 		engine.mu.Unlock()
 		return nil
 	}
-	snapshot := engine.snapshotCatalogDiskLocked()
 	engine.mu.Unlock()
-	err := engine.writeCatalogSnapshot(snapshot)
-	result.saveError = err
-	if err != nil {
-		result.Warning = joinNativeWarnings(result.Warning, err.Error())
-		result.Fresh, result.HasMore = false, true
-	}
-	return err
+	// 88 源时同步快照+全量 marshal+写 catalogs.json 会堵住
+	// 目录返回（切源慢的主因之一）。改走已有 400ms 防抖异步
+	// 落盘：连切源只写最后一份，内存目录立即可用。
+	engine.scheduleCatalogDiskWrite()
+	return nil
 }
 
 type nativeCatalogSnapshot struct {

@@ -338,8 +338,8 @@ var jarRuntimeCallFn = jarRuntimeCall
 // 强制刷新（JS 传 fresh）跳过读缓存并失效该模块分类缓存。
 // detail/search/playerContent 不缓存不合并（时效/签名敏感）。
 const (
-	jarHomeCacheTTL     = 3 * time.Minute
-	jarCategoryCacheTTL = 90 * time.Second
+	jarHomeCacheTTL     = 10 * time.Minute
+	jarCategoryCacheTTL = 5 * time.Minute
 	jarCacheMaxEntries  = 64
 	jarCacheMaxBytes    = 32 << 20
 	jarCacheMaxItem     = 2 << 20
@@ -700,7 +700,7 @@ function pageOf(result, page) {
 function homeResult(force) {
   // 与 Go 层 home 缓存同为 3 分钟；force（用户刷新）绕过
   // 两层缓存重取。Go 层另有跨实例缓存与首分类预取。
-  if (!force && homeCache && Date.now() - homeCacheAt < 180000) {
+  if (!force && homeCache && Date.now() - homeCacheAt < 600000) {
     return homeCache;
   }
   homeCache = jarCall("homeContent", [false], !!force);

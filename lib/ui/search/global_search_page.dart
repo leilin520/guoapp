@@ -76,9 +76,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       _pending = sources.length;
     });
     final repository = AppScope.of(context).repository;
-    await Future.wait([
-      for (final source in sources)
-        () async {
+    var cursor = 0;
+    Future<void> worker() async {
+      while (cursor < sources.length && generation == _generation) {
+        final source = sources[cursor++];
+        await () async {
           List<Drama> items = const [];
           try {
             final page = await SourceCatalog(repository, source)
@@ -103,7 +105,12 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               );
             }
           });
-        }(),
+        }();
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < 8 && i < sources.length; i++) worker(),
     ]);
   }
 

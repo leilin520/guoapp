@@ -612,7 +612,7 @@ class ExplorePageState extends State<ExplorePage> {
         key: ValueKey(explore.source?.id),
         controller: pager,
         dragStartBehavior: AppScope.dragStartOf(context),
-        allowImplicitScrolling: true,
+        allowImplicitScrolling: false, // 相邻页不预建抢封面并发
         itemCount: pages.length,
         itemBuilder: (context, index) {
           final tab = pages[index];

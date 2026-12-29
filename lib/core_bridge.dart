@@ -103,6 +103,11 @@ Map<String, dynamic> _stringMap(Object? value) => value is Map<String, dynamic>
 
 abstract final class _NativeWorkers {
   static const _maxIdle = 8;
+  // 88 源全局搜索曾无上限 spawn isolate（每源一个、FFI 同步
+  // 阻塞），内存峰值被系统杀进程。总 worker 封顶排队。
+  static const _maxWorkers = 12;
+  static var _workers = 0;
+  static final _waiters = <Completer<SendPort>>[];
   static final _idle = <SendPort>[];
   static final _pending = <int, (Completer<Map<String, dynamic>>, SendPort)>{};
   static ReceivePort? _inbox;
@@ -118,9 +123,12 @@ abstract final class _NativeWorkers {
       final entry = _pending.remove(id);
       if (entry == null) return;
       final (completer, worker) = entry;
-      if (_idle.length < _maxIdle) {
+      if (_waiters.isNotEmpty) {
+        _waiters.removeAt(0).complete(worker);
+      } else if (_idle.length < _maxIdle) {
         _idle.add(worker);
       } else {
+        _workers--;
         worker.send(null);
       }
       if (error != null) {
@@ -132,9 +140,25 @@ abstract final class _NativeWorkers {
     return port.sendPort;
   }
 
+  static Future<SendPort> _acquire() async {
+    if (_idle.isNotEmpty) return _idle.removeLast();
+    if (_workers < _maxWorkers) {
+      _workers++;
+      try {
+        return await _spawn();
+      } catch (_) {
+        _workers--;
+        rethrow;
+      }
+    }
+    final waiter = Completer<SendPort>();
+    _waiters.add(waiter);
+    return waiter.future;
+  }
+
   static Future<Map<String, dynamic>> request(String body) async {
     final inbox = _ensureInbox();
-    final worker = _idle.isNotEmpty ? _idle.removeLast() : await _spawn();
+    final worker = await _acquire();
     final id = ++_nextId;
     final completer = Completer<Map<String, dynamic>>();
     _pending[id] = (completer, worker);

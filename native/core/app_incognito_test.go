@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type incognitoTestProvider struct {
@@ -64,9 +65,17 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	if err := engine.saveCatalogCache("normal1", &normalCatalog); err != nil {
 		t.Fatalf("save normal catalog: %v", err)
 	}
-	body, err := os.ReadFile(filepath.Join(cache, "catalogs.json"))
-	if err != nil {
-		t.Fatalf("read catalogs.json: %v", err)
+	var body []byte
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		var err error
+		body, err = os.ReadFile(filepath.Join(cache, "catalogs.json"))
+		if err == nil || time.Now().After(deadline) {
+			if err != nil {
+				t.Fatalf("read catalogs.json: %v", err)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if !strings.Contains(string(body), "normal1:n1") {
 		t.Fatalf("catalogs.json missing normal drama: %s", body)

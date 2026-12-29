@@ -19,6 +19,9 @@ class CoverRequest {
     if (_cancelled || _result.isCompleted) return;
     _cancelled = true;
     _delay?.cancel();
+    // 等待队列里立刻摘掉，不占 drain 扫描；已运行的无法
+    // 中断 Go 下载，但结果无人等、槽位释放后新图优先。
+    CoverLoader._waiting.remove(this);
   }
 
   void _run() {
@@ -33,7 +36,7 @@ class CoverRequest {
 }
 
 abstract final class CoverLoader {
-  static const _limit = 6;
+  static const _limit = 8;
   static const _delay = Duration(milliseconds: 150);
   static const _assetLimit = 512;
   static final _waiting = <CoverRequest>[];
@@ -141,7 +144,9 @@ abstract final class CoverLoader {
     if (hit != null) return CoverRequest._completed(hit);
     final key = stableKey(drama);
     final request = CoverRequest._(() => _track(repository, drama, key));
-    final idle = _recent == 0;
+    // 首屏/切分类一屏约 12 张：整屏立即入队，不再人为
+    // +150ms；只有滚动连刷超出整屏的才延迟防浪费。
+    final idle = _recent < 12;
     _recent++;
     (_recentTimer ??= Timer(const Duration(milliseconds: 200), () {
       _recent = 0;
