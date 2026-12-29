@@ -258,4 +258,58 @@ void main() {
       expect(find.text('全部站源'), findsWidgets);
     },
   );
+
+  testWidgets(
+    'phone cross-page category tap lands on target page, not bridge page',
+    (tester) async {
+      // 非线性时长归零后跨页点击曾卡在桥页（目标前一页），
+      // 分类与内容错位；直跳修复后必须落在目标页。
+      final repository = _ExploreTestRepository()
+        ..categoryList = const [
+          CatalogCategory('jia', '甲类'),
+          CatalogCategory('yi', '乙类'),
+          CatalogCategory('bing', '丙类'),
+          CatalogCategory('ding', '丁类'),
+        ];
+      final store = await openStore();
+      await store.setExploreBanner(false);
+
+      await tester.pumpWidget(
+        _buildExploreApp(repository: repository, store: store),
+      );
+      await tester.pump();
+      repository.pendingRecommendations.single.complete(
+        CatalogPage([drama('e1', title: '推荐剧一')]),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('推荐剧一'), findsOneWidget);
+
+      // 推荐(0) -> 丁类(4)：跨三页点击。
+      await tester.ensureVisible(find.text('丁类'));
+      await tester.pump();
+      await tester.tap(find.text('丁类'));
+      await tester.pump();
+      await tester.pump();
+      repository.pendingCatalogs['hongguo|ding|1']!.complete(
+        CatalogPage([drama('d1', title: '丁类剧一')]),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      final pager = tester.widget<PageView>(find.byType(PageView));
+      expect(pager.controller!.page, 4.0);
+      expect(find.text('丁类剧一'), findsOneWidget);
+
+      // 丁类(4) -> 推荐(0)：反向跨页同样直达。
+      await tester.ensureVisible(find.text('推荐'));
+      await tester.pump();
+      await tester.tap(find.text('推荐'));
+      await tester.pump();
+      await tester.pump();
+      expect(pager.controller!.page, 0.0);
+      expect(find.text('推荐剧一'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 250));
+    },
+  );
 }

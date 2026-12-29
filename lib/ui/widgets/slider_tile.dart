@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'pointer_claim.dart';
+
 /// 设置滑竿（背景/顶栏/底栏不透明度等）。
 ///
 /// 不用 Material Slider，也不用 GestureDetector 横拖：
@@ -182,6 +184,9 @@ class _SliderTileState extends State<SliderTile> {
                     behavior: HitTestBehavior.opaque,
                     onPointerDown: (event) {
                       _pointer = event.pointer;
+                      // 认领指针：贴左边缘起拖时外层边缘返回
+                      // 手势松手判定查表跳过，不双触发。
+                      PointerClaim.claim(event.pointer);
                       _dragging = true;
                       // 按住滑竿期间冻结外层滚动，斜拖不串页。
                       _scrollHold =
@@ -196,6 +201,7 @@ class _SliderTileState extends State<SliderTile> {
                     },
                     onPointerUp: (event) {
                       if (event.pointer == _pointer) {
+                        PointerClaim.release(event.pointer);
                         _pointer = null;
                         _scrollHold?.cancel();
                         _scrollHold = null;
@@ -204,6 +210,7 @@ class _SliderTileState extends State<SliderTile> {
                     },
                     onPointerCancel: (event) {
                       if (event.pointer == _pointer) {
+                        PointerClaim.release(event.pointer);
                         _pointer = null;
                         _scrollHold?.cancel();
                         _scrollHold = null;

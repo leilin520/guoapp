@@ -647,11 +647,23 @@ class ExplorePageState extends State<ExplorePage> {
   void _follow(int index) {
     final pager = _pager;
     if (!mounted || pager == null || !pager.hasClients || _dragging) return;
+    if (index < 0) return;
     final page = pager.page;
     if (page == null || _pagerTarget == index) return;
-    if ((page - index).abs() < .01) return;
+    if ((page - index).abs() < .01) {
+      // 已在目标页：清掉可能残留的目标标记，别挡下一次切换。
+      _pagerTarget = null;
+      return;
+    }
+    // 非线性时长已归零（零时长直切防背景闪）：跨页先桥跳到
+    // 相邻页再 animate 零时长不会推进，页面卡在桥页、分类
+    // 错位。时长为零与 none/reduced 同路直跳目标页，不恢复
+    // 旧的 320ms 滑动。
+    final duration = PageMotion.nonlinearDuration;
     if (Motion.reduced(context) ||
-        PageAnimationScope.of(context) == PageAnimation.none) {
+        PageAnimationScope.of(context) == PageAnimation.none ||
+        duration == Duration.zero) {
+      _pagerTarget = null;
       pager.jumpToPage(index);
       return;
     }
@@ -664,7 +676,7 @@ class ExplorePageState extends State<ExplorePage> {
       pager
           .animateToPage(
             index,
-            duration: PageMotion.nonlinearDuration,
+            duration: duration,
             curve: PageMotion.nonlinearCurve,
           )
           .whenComplete(() {

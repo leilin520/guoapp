@@ -455,27 +455,29 @@ abstract final class AppTheme {
 
   static ThemeData _television(ThemeData theme) {
     final colors = theme.colorScheme;
-    // 电视所有选择框纯白：按钮焦点罩、输入框聚焦边、芯片
-    // 聚焦/选中边与 FocusOutline 焦点环统一白色，不再出现
-    // 黑框/主题色框（首页/分类/点播/收藏/历史/设置以下全）。
+    // 电视所有选择框随主题色（lei 新规，取代纯白统一）：
+    // 按钮焦点罩、输入框聚焦边、芯片聚焦/选中边与
+    // FocusOutline 焦点环统一读当前主题色 primary（seed
+    // 派生），换主题色选择框跟着变（首页/分类/点播/收藏/
+    // 历史/设置以下全）。手机/平板/Mac 不走本分支。
     final button = ButtonStyle(
       overlayColor: WidgetStateProperty.resolveWith<Color?>(
         (states) => states.contains(WidgetState.focused)
-            ? Colors.white.withValues(alpha: 0.16)
+            ? colors.primary.withValues(alpha: 0.16)
             : null,
       ),
       minimumSize: const WidgetStatePropertyAll(Size(52, 48)),
     );
     return theme.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      focusColor: Colors.white.withValues(alpha: 0.16),
+      focusColor: colors.primary.withValues(alpha: 0.16),
       iconButtonTheme: IconButtonThemeData(style: button),
       filledButtonTheme: FilledButtonThemeData(style: button),
       outlinedButtonTheme: OutlinedButtonThemeData(style: button),
       textButtonTheme: TextButtonThemeData(style: button),
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(
         focusedBorder: SmoothInputBorder(
-          borderSide: const BorderSide(color: Colors.white, width: 2),
+          borderSide: BorderSide(color: colors.primary, width: 2),
         ),
         focusedErrorBorder: SmoothInputBorder(
           borderSide: BorderSide(color: colors.error, width: 2),
@@ -484,9 +486,9 @@ abstract final class AppTheme {
       chipTheme: ChipThemeData(
         side: WidgetStateBorderSide.resolveWith(
           (states) => states.contains(WidgetState.focused)
-              ? const BorderSide(color: Colors.white, width: 2)
+              ? BorderSide(color: colors.primary, width: 2)
               : states.contains(WidgetState.selected)
-              ? const BorderSide(color: Colors.white)
+              ? BorderSide(color: colors.primary)
               : BorderSide(color: colors.outlineVariant),
         ),
       ),

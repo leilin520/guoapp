@@ -22,7 +22,7 @@ class BarButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool autofocus;
 
-  /// 焦点环颜色覆盖（电视主页统一纯白，不用主题黑框）。
+  /// 焦点环颜色覆盖（电视统一随主题色，覆盖色不生效）。
   final Color? focusColor;
 
   @override

@@ -9,6 +9,7 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../app_scope.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
@@ -16,6 +17,18 @@ import 'poster_glow.dart';
 const _background = Color(0xFF101015);
 const _accent = Color(0xFF8C7BFF);
 const _focusText = Color(0xFF121216);
+
+/// 电视模式选择面随主题色（聚焦底 primary、字 onPrimary、
+/// 选中指示 primary）；平板横屏复用本页（touchMode）保持
+/// 原白底黑字，不受电视新规影响。
+bool _tv(BuildContext context) => AppScope.of(context).television;
+Color _focusFill(BuildContext context) =>
+    _tv(context) ? Theme.of(context).colorScheme.primary : Colors.white;
+Color _focusInk(BuildContext context) => _tv(context)
+    ? Theme.of(context).colorScheme.onPrimary
+    : _focusText;
+Color _accentFill(BuildContext context) =>
+    _tv(context) ? Theme.of(context).colorScheme.primary : _accent;
 const _scoreColor = Color(0xFFF5C451);
 const _inset = 48.0;
 const _columns = 10;
@@ -894,7 +907,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Builder(
             builder: (context) {
               final focused = _focused(_Row.actions) && _action == index;
-              final color = focused ? _focusText : const Color(0xFFF2F2F5);
+              final color = focused ? _focusInk(context) : const Color(0xFFF2F2F5);
               return _Surface(
                 focused: focused,
                 scale: 1.06,
@@ -981,7 +994,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           16,
                           20,
                           focused
-                              ? _focusText
+                              ? _focusInk(context)
                               : selected
                               ? Colors.white
                               : Colors.white.withValues(alpha: .6),
@@ -992,7 +1005,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         width: 16,
                         height: 3,
                         decoration: BoxDecoration(
-                          color: selected ? _accent : Colors.transparent,
+                          color: selected ? _accentFill(context) : Colors.transparent,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -1029,7 +1042,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
               final probe = _details.probeOf(line);
               final failed = probe?.failed == true;
               final color = focused
-                  ? _focusText
+                  ? _focusInk(context)
                   : selected
                   ? Colors.white
                   : Colors.white.withValues(alpha: failed ? .35 : .6);
@@ -1061,7 +1074,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       width: 16,
                       height: 3,
                       decoration: BoxDecoration(
-                        color: selected ? _accent : Colors.transparent,
+                        color: selected ? _accentFill(context) : Colors.transparent,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -1118,7 +1131,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           13,
                           16,
                           focused
-                              ? _focusText
+                              ? _focusInk(context)
                               : selected
                               ? Colors.white
                               : Colors.white.withValues(alpha: .6),
@@ -1247,7 +1260,7 @@ class _Surface extends StatelessWidget {
       duration: _focusDuration,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: focused ? Colors.white : color,
+          color: focused ? _focusFill(context) : color,
           borderRadius: BorderRadius.circular(radius),
           boxShadow: focused ? _focusShadow : null,
         ),
@@ -1295,7 +1308,7 @@ class _EpisodeTile extends StatelessWidget {
               17,
               22,
               focused
-                  ? _focusText
+                  ? _focusInk(context)
                   : current
                   ? Colors.white
                   : watched
@@ -1306,11 +1319,14 @@ class _EpisodeTile extends StatelessWidget {
           ),
         ),
         if (current)
-          const Positioned(
+          Positioned(
             top: 6,
             right: 6,
             child: DecoratedBox(
-              decoration: BoxDecoration(color: _accent, shape: BoxShape.circle),
+              decoration: BoxDecoration(
+                color: _accentFill(context),
+                shape: BoxShape.circle,
+              ),
               child: SizedBox.square(dimension: 6),
             ),
           ),

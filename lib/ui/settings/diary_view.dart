@@ -116,7 +116,7 @@ class _DiaryViewState extends State<DiaryView> {
                     side: focusVisible(_focused)
                         ? BorderSide(
                             color: AppScope.of(context).television
-                                ? Colors.white
+                                ? colors.primary
                                 : colors.onSurface,
                             width: 2,
                           )

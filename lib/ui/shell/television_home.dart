@@ -26,7 +26,7 @@ import 'app_shell.dart' show openPage;
 
 /// 电视唯一一级界面（2.1/2.2）：顶行无整条背景，左「映果」
 /// 与右日期时间各自胶囊气泡（搜索/刷新/主题亦各自气泡），
-/// 焦点框统一纯白色；分类行胶囊气泡、点按进二级分类视频界面（焦点
+/// 焦点框统一随主题色；分类行胶囊气泡、点按进二级分类视频界面（焦点
 /// 横移不换内容），左列胶囊按钮（点播/收藏/历史记录/我的/书架，
 /// 按可用高宽均分填满左列、字号图标随按钮高自适应，全部推二级页），中间
 /// 直播左右收窄，右列与底部海报固定「今日剧集」不随分类变、
@@ -444,7 +444,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
             child: FocusRing(
               radius: 999,
               scale: 1.03,
-              color: Colors.white,
               child: Container(
                 height: _tvChipHeight,
                 decoration: _bubbleDecoration(
@@ -458,8 +457,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
                   data: Theme.of(context).copyWith(
                     colorScheme: colors.copyWith(
                       surfaceContainer: Colors.transparent,
-                      // 聚焦描边与焦点环统一纯白，不叠主题色框。
-                      primary: Colors.white,
+                      // 聚焦描边与焦点环统一随主题色 primary。
                     ),
                   ),
                   child: SearchField(
@@ -477,7 +475,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           const Spacer(),
           BarButton(
             icon: Icons.refresh_rounded,
-            focusColor: Colors.white,
             tooltip: tr('刷新'),
             // 加载中保持可用（空操作）：disabled 会让遥控焦点
             // 被 unfocus 且加载完不恢复。
@@ -485,7 +482,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
           ),
           BarButton(
             icon: Icons.palette_outlined,
-            focusColor: Colors.white,
             tooltip: tr('主题'),
             // 直达外观界面，无左侧设置栏。
             onPressed: () => openAppearanceSettings(context, widget.store),
@@ -519,7 +515,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
               ),
               FocusRing(
                 radius: 20,
-                color: Colors.white,
                 child: TextButton.icon(
                   onPressed: () => _loadFeed(force: true),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -532,7 +527,7 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       );
     }
     return SizedBox(
-      // 芯片 46 高，上下各留 7 焦点环位，放大+白环不被裁。
+      // 芯片 46 高，上下各留 7 焦点环位，放大+焦点环不被裁。
       height: 60,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -674,7 +669,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       child: FocusRing(
         radius: 32,
         scale: 1.02,
-        color: Colors.white,
         child: Material(
           color: colors.surfaceContainerHighest,
           // 无边框：封面边缘外直接是背景图。
@@ -894,7 +888,6 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       child: FocusRing(
         radius: 999,
         scale: 1.05,
-        color: Colors.white,
         child: Container(
           decoration: _bubbleDecoration(context, radius: 999),
           child: Material(
@@ -1061,7 +1054,6 @@ class _TelevisionCategoryChip extends StatelessWidget {
     return FocusRing(
       radius: 999,
       scale: 1.05,
-      color: Colors.white,
       child: Container(
         decoration: _bubbleDecoration(
           context,
@@ -1097,12 +1089,12 @@ class _TelevisionCategoryChip extends StatelessWidget {
   }
 }
 
-/// 白光蒙版：封面超出屏幕/重叠处以白色光晕渐变柔和收尾，
+/// 白光蒙版（封面收尾，与选择框无关）：封面超出屏幕/重叠处以白色光晕渐变柔和收尾，
 /// 不生硬切断。[vertical] 时自下而上淡出，否则自右向左。
 ///
 /// 主渐变之外两侧再羽化（ShaderMask dstIn 横向/纵向淡入淡出）：
 /// 只做一维渐变的矩形蒙版两侧 alpha 突变是两条直边，压在
-/// 焦点封面上更明显；两侧同为白光羽化后无直边，焦点白框
+/// 焦点封面上更明显；两侧同为白光羽化后无直边，焦点框
 /// 两侧也不被整片白雾盖住。
 class _WhiteGlowFade extends StatelessWidget {
   const _WhiteGlowFade({required this.vertical});
@@ -1142,7 +1134,7 @@ class _WhiteGlowFade extends StatelessWidget {
   }
 }
 
-/// 海报卡：封面后无白色背景、封面外无黑边框（焦点为白光环
+/// 海报卡：封面后无白色背景、封面外无黑边框（焦点环随主题色
 /// + 放大）。[coverOnly] 时（主页右列/底排）只显竖版 3:4
 /// 封面；分类页封面下片名/年份居中。
 class _TelevisionPosterCard extends StatelessWidget {
@@ -1212,8 +1204,7 @@ class _TelevisionPosterCard extends StatelessWidget {
             child: FocusRing(
               radius: 18,
               scale: 1.05,
-              // 白光焦点环：封面外不出现黑色边框。
-              color: Colors.white,
+              // 焦点环随主题色（FocusOutline 电视统一 primary）。
               child: Material(
                 color: Colors.transparent,
                 borderRadius: BorderRadius.circular(18),
@@ -1309,7 +1300,7 @@ class _TelevisionCover extends StatelessWidget {
 /// 二级分类视频界面：顶行无整条背景、无返回按钮（遥控返回
 /// 仍走系统返回），分类名+条数与日期时间各自胶囊气泡；分类
 /// 芯片行（点按在页内切换分类）、海报网格（四周留焦点环位，
-/// 首张封面白框显示完全）。点海报走全局搜索找播放源。
+/// 首张封面焦点框显示完全）。点海报走全局搜索找播放源。
 class _TelevisionCategoryPage extends StatefulWidget {
   const _TelevisionCategoryPage({
     required this.sections,
@@ -1412,7 +1403,7 @@ class _TelevisionCategoryPageState extends State<_TelevisionCategoryPage> {
                 child: GridView.builder(
                   key: ValueKey('tv-category-grid-${section.title}'),
                   clipBehavior: Clip.none,
-                  // 四周留 12 焦点环位：首行首列封面放大+白环
+                  // 四周留 12 焦点环位：首行首列封面放大+焦点环
                   // 不被网格视口裁切，显示完全。
                   padding: const EdgeInsets.all(12),
                   gridDelegate:

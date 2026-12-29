@@ -16,6 +16,7 @@ package core
 /*
 #define _GNU_SOURCE 1
 #include <jni.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,10 @@ package core
 static JavaVM *yingguo_jar_vm = NULL;
 static jobject yingguo_jar_handler = NULL;
 static jmethodID yingguo_jar_method = NULL;
+// 保护上面三全局：register 换 handler 与并发 jarCall
+// 读 handler 之间必须互斥，否则 call 可能用到已被
+// DeleteGlobalRef 的旧 ref。
+static pthread_mutex_t yingguo_jar_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // yingguo_jar_register 保存 JavaVM 与回调对象（global ref）。
 // 重复注册（Activity 重建）替换旧 handler。
@@ -39,14 +44,31 @@ static int yingguo_jar_register(JNIEnv *env, jobject handler) {
 		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 		return -4;
 	}
-	jobject global = (*env)->NewGlobalRef(env, handler);
-	if (global == NULL) return -5;
-	if (yingguo_jar_handler != NULL) {
-		(*env)->DeleteGlobalRef(env, yingguo_jar_handler);
+	pthread_mutex_lock(&yingguo_jar_lock);
+	// 同一 handler 重复注册（Activity 重建同实例）：跳过
+	// 替换，不删旧 ref，避免与在途 call 竞争。
+	if (yingguo_jar_handler != NULL &&
+		(*env)->IsSameObject(env, yingguo_jar_handler, handler)) {
+		yingguo_jar_vm = vm;
+		yingguo_jar_method = method;
+		pthread_mutex_unlock(&yingguo_jar_lock);
+		return 0;
 	}
+	jobject global = (*env)->NewGlobalRef(env, handler);
+	if (global == NULL) {
+		pthread_mutex_unlock(&yingguo_jar_lock);
+		return -5;
+	}
+	jobject old = yingguo_jar_handler;
 	yingguo_jar_vm = vm;
 	yingguo_jar_handler = global;
 	yingguo_jar_method = method;
+	pthread_mutex_unlock(&yingguo_jar_lock);
+	// 锁外删旧 ref：在途 call 已在锁内复制了自己的
+	// global ref（见 yingguo_jar_call），删旧不影响它。
+	if (old != NULL) {
+		(*env)->DeleteGlobalRef(env, old);
+	}
 	return 0;
 }
 
@@ -54,18 +76,21 @@ static int yingguo_jar_register(JNIEnv *env, jobject handler) {
 // 的 UTF-8 字符串（调用方 free），失败返回 NULL 并把原因写进
 // errbuf。
 static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
-	if (yingguo_jar_vm == NULL || yingguo_jar_handler == NULL ||
-		yingguo_jar_method == NULL) {
+	pthread_mutex_lock(&yingguo_jar_lock);
+	JavaVM *vm = yingguo_jar_vm;
+	int registered = vm != NULL && yingguo_jar_handler != NULL &&
+		yingguo_jar_method != NULL;
+	pthread_mutex_unlock(&yingguo_jar_lock);
+	if (!registered) {
 		snprintf(errbuf, errcap, "JAR 宿主未注册（JarSpiderBridge 未初始化）");
 		return NULL;
 	}
 	JNIEnv *env = NULL;
 	int attached = 0;
-	jint status = (*yingguo_jar_vm)->GetEnv(yingguo_jar_vm,
-		(void **)&env, JNI_VERSION_1_6);
+	jint status = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6);
 	if (status == JNI_EDETACHED) {
-		if ((*yingguo_jar_vm)->AttachCurrentThread(yingguo_jar_vm,
-				&env, NULL) != JNI_OK || env == NULL) {
+		if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK ||
+			env == NULL) {
 			snprintf(errbuf, errcap, "JAR 宿主线程附加失败");
 			return NULL;
 		}
@@ -74,11 +99,25 @@ static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
 		snprintf(errbuf, errcap, "JAR 宿主 JNI 环境不可用");
 		return NULL;
 	}
+	// 锁内复制 handler 的 global ref 后再调用：register
+	// 换人删旧 ref 不影响本次调用。
+	pthread_mutex_lock(&yingguo_jar_lock);
+	jobject handler = yingguo_jar_handler == NULL
+		? NULL
+		: (*env)->NewGlobalRef(env, yingguo_jar_handler);
+	jmethodID method = yingguo_jar_method;
+	pthread_mutex_unlock(&yingguo_jar_lock);
+	if (handler == NULL || method == NULL) {
+		if (handler != NULL) (*env)->DeleteGlobalRef(env, handler);
+		if (attached) (*vm)->DetachCurrentThread(vm);
+		snprintf(errbuf, errcap, "JAR 宿主未注册（JarSpiderBridge 未初始化）");
+		return NULL;
+	}
 	char *result = NULL;
 	jstring input = (*env)->NewStringUTF(env, request);
 	if (input != NULL) {
 		jstring output = (jstring)(*env)->CallObjectMethod(env,
-			yingguo_jar_handler, yingguo_jar_method, input);
+			handler, method, input);
 		(*env)->DeleteLocalRef(env, input);
 		if ((*env)->ExceptionCheck(env)) {
 			(*env)->ExceptionClear(env);
@@ -98,8 +137,9 @@ static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
 		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 		snprintf(errbuf, errcap, "JAR 请求字符串创建失败");
 	}
+	(*env)->DeleteGlobalRef(env, handler);
 	if (attached) {
-		(*yingguo_jar_vm)->DetachCurrentThread(yingguo_jar_vm);
+		(*vm)->DetachCurrentThread(vm);
 	}
 	return result;
 }
@@ -124,9 +164,9 @@ func jarRuntimeCall(requestJSON string) (string, error) {
 	if raw, err := jarHTTPCall(requestJSON); err == nil {
 		return raw, nil
 	} else if !errors.Is(err, errJarHostNoEndpoint) &&
-		!strings.Contains(err.Error(), "本地通道连接失败") {
-		// 宿主已应答（爬虫自身报错等），不再换通道重试，
-		// 避免同一爬虫方法执行两遍。
+		!errors.Is(err, errJarHostConnect) {
+		// 宿主已应答或可能已执行（爬虫报错、超时、断连），
+		// 不再换通道重试，避免同一爬虫方法执行两遍。
 		return "", err
 	}
 	return jarJNIRuntimeCall(requestJSON)

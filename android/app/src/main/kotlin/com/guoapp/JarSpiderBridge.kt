@@ -3,18 +3,27 @@ package com.guoapp
 import android.content.Context
 import android.util.Log
 import dalvik.system.DexClassLoader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.io.BufferedInputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
+import java.net.URLDecoder
 import java.util.UUID
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -42,6 +51,31 @@ object JarSpiderBridge {
     @Volatile
     private var serverToken: String = ""
 
+    // serve 有界线程池：慢爬虫占满时新连接直接拒绝关闭，
+    // 不再每连接无限新建线程（fd/内存被打爆）。
+    private val servePool = ThreadPoolExecutor(
+        4,
+        8,
+        60,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(32),
+        { runnable ->
+            Thread(runnable, "jar-spider-serve").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    // TVBox Proxy 转发（见 startProxyServer）：最近一个带
+    // Proxy 类的 jar 的静态 proxy(Map) 方法与其 loader。
+    @Volatile
+    private var proxyMethod: Method? = null
+
+    @Volatile
+    private var proxyLoader: ClassLoader? = null
+
+    @Volatile
+    private var proxySocket: ServerSocket? = null
+
     /**
      * MainActivity 启动时调用；可重复调用（Activity 重建/引擎
      * 配置时再注册一次）。两条通道并行：
@@ -52,6 +86,9 @@ object JarSpiderBridge {
      *    通道与 .so 份数无关，Dart 初始化时把端口/令牌经
      *    核心请求交给 Go，Go 在 JNI 未注册时改走 HTTP。
      */
+    // @Synchronized：并发 register（Activity 重建/引擎配置）
+    // 不能建两个 Handler 或重复起服务。
+    @Synchronized
     fun register(context: Context) {
         val current = handler ?: Handler(context.applicationContext).also {
             handler = it
@@ -86,12 +123,26 @@ object JarSpiderBridge {
                 while (!socket.isClosed) {
                     try {
                         val client = socket.accept()
-                        Thread { serve(client, current) }.apply {
-                            isDaemon = true
-                            start()
+                        try {
+                            servePool.execute { serve(client, current) }
+                        } catch (error: RejectedExecutionException) {
+                            // 池+队列全满：关连接让 Go 侧快速失败，
+                            // 不堆积线程等慢爬虫。
+                            Log.w(TAG, "jar server busy, reject", error)
+                            try {
+                                client.close()
+                            } catch (_: Throwable) {
+                            }
                         }
                     } catch (error: Throwable) {
-                        if (!socket.isClosed) Log.w(TAG, "jar server accept", error)
+                        if (!socket.isClosed) {
+                            Log.w(TAG, "jar server accept", error)
+                            // accept 持续失败（fd 耗尽等）时避免紧循环刷日志。
+                            try {
+                                Thread.sleep(200)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
                     }
                 }
             }.apply {
@@ -106,6 +157,16 @@ object JarSpiderBridge {
 
     /** 单请求 HTTP：POST /jar，头 X-Jar-Token，体为请求 JSON。 */
     private fun serve(client: Socket, current: Handler) {
+        // socket 读写异常必须兜底：慢爬虫执行期间 Go 侧超时
+        // 断开连接后回写会 broken pipe，未捕获异常会杀进程。
+        try {
+            serveRequest(client, current)
+        } catch (error: Throwable) {
+            Log.w(TAG, "jar server serve", error)
+        }
+    }
+
+    private fun serveRequest(client: Socket, current: Handler) {
         client.use { socket ->
             socket.soTimeout = 120_000
             val input = BufferedInputStream(socket.getInputStream())
@@ -167,6 +228,247 @@ object JarSpiderBridge {
         }
     }
 
+
+    /**
+     * TVBox Proxy 转发：带 com.github.catvod.spider.Proxy 的
+     * jar 在 Init 后登记静态 proxy(Map)，这里在
+     * 127.0.0.1:9978 起服务转发 /proxy?do=... 请求（TVBox
+     * 约定端口，爬虫返回的播放地址多写死该地址；proxy://
+     * 形态在 jarCall 结果里改写到这里）。只绑回环；多 jar
+     * 时以最近加载的 Proxy 为准（与 TVBox 单 jar 配置一致）。
+     * 9978 被占用时明确日志，proxy 地址将无法转发。
+     */
+    @Synchronized
+    internal fun registerProxy(method: Method, loader: ClassLoader) {
+        if (proxyMethod != null && proxyLoader !== loader) {
+            Log.w(TAG, "jar proxy replaced by newer jar")
+        }
+        proxyMethod = method
+        proxyLoader = loader
+        val existing = proxySocket
+        if (existing != null && !existing.isClosed) return
+        try {
+            val socket = ServerSocket(9978, 8, InetAddress.getByName("127.0.0.1"))
+            proxySocket = socket
+            Thread {
+                while (!socket.isClosed) {
+                    try {
+                        val client = socket.accept()
+                        try {
+                            servePool.execute { serveProxy(client) }
+                        } catch (error: RejectedExecutionException) {
+                            Log.w(TAG, "jar proxy busy, reject", error)
+                            try {
+                                client.close()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        if (!socket.isClosed) {
+                            Log.w(TAG, "jar proxy accept", error)
+                            try {
+                                Thread.sleep(200)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                name = "jar-spider-proxy"
+                start()
+            }
+            Log.i(TAG, "jar proxy listening on 127.0.0.1:9978")
+        } catch (error: Throwable) {
+            // 端口被占等：明确报错日志，proxy:// 与 9978 地址
+            // 本次运行无法转发（不静默假装已接）。
+            Log.e(TAG, "jar proxy bind 127.0.0.1:9978 failed, proxy urls unavailable", error)
+        }
+    }
+
+    internal fun proxyReady(): Boolean {
+        val socket = proxySocket
+        return proxyMethod != null && socket != null && !socket.isClosed
+    }
+
+    /** 单请求转发：GET/POST /proxy?k=v... -> Proxy.proxy(Map)。 */
+    private fun serveProxy(client: Socket) {
+        try {
+            client.use { socket ->
+                socket.soTimeout = 120_000
+                val input = BufferedInputStream(socket.getInputStream())
+                val header = StringBuilder()
+                var matched = 0
+                while (matched < 4) {
+                    val byte = input.read()
+                    if (byte < 0) return
+                    header.append(byte.toChar())
+                    matched = when {
+                        matched == 0 && byte == '\r'.code -> 1
+                        matched == 1 && byte == '\n'.code -> 2
+                        matched == 2 && byte == '\r'.code -> 3
+                        matched == 3 && byte == '\n'.code -> 4
+                        byte == '\r'.code -> 1
+                        else -> 0
+                    }
+                    if (header.length > 16_384) return
+                }
+                val lines = header.toString().split("\r\n")
+                val target = lines.firstOrNull()?.split(' ')?.getOrNull(1) ?: return
+                var contentLength = 0
+                for (line in lines.drop(1)) {
+                    val colon = line.indexOf(':')
+                    if (colon <= 0) continue
+                    if (line.substring(0, colon).trim().lowercase() ==
+                        "content-length"
+                    ) {
+                        contentLength =
+                            line.substring(colon + 1).trim().toIntOrNull() ?: 0
+                    }
+                }
+                val params = HashMap<String, String>()
+                val query = target.substringAfter('?', "")
+                parseParams(query, params)
+                if (contentLength in 1..1_048_576) {
+                    val body = ByteArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val count = input.read(body, read, contentLength - read)
+                        if (count < 0) break
+                        read += count
+                    }
+                    // 表单体并入参数（少数爬虫 POST 取参）。
+                    parseParams(String(body, 0, read, Charsets.UTF_8), params)
+                }
+                val method = proxyMethod
+                if (method == null) {
+                    respond(socket, 503, "jar proxy not registered")
+                    return
+                }
+                try {
+                    val result = withTccl(proxyLoader) {
+                        method.invoke(null, params)
+                    }
+                    writeProxyResult(socket, result)
+                } catch (error: Throwable) {
+                    // 关闭前回 500，播放器能看到失败而非空响应。
+                    Log.w(TAG, "jar proxy invoke", error)
+                    respond(
+                        socket,
+                        500,
+                        "jar proxy error: ${rootCause(error).message}",
+                    )
+                }
+            }
+        } catch (error: Throwable) {
+            // 读请求阶段失败/连接已断：无从回写，只记日志。
+            Log.w(TAG, "jar proxy serve", error)
+        }
+    }
+
+    private fun parseParams(text: String, into: HashMap<String, String>) {
+        if (text.isBlank()) return
+        for (pair in text.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val key = if (eq >= 0) pair.substring(0, eq) else pair
+            val value = if (eq >= 0) pair.substring(eq + 1) else ""
+            try {
+                into[URLDecoder.decode(key, "UTF-8")] =
+                    URLDecoder.decode(value, "UTF-8")
+            } catch (_: Throwable) {
+                into[key] = value
+            }
+        }
+    }
+
+    /**
+     * Proxy.proxy 返回 Object[]：[状态码, MIME, 体
+     * (InputStream/String/ByteArray), 头 Map(可选)]，
+     * 与 TVBox/FongMi 约定一致；非数组按纯文本体处理。
+     */
+    private fun writeProxyResult(socket: Socket, result: Any?) {
+        var code = 200
+        var mime = "application/octet-stream"
+        var body: Any? = result
+        var headers: Map<*, *>? = null
+        if (result is Array<*>) {
+            code = (result.getOrNull(0) as? Number)?.toInt() ?: 200
+            mime = result.getOrNull(1) as? String ?: mime
+            body = result.getOrNull(2)
+            headers = result.getOrNull(3) as? Map<*, *>
+        }
+        val bytes = when (body) {
+            null -> ByteArray(0)
+            is ByteArray -> body
+            is InputStream -> body.use { readCapped(it) }
+            is String -> body.toByteArray(Charsets.UTF_8)
+            else -> body.toString().toByteArray(Charsets.UTF_8)
+        }
+        val head = StringBuilder()
+        head.append("HTTP/1.1 $code OK\r\n")
+        head.append("Content-Type: $mime\r\n")
+        headers?.forEach { (key, value) ->
+            val name = key?.toString() ?: return@forEach
+            val lower = name.lowercase()
+            if (lower == "content-length" || lower == "content-type" ||
+                lower == "connection" || lower == "transfer-encoding"
+            ) {
+                return@forEach
+            }
+            val text = when (value) {
+                is List<*> -> value.firstOrNull()?.toString()
+                else -> value?.toString()
+            } ?: return@forEach
+            // 头值防注入：去掉 CR/LF。
+            head.append("$name: ${text.replace("\r", "").replace("\n", "")}\r\n")
+        }
+        head.append("Content-Length: ${bytes.size}\r\n")
+        head.append("Connection: close\r\n\r\n")
+        socket.getOutputStream().apply {
+            write(head.toString().toByteArray(Charsets.US_ASCII))
+            write(bytes)
+            flush()
+        }
+    }
+
+    private fun readCapped(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > 64L * 1024 * 1024) {
+                throw IllegalStateException("jar proxy response too large (64MB)")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    internal fun rootCause(error: Throwable): Throwable {
+        var cause = error
+        while (cause is InvocationTargetException) {
+            cause = cause.targetException ?: break
+        }
+        return cause
+    }
+
+    /** TCCL 切到 jar loader 执行后恢复（Init/Proxy/爬虫方法）。 */
+    internal inline fun <T> withTccl(loader: ClassLoader?, block: () -> T): T {
+        if (loader == null) return block()
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = loader
+        try {
+            return block()
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
+
     class Handler(private val context: Context) {
         private val loaders = ConcurrentHashMap<String, ClassLoader>()
         private val instances = ConcurrentHashMap<String, Any>()
@@ -184,8 +486,13 @@ object JarSpiderBridge {
                 val moduleId = request.optString("moduleId")
                 val args = request.optJSONArray("args") ?: JSONArray()
                 val spider = spiderInstance(moduleId, jarUrl, jarMd5, className, extend)
-                val result = synchronized(spider) { invoke(spider, method, args) }
-                result?.toString()?.takeIf { it.isNotBlank() } ?: "{}"
+                val result = synchronized(spider) {
+                    JarSpiderBridge.withTccl(spider.javaClass.classLoader) {
+                        invoke(spider, method, args)
+                    }
+                }
+                val text = result?.toString()?.takeIf { it.isNotBlank() } ?: "{}"
+                rewriteProxyUrls(text)
             } catch (error: Throwable) {
                 ERROR_PREFIX + friendly(error)
             }
@@ -198,17 +505,25 @@ object JarSpiderBridge {
             className: String,
             extend: String,
         ): Any {
-            val key = "$moduleId|$jarUrl|$className|$extend"
+            // key 含 jarMd5：同 URL 更新 jar 后必须重下重建，
+            // 否则进程内一直跑旧代码、重启才生效。
+            val key = "$moduleId|$jarUrl|$jarMd5|$className|$extend"
             instances[key]?.let { return it }
-            val jarFile = ensureJar(jarUrl, jarMd5)
-            val loader = classLoader(jarFile)
-            val clazz = loadSpiderClass(loader, className)
-            val instance = clazz.getDeclaredConstructor().apply {
-                isAccessible = true
-            }.newInstance()
-            initSpider(instance, extend)
-            instances[key] = instance
-            return instance
+            // 创建段加锁双重检查：并发首调不能建两个实例
+            // （双 init、synchronized(spider) 锁不同对象失效）。
+            synchronized(instances) {
+                instances[key]?.let { return it }
+                val jarFile = ensureJar(jarUrl, jarMd5)
+                val loader = classLoader(jarFile)
+                val clazz = loadSpiderClass(loader, className)
+                val instance = JarSpiderBridge.withTccl(loader) {
+                    clazz.getDeclaredConstructor().apply {
+                        isAccessible = true
+                    }.newInstance().also { initSpider(it, extend) }
+                }
+                instances[key] = instance
+                return instance
+            }
         }
 
         private fun loadSpiderClass(loader: ClassLoader, className: String): Class<*> {
@@ -219,13 +534,19 @@ object JarSpiderBridge {
             var lastError: Throwable? = null
             for (candidate in candidates) {
                 try {
-                    return Class.forName(candidate, true, loader)
+                    // loader.loadClass：不触发静态初始化，类缺失/
+                    // 依赖缺失的真实异常原样保留在 cause 链。
+                    return loader.loadClass(candidate)
                 } catch (error: Throwable) {
+                    if (lastError != null && lastError !== error) {
+                        error.addSuppressed(lastError)
+                    }
                     lastError = error
                 }
             }
             throw IllegalStateException(
-                "spider jar 里找不到爬虫类 $className（已试 ${candidates.joinToString()}）",
+                "spider jar 里找不到爬虫类 $className（已试 ${candidates.joinToString()}）：" +
+                    "${lastError?.javaClass?.simpleName}: ${lastError?.message}",
                 lastError,
             )
         }
@@ -328,17 +649,170 @@ object JarSpiderBridge {
         private fun classLoader(jarFile: File): ClassLoader {
             val key = "${jarFile.absolutePath}|${jarFile.length()}|${jarFile.lastModified()}"
             loaders[key]?.let { return it }
-            val optimized = File(context.codeCacheDir, "jar-dex").apply { mkdirs() }
-            // Android 14+ 要求动态加载的 dex 文件只读，否则抛异常。
-            jarFile.setReadOnly()
-            val loader = DexClassLoader(
-                jarFile.absolutePath,
-                optimized.absolutePath,
-                null,
-                context.classLoader,
-            )
-            loaders[key] = loader
-            return loader
+            // 同 spiderInstance：并发首调不能建两个 DexClassLoader
+            // （同一 jar 两份类、静态状态分裂）。
+            synchronized(loaders) {
+                loaders[key]?.let { return it }
+                val optimized = File(context.codeCacheDir, "jar-dex").apply { mkdirs() }
+                // Android 14+ 要求动态加载的 dex 文件只读，否则抛异常。
+                jarFile.setReadOnly()
+                val loader = DexClassLoader(
+                    jarFile.absolutePath,
+                    optimized.absolutePath,
+                    null,
+                    context.classLoader,
+                )
+                // 缓存前先 Init：失败抛带 cause 且不缓存 loader，
+                // 下次调用重新建 loader 重试，不拿半初始化的用。
+                initJar(loader)
+                loaders[key] = loader
+                return loader
+            }
+        }
+
+        /**
+         * jar 级初始化：静态 com.github.catvod.spider.Init
+         * .init(applicationContext)（TVBox 约定，许多爬虫靠它
+         * 拿 Context/起本地服务，不调则 homeContent 等直接空
+         * 或崩）。Init 类不存在跳过；Init 存在但无静态
+         * init(Context) 同样跳过并记日志。失败重试 2 次
+         * （间隔 200ms，本方法只在后台线程调用：Go 线程/
+         * serve 线程池），仍失败抛带 cause 的异常且调用方
+         * 不缓存 loader。Init 成功后探测 Proxy 并登记转发。
+         * 带签名/防盗校验的 jar 在此或爬虫方法里会明确失败，
+         * 不做任何绕过（见 friendly）。
+         */
+        private fun initJar(loader: ClassLoader) {
+            val initClass = try {
+                loader.loadClass("com.github.catvod.spider.Init")
+            } catch (error: ClassNotFoundException) {
+                Log.i(TAG, "jar has no Init class, skip")
+                registerProxyIfPresent(loader)
+                return
+            } catch (error: NoClassDefFoundError) {
+                Log.w(TAG, "jar Init class unloadable, skip", error)
+                registerProxyIfPresent(loader)
+                return
+            }
+            val initMethod = try {
+                initClass.getMethod("init", Context::class.java)
+            } catch (error: NoSuchMethodException) {
+                Log.w(TAG, "jar Init has no static init(Context), skip", error)
+                registerProxyIfPresent(loader)
+                return
+            }
+            if (!Modifier.isStatic(initMethod.modifiers)) {
+                Log.w(TAG, "jar Init.init(Context) not static, skip")
+                registerProxyIfPresent(loader)
+                return
+            }
+            initMethod.isAccessible = true
+            var lastError: Throwable? = null
+            // 首试 + 重试 2 次。
+            for (attempt in 1..3) {
+                try {
+                    JarSpiderBridge.withTccl(loader) {
+                        initMethod.invoke(null, context.applicationContext)
+                    }
+                    lastError = null
+                    break
+                } catch (error: Throwable) {
+                    lastError = JarSpiderBridge.rootCause(error)
+                    Log.w(TAG, "jar Init failed attempt $attempt/3", lastError)
+                    if (attempt < 3) {
+                        try {
+                            Thread.sleep(200)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            break
+                        }
+                    }
+                }
+            }
+            if (lastError != null) {
+                throw IllegalStateException(
+                    "spider jar Init 初始化失败（已重试 2 次）：" +
+                        "${lastError.javaClass.simpleName}: ${lastError.message}" +
+                        antiTamperHint(lastError),
+                    lastError,
+                )
+            }
+            registerProxyIfPresent(loader)
+        }
+
+        /** Init 后取 Proxy.proxy(Map)，存在则登记 9978 转发。 */
+        private fun registerProxyIfPresent(loader: ClassLoader) {
+            try {
+                val proxyClass =
+                    loader.loadClass("com.github.catvod.spider.Proxy")
+                val method = proxyClass.getMethod("proxy", Map::class.java)
+                if (!Modifier.isStatic(method.modifiers)) {
+                    Log.w(TAG, "jar Proxy.proxy(Map) not static, proxy unavailable")
+                    return
+                }
+                method.isAccessible = true
+                JarSpiderBridge.registerProxy(method, loader)
+            } catch (error: ClassNotFoundException) {
+                Log.i(TAG, "jar has no Proxy class")
+            } catch (error: NoSuchMethodException) {
+                Log.w(TAG, "jar Proxy has no proxy(Map), proxy unavailable", error)
+            } catch (error: Throwable) {
+                Log.w(TAG, "jar Proxy probe failed, proxy unavailable", error)
+            }
+        }
+
+        /**
+         * 结果里的 proxy:// 地址改写到本地 9978 转发
+         * （proxy://do=... -> http://127.0.0.1:9978/proxy?do=...）。
+         * Proxy 未登记/9978 未绑上时不改写并明确日志，避免
+         * 把地址改到死端口假装可用。
+         */
+        private fun rewriteProxyUrls(text: String): String {
+            if (!text.contains("proxy://")) return text
+            if (!JarSpiderBridge.proxyReady()) {
+                Log.w(
+                    TAG,
+                    "spider returned proxy:// url but jar Proxy " +
+                        "unavailable (no Proxy class or 9978 bind failed)",
+                )
+                return text
+            }
+            return PROXY_URL.replace(text) { match ->
+                val rest = match.groupValues[1].trimStart('/')
+                when {
+                    rest.startsWith("proxy?") ->
+                        "http://127.0.0.1:9978/$rest"
+                    rest.contains('=') &&
+                        !rest.substringBefore('=').contains('/') ->
+                        "http://127.0.0.1:9978/proxy?$rest"
+                    else -> "http://127.0.0.1:9978/proxy/$rest"
+                }
+            }
+        }
+
+        private fun antiTamperHint(error: Throwable): String =
+            if (looksAntiTamper(error)) {
+                "（该 jar 疑似带签名/防盗校验，无法在本应用运行，不做绕过）"
+            } else {
+                ""
+            }
+
+        private fun looksAntiTamper(error: Throwable): Boolean {
+            var cause: Throwable? = error
+            while (cause != null) {
+                if (cause is SecurityException) return true
+                val message = cause.message?.lowercase() ?: ""
+                if (message.contains("签名") || message.contains("防盗") ||
+                    message.contains("校验失败") ||
+                    message.contains("signature") ||
+                    message.contains("verify failed") ||
+                    message.contains("package name")
+                ) {
+                    return true
+                }
+                cause = cause.cause
+            }
+            return false
         }
 
         /** jar 下载与缓存：filesDir/jar-spiders/<url摘要>.jar，md5 不符重下。 */
@@ -443,6 +917,9 @@ object JarSpiderBridge {
             val cause = (error as? InvocationTargetException)?.targetException ?: error
             val detail = cause.message?.takeIf { it.isNotBlank() }
                 ?: cause.javaClass.simpleName
+            if (looksAntiTamper(cause)) {
+                return "JAR 爬虫带签名/防盗校验，无法在本应用运行（不做绕过）：$detail"
+            }
             return when (cause) {
                 is NoClassDefFoundError ->
                     "JAR 爬虫缺少依赖类（$detail），该 jar 可能依赖 TVBox 应用本体，无法在本应用运行"
@@ -456,6 +933,7 @@ object JarSpiderBridge {
             // 与 Go 侧 jarErrorPrefix 一致。
             const val ERROR_PREFIX = "\u0001JAR_ERROR\u0001"
             private const val MAX_JAR_BYTES = 64L * 1024 * 1024
+            private val PROXY_URL = Regex("proxy://([^\"'\\s\\\\]+)")
         }
     }
 }

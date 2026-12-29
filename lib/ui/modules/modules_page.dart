@@ -90,7 +90,9 @@ List<String> get _tabLabels => [
 /// import 本页，无法反向引用，只能复刻；改判定规则两处一起改。
 String _moduleGroupOf(SourceModule module) {
   final id = module.id;
-  if (module.convertedFrom == 'TVBOX' ||
+  // Go 侧 manifest 写小写 'tvbox'（source_convert.go）；
+  // 判定不分大小写，兼容旧版写大写的存量数据。
+  if (module.convertedFrom.toLowerCase() == 'tvbox' ||
       RegExp(r'^jar[0-9a-f]{12}$').hasMatch(id)) {
     return 'TVBOX';
   }
@@ -115,14 +117,24 @@ class _ModulesPageState extends State<ModulesPage>
   )..addListener(_tabChanged);
   // 上次进入模块页的数据缓存：再次进入首帧直接出列表，
   // 不先闪加载圈再被刷新结果替换（lei 反馈进模块闪一下）。
+  // 缓存带身份键：切用户/锁定后刷新会因权限失败，旧身份
+  // 的模块列表（含限制级源名）不能继续冒充当前数据。
   static List<SourceModule>? _cachedModules;
   static ModuleStore? _cachedIndex;
   static bool? _cachedGridView;
+  static String? _cachedOwner;
 
-  List<SourceModule>? _modules = _cachedModules;
+  String get _cacheOwner => '${_store.profile.id}|${_store.locked}';
+
+  late List<SourceModule>? _modules =
+      _cachedOwner == _cacheOwner ? _cachedModules : null;
   List<String>? _moving;
   String? _error;
-  ModuleStore? _index = _cachedIndex;
+  late ModuleStore? _index =
+      _cachedOwner == _cacheOwner ? _cachedIndex : null;
+  // 刷新代次：并发刷新时旧结果不能盖新结果。
+  var _refreshGeneration = 0;
+  var _indexGeneration = 0;
   String? _indexError;
   bool _busy = false;
   var _revision = 0;
@@ -176,13 +188,19 @@ class _ModulesPageState extends State<ModulesPage>
   static String _modulesSignature(List<SourceModule>? modules) => [
     for (final module in modules ?? const <SourceModule>[])
       '${module.id}|${module.name}|${module.version}|${module.error}|'
-          '${module.adult}|${module.convertedFrom}',
+          '${module.adult}|${module.convertedFrom}|${module.description}',
   ].join('\n');
 
   Future<void> _refresh() async {
+    final generation = ++_refreshGeneration;
+    // 发起时捕获身份（owner 即 epoch）：请求期间切用户/锁定，
+    // 旧身份结果不能写进缓存冒充新身份数据。
+    final owner = _cacheOwner;
     try {
       final modules = await _repository.modules();
+      if (generation != _refreshGeneration || owner != _cacheOwner) return;
       _cachedModules = modules;
+      _cachedOwner = owner;
       if (!mounted) return;
       // 数据与首帧缓存一致时不 setState：进页面瞬间刷新
       // 替换整页正是闪一下的来源。
@@ -203,28 +221,33 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
-  Future<void> _loadIndex() async {
+  Future<void> _loadIndex({bool manual = false}) async {
     // 有缓存时静默刷新，不先清空成加载圈再填回（闪一下）；
     // 无缓存（首次进/手动刷新失败后）才显示加载状态。
     if (_index == null && _indexError != null) {
       setState(() => _indexError = null);
     }
+    final generation = ++_indexGeneration;
+    // 同 _refresh：发起捕获 owner，完成时身份不变才写缓存。
+    final owner = _cacheOwner;
     try {
       final index = await _repository.moduleIndex();
+      if (generation != _indexGeneration || owner != _cacheOwner) return;
       _cachedIndex = index;
+      _cachedOwner = owner;
       if (!mounted) return;
-      final signature = [
-        index.warning,
-        for (final entry in index.entries) '${entry.id}|${entry.version}',
+      String signatureOf(ModuleStore store) => [
+        store.warning,
+        for (final entry in store.entries)
+          '${entry.id}|${entry.version}|${entry.name}|'
+              '${entry.description}|${entry.adult}|${entry.category}|'
+              '${entry.unsupported}',
       ].join('\n');
+      final signature = signatureOf(index);
       final current = _index;
       final currentSignature = current == null
           ? null
-          : [
-              current.warning,
-              for (final entry in current.entries)
-                '${entry.id}|${entry.version}',
-            ].join('\n');
+          : signatureOf(current);
       if (_indexError == null && signature == currentSignature) {
         _index = index;
         return;
@@ -234,9 +257,13 @@ class _ModulesPageState extends State<ModulesPage>
         _indexError = null;
       });
     } catch (failure) {
-      // 有缓存时刷新失败保留旧数据，不闪错误提示。
-      if (mounted && _index == null) {
+      // 有缓存时静默刷新失败保留旧数据，不闪错误提示；
+      // 手动刷新失败必须有反馈，否则以为已是最新。
+      if (!mounted) return;
+      if (_index == null) {
         setState(() => _indexError = '$failure');
+      } else if (manual) {
+        _show('$failure', kind: NoticeKind.error);
       }
     }
   }
@@ -1310,7 +1337,9 @@ class _ModulesPageState extends State<ModulesPage>
       ? BarButton(
           icon: Icons.refresh_rounded,
           tooltip: tr('刷新'),
-          onPressed: _index == null && _indexError == null ? null : _loadIndex,
+          onPressed: _index == null && _indexError == null
+              ? null
+              : () => _loadIndex(manual: true),
         )
       : null;
 

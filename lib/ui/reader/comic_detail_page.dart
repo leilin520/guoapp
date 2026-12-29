@@ -9,6 +9,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../player/docked_playback_bar.dart';
 import '../shell/app_shell.dart' show AppShellState, AppTab, openPage;
+import '../theme/motion.dart' show comicReaderRouteName;
 import '../shell/navigation_dock.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/cover_image.dart';
@@ -80,6 +81,8 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           initialIndex: index,
           initialPage: resumePage,
         ),
+        // 阅读器左边缘右滑是翻上一页，排除边缘返回手势。
+        routeName: comicReaderRouteName,
       ),
     );
   }

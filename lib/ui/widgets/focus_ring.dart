@@ -369,7 +369,7 @@ class FocusOutline extends StatefulWidget {
   final Widget child;
   final double offset;
 
-  /// 焦点环颜色覆盖（海报用白光，避免封面外黑边框）。
+  /// 焦点环颜色覆盖（仅非电视生效；电视统一随主题色）。
   final Color? color;
 
   @override
@@ -469,8 +469,9 @@ class _FocusOutlineState extends State<FocusOutline> {
     }
     _ensureTracking(context);
     final colors = Theme.of(context).colorScheme;
-    // 电视所有选择框纯白：不看显式传入色，全站统一。
-    _color = television ? Colors.white : widget.color ?? colors.primary;
+    // 电视所有选择框随主题色：不看显式传入色，全站统一
+    // primary，换主题色焦点环跟着变。
+    _color = television ? colors.primary : widget.color ?? colors.primary;
     final _Outline? outline = widget.visible
         ? (
             link: _link!,
@@ -576,7 +577,7 @@ class FocusPill extends StatelessWidget {
             decoration: ShapeDecoration(
               shape: const StadiumBorder(),
               color: focused
-                  ? Colors.white
+                  ? colors.primary
                   : colors.secondaryContainer.withValues(
                       alpha: selected ? 1 : 0,
                     ),
@@ -589,7 +590,7 @@ class FocusPill extends StatelessWidget {
                 duration: duration,
                 style: style.copyWith(
                   color: focused
-                      ? Colors.black
+                      ? colors.onPrimary
                       : selected
                       ? colors.onSecondaryContainer
                       : style.color,

@@ -50,7 +50,12 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
-Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
+Future<T?> openPage<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  // 路由名（边缘返回手势排除等按名判定，见 theme/motion.dart）。
+  String? routeName,
+}) =>
     Navigator.of(
       context,
       // macOS 左侧竖栏常驻，详情页开在右侧内容区；移动端底部胶囊气泡
@@ -62,7 +67,14 @@ Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
         FormFactor.phone => true,
         FormFactor.pad || FormFactor.window => false,
       },
-    ).push(MaterialPageRoute<T>(builder: builder));
+    ).push(
+      MaterialPageRoute<T>(
+        builder: builder,
+        settings: routeName == null
+            ? null
+            : RouteSettings(name: routeName),
+      ),
+    );
 
 class ShellForeground extends InheritedWidget {
   const ShellForeground({

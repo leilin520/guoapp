@@ -120,25 +120,38 @@ void main() {
     expect(find.text('page'), findsOneWidget);
   });
 
-  test('television selection frames are pure white in theme', () {
-    final theme = AppTheme.build(
+  test('television selection frames follow the theme color', () {
+    // lei 新规：电视选择框随主题色，取代纯白统一。两种
+    // 主题色下焦点罩/输入聚焦边/chip 聚焦与选中边都应
+    // 等于各自主题的 primary，且随主题色变化。
+    for (final seed in [Colors.orange, Colors.teal]) {
+      final theme = AppTheme.build(seed, Brightness.light, television: true);
+      final primary = theme.colorScheme.primary;
+      expect(theme.focusColor, primary.withValues(alpha: 0.16));
+      expect(
+        theme.inputDecorationTheme.focusedBorder?.borderSide.color,
+        primary,
+      );
+      expect(
+        theme.chipTheme.side?.resolve({WidgetState.focused})?.color,
+        primary,
+      );
+      expect(
+        theme.chipTheme.side?.resolve({WidgetState.selected})?.color,
+        primary,
+      );
+    }
+    final orange = AppTheme.build(
       Colors.orange,
       Brightness.light,
       television: true,
     );
-    expect(theme.focusColor, Colors.white.withValues(alpha: 0.16));
-    expect(
-      theme.inputDecorationTheme.focusedBorder?.borderSide.color,
-      Colors.white,
+    final teal = AppTheme.build(
+      Colors.teal,
+      Brightness.light,
+      television: true,
     );
-    expect(
-      theme.chipTheme.side?.resolve({WidgetState.focused})?.color,
-      Colors.white,
-    );
-    expect(
-      theme.chipTheme.side?.resolve({WidgetState.selected})?.color,
-      Colors.white,
-    );
+    expect(orange.colorScheme.primary, isNot(teal.colorScheme.primary));
   });
 
   test('page transitions are zero-duration opaque cuts on all platforms', () {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -209,6 +210,17 @@ func setJarHostEndpoint(address, token string) error {
 
 var errJarHostNoEndpoint = errors.New("JAR 宿主端点未设置")
 
+// jarInFlight 限制同时执行的 JAR 调用数（见 jarHostCall）。
+// 宿主侧同实例方法本就串行，8 路足够多源并行；超时未归还
+// 的槽位如实占用，防堆积。
+var jarInFlight = make(chan struct{}, 8)
+
+// errJarHostConnect 标记「爬虫尚未执行」的失败：拨号被拒、
+// 或宿主执行前拒绝（非 200，如 403 令牌/请求体过大）。
+// 只有这类失败可回落 JNI；超时/断连时宿主可能已执行
+// 许久，回落会把同一爬虫方法再跑一遍（见 runtime_android）。
+var errJarHostConnect = errors.New("JAR 宿主本地通道连接失败")
+
 // jarHTTPCall 经本地 HTTP 通道调用 Kotlin 宿主；响应体与
 // JNI 通道一致（成功 JSON 字符串，失败 jarErrorPrefix 前缀）。
 func jarHTTPCall(payload string) (string, error) {
@@ -225,10 +237,19 @@ func jarHTTPCall(payload string) (string, error) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Jar-Token", token)
-	client := &http.Client{Timeout: jarCallTimeout + 10*time.Second}
+	// 回环请求不走环境/系统代理。
+	client := &http.Client{
+		Timeout:   jarCallTimeout + 10*time.Second,
+		Transport: &http.Transport{Proxy: nil},
+	}
 	response, err := client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("JAR 宿主本地通道连接失败：%w", err)
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return "", fmt.Errorf("%w：%v", errJarHostConnect, err)
+		}
+		// 超时/执行中断连：宿主可能已在执行，不回落重跑。
+		return "", err
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
@@ -236,7 +257,9 @@ func jarHTTPCall(payload string) (string, error) {
 		return "", err
 	}
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("JAR 宿主本地通道返回 %d", response.StatusCode)
+		// Kotlin 侧只在执行前返回非 200（403），回落安全。
+		return "", fmt.Errorf("%w：宿主返回 %d",
+			errJarHostConnect, response.StatusCode)
 	}
 	raw := string(body)
 	if strings.HasPrefix(raw, jarErrorPrefix) {
@@ -270,12 +293,22 @@ func jarHostCall(ctx context.Context, moduleID, requestJSON string) (string, err
 	if err != nil {
 		return "", err
 	}
+	// in-flight 门：超时/取消后宿主 goroutine 仍在执行
+	// （爬虫同步跑完才返回），无门时反复超时会堆积无限
+	// goroutine 与宿主线程。槽位在 goroutine 真正结束时
+	// 才释放；满时等 ctx 取消，不再新起执行。
+	select {
+	case jarInFlight <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	type outcome struct {
 		raw string
 		err error
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		defer func() { <-jarInFlight }()
 		raw, callErr := jarRuntimeCall(string(payload))
 		done <- outcome{raw, callErr}
 	}()

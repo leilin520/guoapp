@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../widgets/background_scope.dart';
+import '../widgets/pointer_claim.dart';
 
 abstract final class Motion {
   static const short = Duration(milliseconds: 150);
@@ -58,9 +60,10 @@ class _OpaquePageTransitionsBuilder extends PageTransitionsBuilder {
 
 /// 手机/平板左边缘右滑返回包裹（见 [_EdgeBackGesture]）：
 /// 零时长直切取消了系统滑动返回手势，这里补回——滑过
-/// 阈值直接返回，不带滑动动画，与直切兼容、不闪背景。
+/// 阈值松手返回，不带滑动动画，与直切兼容、不闪背景。
 /// 电视（遥控）与桌面（鼠标）不启用；直播播放页左边缘
-/// 是频道抽屉呼出区，同样不启用。
+/// 是频道抽屉呼出区、漫画阅读器左边缘右滑是翻上一页，
+/// 同样不启用。
 Widget _wrapEdgeBack(
   BuildContext context,
   String? routeName,
@@ -74,7 +77,8 @@ Widget _wrapEdgeBack(
       context.getInheritedWidgetOfExactType<AppScope>()?.television ?? false;
   if (!touchPlatform ||
       television ||
-      routeName == livePlaybackRouteName) {
+      routeName == livePlaybackRouteName ||
+      routeName == comicReaderRouteName) {
     return page;
   }
   return _EdgeBackGesture(child: page);
@@ -83,9 +87,16 @@ Widget _wrapEdgeBack(
 /// 直播播放页路由名：左边缘右滑归频道抽屉，不做返回。
 const livePlaybackRouteName = 'live-playback';
 
-/// 左边缘 28px 内起滑、右移过 64px 且纵移不过半时返回。
+/// 漫画阅读器路由名：左边缘右滑归翻上一页，不做返回。
+const comicReaderRouteName = 'comic-reader';
+
+/// 左边缘 28px 内起滑、右移过 64px 且纵移不过半、松手时返回。
+/// 松手判定（非移动中触发）：拖一半可往回拖取消；Android
+/// 系统手势返回先取消指针时也不会与系统 back 叠加连退。
 /// 用 Listener 原始指针（translucent）不进手势竞技场，
 /// 不抢页面内横滑列表/滑竿；触发后零时长直切返回。
+/// 只认触摸/手写笔（平板接鼠标拖拽不触发）；第二指落下
+/// 即放弃本轮（捏合缩放时左指右移不误退）。
 class _EdgeBackGesture extends StatefulWidget {
   const _EdgeBackGesture({required this.child});
   final Widget child;
@@ -97,32 +108,55 @@ class _EdgeBackGesture extends StatefulWidget {
 class _EdgeBackGestureState extends State<_EdgeBackGesture> {
   int? _pointer;
   Offset? _start;
-  var _fired = false;
+  // 本轮是否有其他指针参与（多指放弃，见类注释）。
+  var _multiTouch = false;
 
   void _down(PointerDownEvent event) {
-    if (_pointer != null || event.position.dx > 28) return;
+    if (event.kind != PointerDeviceKind.touch &&
+        event.kind != PointerDeviceKind.stylus &&
+        event.kind != PointerDeviceKind.invertedStylus) {
+      return;
+    }
+    if (_pointer != null) {
+      _multiTouch = true;
+      return;
+    }
+    if (event.position.dx > 28) {
+      // 非边缘起滑也记下：随后第二指落边缘不算单指返回。
+      _pointer = event.pointer;
+      _start = null;
+      _multiTouch = false;
+      return;
+    }
     _pointer = event.pointer;
     _start = event.position;
-    _fired = false;
+    _multiTouch = false;
   }
 
-  void _move(PointerMoveEvent event) {
-    if (event.pointer != _pointer || _fired) return;
+  void _up(PointerUpEvent event) {
+    if (event.pointer != _pointer) return;
     final start = _start;
-    if (start == null) return;
+    final multiTouch = _multiTouch;
+    _pointer = null;
+    _start = null;
+    _multiTouch = false;
+    if (start == null || multiTouch) return;
+    // 指针已被内层控件认领（如贴左边缘的滑竿起拖）：本次
+    // 松手归该控件，边缘返回不叠加触发。
+    if (PointerClaim.isClaimed(event.pointer)) return;
     final delta = event.position - start;
     if (delta.dx < 64 || delta.dy.abs() > delta.dx / 2) return;
-    _fired = true;
     final navigator = Navigator.maybeOf(context);
     if (navigator != null && navigator.canPop()) {
       navigator.maybePop();
     }
   }
 
-  void _end(PointerEvent event) {
+  void _cancel(PointerCancelEvent event) {
     if (event.pointer == _pointer) {
       _pointer = null;
       _start = null;
+      _multiTouch = false;
     }
   }
 
@@ -130,9 +164,8 @@ class _EdgeBackGestureState extends State<_EdgeBackGesture> {
   Widget build(BuildContext context) => Listener(
     behavior: HitTestBehavior.translucent,
     onPointerDown: _down,
-    onPointerMove: _move,
-    onPointerUp: _end,
-    onPointerCancel: _end,
+    onPointerUp: _up,
+    onPointerCancel: _cancel,
     child: widget.child,
   );
 }
