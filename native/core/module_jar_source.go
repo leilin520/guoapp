@@ -340,7 +340,7 @@ var jarRuntimeCallFn = jarRuntimeCall
 const (
 	jarHomeCacheTTL     = 10 * time.Minute
 	jarCategoryCacheTTL = 5 * time.Minute
-	jarCacheMaxEntries  = 64
+	jarCacheMaxEntries  = 192
 	jarCacheMaxBytes    = 32 << 20
 	jarCacheMaxItem     = 2 << 20
 )
@@ -405,6 +405,28 @@ func jarCacheKey(request jarCallRequest) string {
 }
 
 func jarCallCached(ctx context.Context, request jarCallRequest) (string, error) {
+	// 占位「全部」页在 home.list 为空时还会跑 homeVideoContent，
+	// 与 categories 的 homeContent、首分类 categoryContent 在
+	// 同一 Spider 实例锁上串行三连。home 已有分类时占位页
+	// 内容注定被首分类替换，直接回空页省一次爬虫往返。
+	if request.Method == "homeVideoContent" && !request.Fresh {
+		homeReq := request
+		homeReq.Method = "homeContent"
+		homeReq.Args = []json.RawMessage{json.RawMessage("false")}
+		jarCacheState.Lock()
+		entry, ok := jarCacheState.entries[jarCacheKey(homeReq)]
+		jarCacheState.Unlock()
+		if ok && time.Now().Before(entry.expires) {
+			var home struct {
+				Class []json.RawMessage `json:"class"`
+				List  []json.RawMessage `json:"list"`
+			}
+			if json.Unmarshal([]byte(entry.raw), &home) == nil &&
+				len(home.Class) > 0 && len(home.List) == 0 {
+				return `{"list":[]}`, nil
+			}
+		}
+	}
 	ttl := jarCacheTTL(request)
 	if ttl == 0 {
 		return jarExecute(ctx, request)

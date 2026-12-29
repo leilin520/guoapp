@@ -65,7 +65,7 @@ object JarSpiderBridge {
     // 空闲连接最多占 MaxIdleConnsPerHost(4) 个线程、10 秒
     // 超时回收（见 serveRequest），其余线程照常接新连接。
     private val servePool = ThreadPoolExecutor(
-        4,
+        8,
         8,
         60,
         TimeUnit.SECONDS,
@@ -94,7 +94,7 @@ object JarSpiderBridge {
     // 挂死的爬虫只占自己的线程并被隔离，不堵 serve/JNI 线程。
     // 上限与 Go 侧 jarInFlight(8) 对齐留余量；队列满直接报忙。
     internal val invokePool = ThreadPoolExecutor(
-        4,
+        8,
         12,
         60,
         TimeUnit.SECONDS,

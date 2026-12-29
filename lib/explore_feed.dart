@@ -275,7 +275,7 @@ class ExploreFeed extends ChangeNotifier {
     final tabs = this.tabs;
     final index = tabs.indexWhere((tab) => tab.id == _tab.id);
     if (index < 0) return;
-    for (final neighbor in [index - 1, index + 1]) {
+    for (final neighbor in [index + 1]) { // 只预取下一分类，少抢实例锁
       if (neighbor < 0 || neighbor >= tabs.length) continue;
       final tab = tabs[neighbor];
       if (_feeds.containsKey(tab.id)) continue;
