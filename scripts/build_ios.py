@@ -29,10 +29,27 @@ def validate_unsigned_application(application):
     run(['xcrun', 'lipo', str(executable), '-verify_arch', 'arm64'])
     if (application / 'embedded.mobileprovision').exists():
         raise SystemExit('未签名 iOS 包不应包含 provisioning profile。')
-    signature = subprocess.run(['codesign', '-d', str(application)],
-                               capture_output=True, text=True)
-    if signature.returncode == 0 or 'not signed at all' not in signature.stderr:
-        raise SystemExit('Runner.app 未通过无签名检查：' + signature.stderr)
+    # CarPlay entitlement 必须留在签名里巨魔才保留：整包 ad-hoc
+    # 签名并带 Runner.entitlements（carplay-maps）。普通证书签名
+    # 工具重签时会剥掉该 entitlement，车机不显示，见 docs/carplay.md。
+    entitlements = subprocess.run(
+        ['codesign', '-d', '--entitlements', ':-', str(application)],
+        capture_output=True, text=True)
+    if 'com.apple.developer.carplay-maps' not in (
+            entitlements.stdout + entitlements.stderr):
+        raise SystemExit('Runner.app 缺少 CarPlay entitlement 签名。')
+
+
+def adhoc_sign_with_carplay_entitlements(application):
+    entitlements = root / 'ios' / 'Runner' / 'Runner.entitlements'
+    frameworks = application / 'Frameworks'
+    if frameworks.is_dir():
+        for item in sorted(frameworks.iterdir()):
+            if item.suffix in ('.framework', '.dylib'):
+                run(['codesign', '--force', '--sign', '-',
+                     '--timestamp=none', str(item)])
+    run(['codesign', '--force', '--sign', '-', '--timestamp=none',
+         '--entitlements', str(entitlements), str(application)])
 
 
 def validate_package(package, prefix, require_python=False):
@@ -305,6 +322,7 @@ def main():
         run([flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub', *flutter_arguments])
         application = root / 'build' / 'ios' / 'iphoneos' / 'Runner.app'
         embed_python_runtime(application)
+        adhoc_sign_with_carplay_entitlements(application)
         validate_unsigned_application(application)
         symbols = subprocess.check_output(['xcrun', 'nm', '-gU', str(application / 'Runner')], text=True)
         for symbol in ['_DuanjuRequest', '_DuanjuFree']:

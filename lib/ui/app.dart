@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_build.dart';
+import '../carplay.dart';
 import '../app_device.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
@@ -496,7 +497,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       );
     }
     _resetRoutes(store);
-    final formFactor = switch (store?.displayMode) {
+    // CarPlay 车机固定平板横版，不跟手机的界面模式设置走。
+    final formFactor = isCarPlay
+        ? FormFactor.pad
+        : switch (store?.displayMode) {
       'television' => FormFactor.television,
       'phone' => FormFactor.phone,
       'pad' => FormFactor.pad,

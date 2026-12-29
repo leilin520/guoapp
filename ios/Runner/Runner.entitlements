@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- CarPlay: only navigation category gets CPWindow custom pixels.
+	     TrollStore fake-sign keeps this entitlement so the car shows
+	     the app and video can play. Certificate signing strips it
+	     (not Apple-approved). See docs/carplay.md. -->
+	<key>com.apple.developer.carplay-maps</key>
+	<true/>
+</dict>
+</plist>
