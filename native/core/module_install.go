@@ -48,6 +48,7 @@ type nativeModuleInfo struct {
 	DynamicHosts *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities []string                  `json:"capabilities"`
 	Adult        bool                      `json:"adult"`
+	ConvertedFrom string                   `json:"convertedFrom,omitempty"`
 	Installed    bool                      `json:"installed"`
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
@@ -87,6 +88,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		DynamicHosts: dynamic,
 		Capabilities: manifest.Capabilities,
 		Adult:        *manifest.Adult,
+		ConvertedFrom: manifest.ConvertedFrom,
 	}
 }
 
@@ -328,10 +330,10 @@ func (engine *nativeEngine) convertRemoteSite(ctx context.Context, site *remoteC
 	}
 	text := strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 	tryJS := func() ([]byte, error) {
-		return convertJSSourceNamedSearch(text, site.address, site.name, site.ext, site.searchable)
+		return convertJSSourceNamedSearchFrom(text, site.address, site.name, site.ext, site.searchable, site.convertedFrom)
 	}
 	tryPY := func() ([]byte, error) {
-		manifest, code, ok, err := convertPythonSourceNamedExtSearch(raw, site.ext, site.name, site.searchable)
+		manifest, code, ok, err := convertPythonSourceNamedExtSearchFrom(raw, site.ext, site.name, site.searchable, site.convertedFrom)
 		if err != nil {
 			return nil, err
 		}

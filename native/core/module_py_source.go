@@ -104,6 +104,13 @@ func convertPythonSourceNamedExt(raw []byte, extend, name string) (manifest, cod
 // searchable 是 TVBox 站点的 searchable 字段（0 时不声明搜索能力，
 // 其余保持默认声明）。
 func convertPythonSourceNamedExtSearch(raw []byte, extend, name string, searchable int) (manifest, code []byte, ok bool, err error) {
+	return convertPythonSourceNamedExtSearchFrom(raw, extend, name, searchable, "")
+}
+
+// convertPythonSourceNamedExtSearchFrom 同上，convertedFrom 非空
+// （tvbox 配置导入）时写进 manifest 供 TVBOX 分类；为空保持
+// 原 "tvbox-python" 标记。
+func convertPythonSourceNamedExtSearchFrom(raw []byte, extend, name string, searchable int, convertedFrom string) (manifest, code []byte, ok bool, err error) {
 	source, isPY, detectErr := detectPythonSource(raw)
 	if !isPY {
 		return nil, nil, false, nil
@@ -147,12 +154,15 @@ func convertPythonSourceNamedExtSearch(raw []byte, extend, name string, searchab
 		Capabilities:      capabilities,
 		Adult:             &adult,
 		AllowEmptyCatalog: true,
+		ConvertedFrom:     convertedFrom,
+	}
+	if manifestValue.ConvertedFrom == "" {
+		manifestValue.ConvertedFrom = "tvbox-python"
 	}
 	manifestJSON, marshalErr := json.MarshalIndent(struct {
 		ModuleManifest
-		ConvertedFrom string `json:"convertedFrom"`
-		PYSHA256      string `json:"pySha256"`
-	}{manifestValue, "tvbox-python", digest}, "", "  ")
+		PYSHA256 string `json:"pySha256"`
+	}{manifestValue, digest}, "", "  ")
 	if marshalErr != nil {
 		return nil, nil, true, marshalErr
 	}

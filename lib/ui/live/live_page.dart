@@ -30,7 +30,7 @@ import '../widgets/status_view.dart';
 import 'live_channel_drawer.dart';
 import 'live_player_page.dart';
 
-/// iptv 页（我的 → 模块 → iptv）：导入 m3u/txt 直播源
+/// IPTV 页（我的 → 模块 → IPTV）：导入 m3u/txt 直播源
 /// （本地文件多选或订阅地址），图册/列表浏览、搜索频道，
 /// 添加/刷新/删除直播源都在这里；点频道进横屏直播播放器。
 /// 底栏直播按钮不再进本页，直接续播上次频道（见
@@ -39,7 +39,7 @@ class LivePage extends StatefulWidget {
   const LivePage({super.key, required this.store, this.embedded = false});
   final LocalStore store;
 
-  /// 嵌在模块页 iptv 标签内：不带自己的标题栏，搜索框与
+  /// 嵌在模块页 IPTV 标签内：不带自己的标题栏，搜索框与
   /// 图册/添加/管理按钮同一行排在内容顶部（搜索框占剩余宽度）。
   final bool embedded;
 
@@ -170,7 +170,7 @@ void playLiveChannel(
 
 /// 底栏直播按钮：直接进横屏直播播放器续播上次频道（没有
 /// 记录或频道已不在列表时播第一个源的第一个频道）；无直播
-/// 源/无可用频道时弹引导，去「我的 → 模块 → iptv」添加。
+/// 源/无可用频道时弹引导，去「我的 → 模块 → IPTV」添加。
 Future<void> openLivePlayer(
   BuildContext context, {
   required LocalStore store,
@@ -223,7 +223,7 @@ Future<void> openLivePlayer(
     builder: (context) => AlertDialog(
       title: Text(tr('还没有直播源')),
       content: Text(
-        tr('在「我的 → 模块 → iptv」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。'),
+        tr('在「我的 → 模块 → IPTV」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。'),
       ),
       actions: [
         FocusRing(
@@ -929,13 +929,13 @@ class _LivePageState extends State<LivePage> {
     return '${time.month}-${time.day} ${two(time.hour)}:${two(time.minute)}';
   }
 
-  /// 频道搜索框：模块 iptv 标签内与图册/添加/管理等按钮同一行
+  /// 频道搜索框：模块 IPTV 标签内与图册/添加/管理等按钮同一行
   /// （占剩余宽度），独立直播页排在标题栏下方整行。
   Widget _searchField() => SearchField(
     hint: tr('搜索频道'),
     controller: _query,
     height: 40,
-    // 电视 iptv 胶囊气泡：搜索框全胶囊；手机/平板不变。
+    // 电视 IPTV 胶囊气泡：搜索框全胶囊；手机/平板不变。
     capsule: AppScope.of(context).television,
     letterKeyboard: _store.televisionKeyboard,
     onChanged: (value) {
@@ -954,7 +954,7 @@ class _LivePageState extends State<LivePage> {
 
   bool get _television => AppScope.of(context).television;
 
-  /// 电视 iptv 胶囊气泡芯片形；手机/平板保持原芯片形。
+  /// 电视 IPTV 胶囊气泡芯片形；手机/平板保持原芯片形。
   OutlinedBorder? get _chipShape => _television
       ? StadiumBorder(
           side: BorderSide(
@@ -978,7 +978,7 @@ class _LivePageState extends State<LivePage> {
     };
     final selected = _selected;
     // 图册/列表切换、添加直播源、源管理（刷新/删除）：
-    // iptv 标签内排在内容顶部工具行，独立页排在标题栏。
+    // IPTV 标签内排在内容顶部工具行，独立页排在标题栏。
     final actions = <Widget>[
       if (selected != null && selected.remote)
         BarButton(
@@ -1011,7 +1011,7 @@ class _LivePageState extends State<LivePage> {
         ? const LinearProgressIndicator(minHeight: 2)
         : const SizedBox(height: 2);
     if (widget.embedded) {
-      // 模块 iptv 页：搜索框与图册/添加/管理（及刷新）按钮同一行，
+      // 模块 IPTV 页：搜索框与图册/添加/管理（及刷新）按钮同一行，
       // 搜索框 Expanded 占剩余宽度；无直播源时不显示搜索框
       // （同此前），按钮仍靠右。
       return Column(
@@ -1082,7 +1082,7 @@ class _LivePageState extends State<LivePage> {
     final channels = _visibleChannels();
     return Column(
       children: [
-        // 嵌入模块 iptv 标签时搜索框已在顶部按钮行，这里不重复；
+        // 嵌入模块 IPTV 标签时搜索框已在顶部按钮行，这里不重复；
         // 独立直播页仍在标题栏下方整行。
         if (!widget.embedded)
           Padding(
@@ -1221,7 +1221,7 @@ class _LivePageState extends State<LivePage> {
     final tile = ListTile(
       dense: television,
       minVerticalPadding: television ? 2 : null,
-      // 电视 iptv 胶囊气泡行；手机/平板原整行列表不变。
+      // 电视 IPTV 胶囊气泡行；手机/平板原整行列表不变。
       shape: television
           ? StadiumBorder(
               side: BorderSide(

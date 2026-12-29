@@ -327,6 +327,8 @@ class MainActivity : FlutterActivity() {
             savedInstanceState.getBoolean("duanju.televisionMode")
         } else isTelevisionDevice()
         super.onCreate(savedInstanceState)
+        // TVBox JAR 爬虫宿主注册（DexClassLoader 桥，失败不影响本体）。
+        JarSpiderBridge.register(this)
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else preferHighRefreshRate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

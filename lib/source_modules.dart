@@ -33,8 +33,8 @@ class DynamicHostPolicy {
   bool get isDiscovered => mode == 'discovered';
 }
 
-/// TVBox 配置 lives 里一条可导入的直播源（Go 侧解析，确认后
-/// Dart 侧走现有 iptv 导入）。epg 为节目单地址（模板式忽略），
+/// TVBOX 配置 lives 里一条可导入的直播源（Go 侧解析，确认后
+/// Dart 侧走现有 IPTV 导入）。epg 为节目单地址（模板式忽略），
 /// ua 为配置给的请求 UA。
 class TvBoxLiveSource {
   const TvBoxLiveSource({
@@ -80,6 +80,7 @@ class SourceModule {
     this.dynamicHosts,
     this.capabilities = const [],
     this.adult = false,
+    this.convertedFrom = '',
     this.installed = false,
     this.previous = '',
     this.token = '',
@@ -105,6 +106,7 @@ class SourceModule {
         .whereType<String>()
         .toList(),
     adult: json['adult'] == true,
+    convertedFrom: json['convertedFrom'] as String? ?? '',
     installed: json['installed'] == true,
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
@@ -136,6 +138,7 @@ class SourceModule {
   final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
   final bool adult;
+  final String convertedFrom;
   final bool installed;
   final String previous;
   final String token;
@@ -146,7 +149,7 @@ class SourceModule {
   final List<SourceModule> batch;
   final List<String> batchSkipped;
 
-  /// TVBox 配置随附的可导入直播源与多仓地址。没有可装站源时
+  /// TVBOX 配置随附的可导入直播源与多仓地址。没有可装站源时
   /// 本对象是占位信息（token 为空），只承载这两者与
   /// batchSkipped，确认后导入直播源或选择仓库。
   final List<TvBoxLiveSource> batchLives;

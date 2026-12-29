@@ -280,7 +280,7 @@ class AppShellState extends State<AppShell>
   var _liveOpening = false;
 
   /// 底栏直播：不切标签，直接进横屏直播播放器续播上次
-  /// 频道；无直播源时引导去我的 → 模块 → iptv 添加。
+  /// 频道；无直播源时引导去我的 → 模块 → IPTV 添加。
   void _openLive() {
     if (_liveOpening || !widget.store.canBrowse) return;
     _liveOpening = true;
@@ -434,7 +434,7 @@ class AppShellState extends State<AppShell>
       store: widget.store,
       updater: _followUpdater,
     ),
-    // 直播无标签页：底栏直达播放器，源管理在模块 iptv 标签。
+    // 直播无标签页：底栏直达播放器，源管理在模块 IPTV 标签。
     AppTab.live => const SizedBox.shrink(),
     AppTab.mine => MinePage(
       store: widget.store,

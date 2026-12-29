@@ -612,34 +612,34 @@ const englishTexts = <String, String>{
   '包含 {0} 个限制级站源。': 'Includes {0} restricted sources.',
   '以下内容无法转换或未导入，已跳过：':
       'The following could not be converted or were not imported and were skipped:',
-  '以下直播源将一并导入到 iptv：':
-      'These live sources will also be imported into iptv:',
+  '以下直播源将一并导入到 IPTV：':
+      'These live sources will also be imported into IPTV:',
   '导入 {0} 个直播源？': 'Import {0} live sources?',
   '导入直播源': 'Import live sources',
   '没有可安装的站源': 'No installable sources',
-  '直播源已导入 {0} 个（{1} 个频道），在 iptv 里看':
-      'Imported {0} live sources ({1} channels); watch them under iptv',
+  '直播源已导入 {0} 个（{1} 个频道），在 IPTV 里看':
+      'Imported {0} live sources ({1} channels); watch them under IPTV',
   '{0} 个直播源导入失败：{1}': '{0} live sources failed to import: {1}',
   '{0} 项无法转换或未导入，已跳过（原因见确认页）':
       '{0} items could not be converted or were not imported and were skipped (see the confirmation page for reasons)',
-  '输入 tvbox 配置地址': 'Enter tvbox config URL',
+  '输入 TVBOX 配置地址': 'Enter TVBOX config URL',
   '粘贴配置链接，批量安装其中可支持的站源，直播源一并导入':
       'Paste a config link to batch-install its supported sources and import its live sources',
   '选择本地配置文件': 'Choose a local config file',
-  '导入本机的 tvbox 配置 JSON（或 base64 编码配置）':
-      'Import a tvbox config JSON file on this device (base64-encoded configs also work)',
-  '支持 TVBox 标准配置：sites 里的 CMS（type 0/1）与 JS/PY 源（api 为 .js/.py 链接，ext 参数透传）会转换安装；jar 爬虫（csp_ 类）、T4、本地代理等无法运行的站点会在确认页逐项标注原因，不会隐藏。lives 直播源导入到 iptv；parses 解析接口不导入，播放走站源自身线路。多仓配置会先让你选择一个仓库。':
-      'Supports standard TVBox configs: CMS sites (type 0/1) and JS/PY sources (api links ending in .js/.py, ext passed through) are converted and installed; jar spiders (csp_ classes), T4 and local-proxy sites that cannot run are listed with reasons on the confirmation page, never hidden. lives are imported into iptv; parses are not imported, playback uses each source\'s own lines. Multi-repository configs ask you to pick a repository first.',
-  '粘贴 tvbox 配置链接，没写协议时按 https 处理':
-      'Paste a tvbox config link; https is assumed when no scheme is given',
-  '选择 tvbox 仓库': 'Choose a tvbox repository',
+  '导入本机的 TVBOX 配置 JSON（或 base64 编码配置）':
+      'Import a TVBOX config JSON file on this device (base64-encoded configs also work)',
+  '支持 TVBOX 标准配置：sites 里的 CMS（type 0/1）、JS/PY 源（api 为 .js/.py 链接，ext 参数透传）会转换安装；jar 爬虫（csp_ 类）安卓版可装可跑（下载配置 spider jar 运行），iOS/Mac 会在确认页逐项标注跳过；T4、本地代理等无法运行的站点同样逐项标注原因，不会隐藏。lives 直播源导入到 IPTV；parses 解析接口不导入，播放走站源自身线路。多仓配置会先让你选择一个仓库。':
+      'Supports standard TVBox configs: CMS sites (type 0/1) and JS/PY sources (api links ending in .js/.py, ext passed through) are converted and installed; jar spiders (csp_ classes) install and run on Android (the config spider jar is downloaded and executed) and are listed as skipped on iOS/Mac; T4 and local-proxy sites that cannot run are listed with reasons on the confirmation page, never hidden. lives are imported into IPTV; parses are not imported, playback uses each source\'s own lines. Multi-repository configs ask you to pick a repository first.',
+  '粘贴 TVBOX 配置链接，没写协议时按 https 处理':
+      'Paste a TVBOX config link; https is assumed when no scheme is given',
+  '选择 TVBOX 仓库': 'Choose a TVBOX repository',
   '这是多仓配置，选择一个仓库导入其中的站源与直播源。':
       'This is a multi-repository config. Choose one repository to import its sources and live sources.',
-  '请输入 tvbox 配置地址': 'Enter a tvbox config URL',
+  '请输入 TVBOX 配置地址': 'Enter a TVBOX config URL',
   '不支持本地或代理配置地址，请填 http(s) 配置链接，或选择本地配置文件导入':
       'Local or proxy config addresses are not supported. Enter an http(s) config link, or import a local config file',
-  'tvbox 配置地址无效，请输入 http(s) 链接':
-      'Invalid tvbox config URL. Enter an http(s) link',
+  'TVBOX 配置地址无效，请输入 http(s) 链接':
+      'Invalid TVBOX config URL. Enter an http(s) link',
   '安装失败的会跳过，完成后提示结果。':
       'Failed installs are skipped; results are shown when done.',
   '全部安装': 'Install all',
@@ -1582,5 +1582,5 @@ const englishTexts = <String, String>{
   '更多': 'More',
   '书架数量已达上限，请先整理书架': 'Bookshelf is full. Remove some titles first.',
   '去添加': 'Add now',
-  '在「我的 → 模块 → iptv」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。': 'Import an m3u / txt playlist file or enter a subscription URL under Me → Modules → iptv to watch live TV here.',
+  '在「我的 → 模块 → IPTV」里导入 m3u / txt 直播源文件，或输入订阅地址，即可在这里看直播。': 'Import an m3u / txt playlist file or enter a subscription URL under Me → Modules → IPTV to watch live TV here.',
 };

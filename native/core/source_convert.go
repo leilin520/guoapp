@@ -55,6 +55,7 @@ type convertedSourceConfig struct {
 	StaticHosts []string          `json:"staticHosts"`
 	Headers     map[string]string `json:"headers,omitempty"`
 	Categories  []Category        `json:"categories,omitempty"`
+	ConvertedFrom string          `json:"-"`
 }
 
 type convertedManifest struct {
@@ -69,6 +70,7 @@ type convertedManifest struct {
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities      []string            `json:"capabilities"`
 	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
+	ConvertedFrom     string              `json:"convertedFrom,omitempty"`
 }
 
 // convertedEntry 是一次转换里一个站点的结果，三选一：pkg 是已
@@ -94,6 +96,9 @@ type remoteConvertedSite struct {
 	// searchable 是站点 searchable 字段：-1 未标注（按源本身判断），
 	// 0 不可搜索，>=1 可搜索。
 	searchable int
+	// convertedFrom 标记导入来源（tvbox 配置站点为 "tvbox"），
+	// 写进模块 manifest 供 Dart 侧 TVBOX 分类。
+	convertedFrom string
 }
 
 // convertedLive 是 TVBox 配置 lives 里一条可导入的直播源（m3u/txt
@@ -330,6 +335,7 @@ func buildConvertedModule(kind, name, description, seed string, search bool, con
 		DynamicHosts:      &ModuleDynamicHosts{Mode: dynamicHostModeScript, Max: dynamicHostsMaxLimit, HTTPSOnly: &httpsOnly, IncludeSubdomains: true},
 		Capabilities:      capabilities,
 		AllowEmptyCatalog: true,
+		ConvertedFrom:     config.ConvertedFrom,
 	}
 	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -472,6 +478,10 @@ func convertJSSourceNamed(source, origin, name, ext string) ([]byte, error) {
 // 搜索，>=1 强制可搜索——spider 的 searchContent 未必能被正则
 // 识别，配置标注优先）。
 func convertJSSourceNamedSearch(source, origin, name, ext string, searchable int) ([]byte, error) {
+	return convertJSSourceNamedSearchFrom(source, origin, name, ext, searchable, "")
+}
+
+func convertJSSourceNamedSearchFrom(source, origin, name, ext string, searchable int, convertedFrom string) ([]byte, error) {
 	if esModulePattern.MatchString(source) {
 		return nil, errors.New("ES module 语法的 JS 源暂不支持转换安装，请改用 var spider / var rule / module.exports 形态")
 	}
@@ -529,11 +539,12 @@ func convertJSSourceNamedSearch(source, origin, name, ext string, searchable int
 		search = true
 	}
 	config := convertedSourceConfig{
-		Kind:        kind,
-		BaseURL:     baseURL,
-		Source:      source,
-		Ext:         ext,
-		StaticHosts: extractSourceHosts(source),
+		Kind:          kind,
+		BaseURL:       baseURL,
+		Source:        source,
+		Ext:           ext,
+		StaticHosts:   extractSourceHosts(source),
+		ConvertedFrom: convertedFrom,
 	}
 	return buildConvertedModule(kind, name, description, seed, search, config)
 }
@@ -857,6 +868,10 @@ func buildCMSModule(name, api, note string, headers map[string]string, categorie
 // buildCMSModuleSearch 同 buildCMSModule，search=false 时不声明
 // 搜索能力（TVBox 站点 searchable=0）。
 func buildCMSModuleSearch(name, api, note string, headers map[string]string, categories []Category, search bool) ([]byte, error) {
+	return buildCMSModuleSearchFrom(name, api, note, headers, categories, search, "")
+}
+
+func buildCMSModuleSearchFrom(name, api, note string, headers map[string]string, categories []Category, search bool, convertedFrom string) ([]byte, error) {
 	normalizedAPI, baseURL, host, err := normalizeCMSAPI(api)
 	if err != nil {
 		return nil, err
@@ -869,12 +884,13 @@ func buildCMSModuleSearch(name, api, note string, headers map[string]string, cat
 		description = note + description
 	}
 	config := convertedSourceConfig{
-		Kind:        convertedKindCMS,
-		API:         normalizedAPI,
-		BaseURL:     baseURL,
-		StaticHosts: []string{host},
-		Headers:     headers,
-		Categories:  categories,
+		Kind:          convertedKindCMS,
+		API:           normalizedAPI,
+		BaseURL:       baseURL,
+		StaticHosts:   []string{host},
+		Headers:       headers,
+		Categories:    categories,
+		ConvertedFrom: convertedFrom,
 	}
 	return buildConvertedModule(convertedKindCMS, name, description, normalizedAPI, search, config)
 }
@@ -992,7 +1008,7 @@ func convertJSONSourceDetailed(text, origin, manualName string) ([]convertedEntr
 		}
 		if isTVBoxSiteLike(value) {
 			// 单个 TVBox 站点对象（手动添加粘贴的 type 3 等）。
-			entries, err := convertTVBoxSitesDetailed([]any{value}, origin)
+			entries, err := convertTVBoxSitesDetailed([]any{value}, origin, "")
 			return entries, nil, err
 		}
 		if api := firstStringField(value, "api", "apiUrl", "api_url", "url", "baseUrl", "base_url", "address"); api != "" {
@@ -1040,7 +1056,7 @@ func convertJSONSourceDetailed(text, origin, manualName string) ([]convertedEntr
 				continue
 			}
 			if isTVBoxSiteLike(entry) {
-				converted, err := convertTVBoxSitesDetailed([]any{entry}, origin)
+				converted, err := convertTVBoxSitesDetailed([]any{entry}, origin, "")
 				if err != nil {
 					return nil, nil, err
 				}
@@ -1096,12 +1112,13 @@ func isTVBoxConfig(value map[string]any) bool {
 // lives 解析成可导入直播源（不支持的逐项说明），urls 多仓
 // 交 Dart 弹窗选择（与 sites 并存时只说明不展开，避免一次
 // 导入把多个仓库全装上），parses 解析接口不导入并说明。
-// spider/wallpaper 忽略：jar 爬虫站点已在 sites 里逐项标注。
+// spider 是 JAR 爬虫的 jar 地址（安卓 DexClassLoader 加载，
+// 非安卓站点逐项标注跳过）；wallpaper 忽略。
 func convertTVBoxConfig(config map[string]any, origin string) ([]convertedEntry, *convertedConfigExtras, error) {
 	extras := &convertedConfigExtras{}
 	var entries []convertedEntry
 	if sites, ok := config["sites"].([]any); ok && len(sites) > 0 {
-		converted, err := convertTVBoxSitesDetailed(sites, origin)
+		converted, err := convertTVBoxSitesDetailed(sites, origin, firstStringField(config, "spider"))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1360,7 +1377,15 @@ func isTVBoxSiteLike(entry map[string]any) bool {
 // 否则 entry 直接给出 remote/skipped。
 type tvBoxSitePlan struct {
 	entry convertedEntry
-	cms   *struct {
+	jar   *struct {
+		name       string
+		className  string
+		jarAddress string
+		jarMD5     string
+		extend     string
+		searchable int
+	}
+	cms *struct {
 		name       string
 		api        string
 		headers    map[string]string
@@ -1374,7 +1399,7 @@ type tvBoxSitePlan struct {
 // drpy 引擎+ext 规则文件等）标为 remote 待下载源文件转换，
 // JAR 爬虫/T4/本地代理等无法转换的给出 skipped 原因。顺序与
 // sites 一致，重复站点（同接口/同文件同 ext）静默合并。
-func convertTVBoxSitesDetailed(sites []any, origin string) ([]convertedEntry, error) {
+func convertTVBoxSitesDetailed(sites []any, origin, spiderJar string) ([]convertedEntry, error) {
 	plans := []tvBoxSitePlan{}
 	seen := map[string]bool{}
 	convertible := 0
@@ -1383,14 +1408,14 @@ func convertTVBoxSitesDetailed(sites []any, origin string) ([]convertedEntry, er
 		if !ok {
 			continue
 		}
-		plan, identity := classifyTVBoxSite(site, origin)
+		plan, identity := classifyTVBoxSite(site, origin, spiderJar)
 		if identity != "" {
 			if seen[identity] {
 				continue
 			}
 			seen[identity] = true
 		}
-		if plan.cms != nil || plan.entry.remote != nil {
+		if plan.cms != nil || plan.jar != nil || plan.entry.remote != nil {
 			convertible++
 		}
 		plans = append(plans, plan)
@@ -1400,15 +1425,28 @@ func convertTVBoxSitesDetailed(sites []any, origin string) ([]convertedEntry, er
 	}
 	note := ""
 	if len(sites) > 1 {
-		note = fmt.Sprintf("TVBox 配置共 %d 个站点，本次全部安装其中可转换的（CMS/JS/PY），无法转换的在确认页列明原因；", len(sites))
+		note = fmt.Sprintf("TVBox 配置共 %d 个站点，本次全部安装其中可转换的（CMS/JS/PY/JAR），无法转换的在确认页列明原因；", len(sites))
 	}
 	entries := make([]convertedEntry, 0, len(plans))
 	for _, plan := range plans {
+		if plan.jar != nil {
+			manifest, code, err := convertJarSite(plan.jar.name, plan.jar.className, plan.jar.jarAddress, plan.jar.jarMD5, plan.jar.extend, plan.jar.searchable)
+			if err == nil {
+				var pkg []byte
+				pkg, err = zipModulePackage(manifest, code)
+				if err == nil {
+					entries = append(entries, convertedEntry{pkg: pkg})
+					continue
+				}
+			}
+			entries = append(entries, convertedEntry{skipped: siteSkipReason(plan.jar.name, "JAR", err.Error())})
+			continue
+		}
 		if plan.cms == nil {
 			entries = append(entries, plan.entry)
 			continue
 		}
-		pkg, err := buildCMSModuleSearch(plan.cms.name, plan.cms.api, note, plan.cms.headers, plan.cms.categories, plan.cms.search)
+		pkg, err := buildCMSModuleSearchFrom(plan.cms.name, plan.cms.api, note, plan.cms.headers, plan.cms.categories, plan.cms.search, "tvbox")
 		if err != nil {
 			entries = append(entries, convertedEntry{skipped: siteSkipReason(plan.cms.name, "CMS", err.Error())})
 			continue
@@ -1420,7 +1458,7 @@ func convertTVBoxSitesDetailed(sites []any, origin string) ([]convertedEntry, er
 
 // classifyTVBoxSite 分类单个站点，identity 是去重键（空表示不去重，
 // 如 skipped 条目各自保留原因）。
-func classifyTVBoxSite(site map[string]any, origin string) (tvBoxSitePlan, string) {
+func classifyTVBoxSite(site map[string]any, origin, spiderJar string) (tvBoxSitePlan, string) {
 	name := cleanSourceName(firstStringField(site, "name", "key"))
 	api := resolveSiteAddress(origin, firstStringField(site, "api", "url"))
 	siteType := siteTypeValue(site["type"])
@@ -1440,6 +1478,7 @@ func classifyTVBoxSite(site map[string]any, origin string) (tvBoxSitePlan, strin
 		address = punycodeAddress(address)
 		return tvBoxSitePlan{entry: convertedEntry{remote: &remoteConvertedSite{
 			name: siteName, kind: kind, address: address, ext: ext, searchable: searchable,
+			convertedFrom: "tvbox",
 		}}}, kind + "\x00" + address + "\x00" + ext
 	}
 
@@ -1501,13 +1540,39 @@ func classifyTVBoxSite(site map[string]any, origin string) (tvBoxSitePlan, strin
 		return plan, "cms\x00" + normalized
 	}
 
+	// JAR 爬虫：api 是 csp_ 类名（或 type 3 裸类名），jar 地址
+	// 取站点 jar 字段、其次配置顶层 spider。安卓可装（运行时
+	// DexClassLoader 加载），非安卓逐项标注跳过。
+	jarClass := jarClassName(api)
+	siteJar := firstStringField(site, "jar")
+	if jarClass != "" && (strings.HasPrefix(api, "csp_") || siteJar != "" || siteType == 3) {
+		if !jarRuntimeSupported {
+			return skip("JAR", fmt.Sprintf("JAR 爬虫（%s）仅安卓版支持，当前平台跳过", Truncate(api, 48)))
+		}
+		jarAddress, jarMD5 := parseSpiderJarField(siteJar, origin)
+		if jarAddress == "" {
+			jarAddress, jarMD5 = parseSpiderJarField(spiderJar, origin)
+		}
+		if jarAddress == "" {
+			return skip("JAR", fmt.Sprintf("JAR 爬虫（%s）缺少可用的 spider jar 地址（配置 spider/站点 jar 为空或指向本地内网）", Truncate(api, 48)))
+		}
+		plan := tvBoxSitePlan{}
+		plan.jar = &struct {
+			name       string
+			className  string
+			jarAddress string
+			jarMD5     string
+			extend     string
+			searchable int
+		}{name: name, className: jarClass, jarAddress: jarAddress, jarMD5: jarMD5, extend: extParam, searchable: searchable}
+		return plan, "jar\x00" + jarAddress + "\x00" + jarClass + "\x00" + extParam
+	}
+
 	switch {
 	case api == "":
 		return skip(siteKindLabel(siteType), "缺少 api 地址")
-	case strings.HasPrefix(api, "csp_"):
-		return skip("JAR", fmt.Sprintf("JAR 爬虫（%s）需要 TVBox spider jar，无法转换", Truncate(api, 48)))
-	case firstStringField(site, "jar") != "":
-		return skip("JAR", "站点带 jar 字段，需要 TVBox spider jar，无法转换")
+	case siteJar != "":
+		return skip("JAR", "站点带 jar 字段但 api 不是爬虫类名，无法转换")
 	case siteType == 4:
 		return skip("T4", "T4 远程爬虫接口不支持转换")
 	case isLocalOrPrivateAddress(api):
@@ -1517,7 +1582,7 @@ func classifyTVBoxSite(site map[string]any, origin string) (tvBoxSitePlan, strin
 		// 按内容识别，识别不了再在确认页标注原因。
 		return remote("auto", api, extParam)
 	case siteType == 3:
-		return skip("JAR", fmt.Sprintf("爬虫类名（%s）需要 TVBox spider jar，无法转换", Truncate(api, 48)))
+		return skip("JAR", fmt.Sprintf("爬虫类名（%s）无法识别，跳过", Truncate(api, 48)))
 	case siteType >= 0:
 		return skip(siteKindLabel(siteType), fmt.Sprintf("不支持的站点类型 type=%d", siteType))
 	default:

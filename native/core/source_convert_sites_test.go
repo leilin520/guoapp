@@ -58,7 +58,7 @@ func TestConvertTVBoxSitesDetailedClassification(t *testing.T) {
 		skipped = append(skipped, entry.skipped)
 	}
 	joined := strings.Join(skipped, "\n")
-	for _, want := range []string{"JAR站（JAR）", "spider jar", "T4站（T4）", "本地站", "本地或内网"} {
+	for _, want := range []string{"JAR站（JAR）", "仅安卓版支持", "T4站（T4）", "本地站", "本地或内网"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("skipped reasons missing %q:\n%s", want, joined)
 		}
@@ -168,8 +168,8 @@ func TestConvertSingleTVBoxSiteObject(t *testing.T) {
 	}
 }
 
-// TVBox 配置全形态：spider/wallpaper 忽略，sites 分类转换
-// （type 0 XML CMS / type 1 JSON CMS / type 3 JS·PY / jar 标注），
+// TVBox 配置全形态：spider 给 JAR 站点（非安卓标注跳过）、
+// wallpaper 忽略，sites 分类转换（type 0/1 CMS / type 3 JS·PY），
 // lives 可导入的进 extras、不支持的逐项说明，parses 说明未导入，
 // searchable=0 的 CMS 不声明搜索能力，hide 站点标注未导入。
 func TestConvertTVBoxConfigExtras(t *testing.T) {
@@ -231,7 +231,7 @@ func TestConvertTVBoxConfigExtras(t *testing.T) {
 		t.Fatalf("js remote = %+v", entries[2].remote)
 	}
 	skipped := entries[3].skipped + "\n" + entries[4].skipped
-	for _, want := range []string{"JAR站（JAR）", "spider jar", "隐藏站", "hide"} {
+	for _, want := range []string{"JAR站（JAR）", "仅安卓版支持", "隐藏站", "hide"} {
 		if !strings.Contains(skipped, want) {
 			t.Fatalf("site skipped missing %q:\n%s", want, skipped)
 		}

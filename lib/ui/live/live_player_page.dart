@@ -9,7 +9,7 @@ import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import 'live_channel_drawer.dart';
 
-/// 横屏直播播放器：底栏点直播 / iptv 页点频道都进这里，
+/// 横屏直播播放器：底栏点直播 / IPTV 页点频道都进这里，
 /// 全屏横屏播放，确认键/左边缘右滑三栏选台抽屉由 PlaybackPage
 /// 的 liveSwitch 机制提供（订阅源/分类/频道），左下频道
 /// 信息节目单与右上网速由直播信息层提供。

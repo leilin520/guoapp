@@ -6,12 +6,12 @@ import 'app_language.dart';
 import 'live_sources.dart';
 import 'source_modules.dart';
 
-/// tvbox 配置导入的 Dart 侧部分：配置地址规范化，以及确认安装
-/// 后把配置 lives 里的直播源走现有 iptv 链路导入（抓取播放
+/// TVBOX 配置导入的 Dart 侧部分：配置地址规范化，以及确认安装
+/// 后把配置 lives 里的直播源走现有 IPTV 链路导入（抓取播放
 /// 列表、解析频道、LiveSourceStore 落盘，同地址视为更新）。
 /// sites 的转换与安装在 Go 侧（source_convert.go），不在这里。
 
-/// 规范化用户输入/粘贴的 tvbox 配置地址：去掉首尾空白与引号，
+/// 规范化用户输入/粘贴的 TVBOX 配置地址：去掉首尾空白与引号，
 /// 没写协议时补 https://。本地/代理形态（clan://、file://、
 /// proxy://）与非 http(s) 地址抛 [FormatException]，消息可
 /// 直接展示。中文域名原样保留，Go 侧下载时转 punycode。
@@ -23,7 +23,7 @@ String normalizeTvBoxAddress(String input) {
     address = address.substring(1, address.length - 1).trim();
   }
   if (address.isEmpty) {
-    throw FormatException(tr('请输入 tvbox 配置地址'));
+    throw FormatException(tr('请输入 TVBOX 配置地址'));
   }
   final lower = address.toLowerCase();
   if (lower.startsWith('clan://') ||
@@ -40,7 +40,7 @@ String normalizeTvBoxAddress(String input) {
   if (uri == null ||
       (uri.scheme != 'http' && uri.scheme != 'https') ||
       uri.host.isEmpty) {
-    throw FormatException(tr('tvbox 配置地址无效，请输入 http(s) 链接'));
+    throw FormatException(tr('TVBOX 配置地址无效，请输入 http(s) 链接'));
   }
   return address;
 }
@@ -72,7 +72,7 @@ String withLiveEpg(String text, String epg) {
   return text;
 }
 
-/// 批量导入 tvbox lives 直播源，逐个抓取/解析/落盘，单个失败
+/// 批量导入 TVBOX lives 直播源，逐个抓取/解析/落盘，单个失败
 /// 不影响其余。返回成功数、频道总数与逐项失败说明。同地址
 /// 已有直播源时更新它（保留 id，刷新名称/频道数/UA）。
 Future<({int imported, int channels, List<String> failures})>

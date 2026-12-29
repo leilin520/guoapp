@@ -97,6 +97,9 @@ type ModuleManifest struct {
 	Rankings         []ModuleRanking `json:"rankings"`
 	SearchCategories []Category      `json:"searchCategories"`
 	MediaAuthPaths   []string        `json:"mediaAuthPaths"`
+	// ConvertedFrom 标记转换来源（如 tvbox），Dart 侧切换源/
+	// 已安装分类据此把 TVBox 导入的源归入 TVBOX 类。
+	ConvertedFrom    string          `json:"convertedFrom,omitempty"`
 }
 
 type jsModule struct {
@@ -445,6 +448,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		KeepDetailEpisodes: module.manifest.KeepDetailEpisodes,
 		ContinuousFeed:     module.manifest.ContinuousFeed,
 		BrowserFingerprint: module.manifest.BrowserFingerprint,
+		ConvertedFrom:      module.manifest.ConvertedFrom,
 	}
 }
 

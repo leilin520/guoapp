@@ -33,6 +33,7 @@ class SourceSite {
     this.vipPrompt = true,
     this.comic = false,
     this.image = false,
+    this.convertedFrom = '',
   });
   factory SourceSite.fromJson(Map<String, dynamic> json) => SourceSite(
     json['id'] as String? ?? '',
@@ -59,6 +60,7 @@ class SourceSite {
     vipPrompt: json['vipPrompt'] != false,
     comic: json['comic'] == true,
     image: json['image'] == true,
+    convertedFrom: json['convertedFrom'] as String? ?? '',
   );
   final String id;
   final String name;
@@ -81,6 +83,7 @@ class SourceSite {
 
   /// 漫画/图集源：详情进章节列表 + 图片阅读器，不走播放器。
   /// [image] 为图集（单图阅读）。
+  final String convertedFrom;
   final bool comic;
   final bool image;
   bool get onlineSearch => pagedSearch;

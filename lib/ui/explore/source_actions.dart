@@ -9,12 +9,18 @@ import '../modules/modules_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 
-/// 站源分类（切换源面板筛选）：转换源靠模块 id 前缀区分——
-/// CMS 是 cms-（source_convert.go convertedModuleID），JS 爬虫
-/// js-、DRpy 规则 rule-、PY 是 py+12 位哈希（module_py_source.go），
-/// 其余（guo 模块、内置红果）都算 guo。SourceSite 没有类型字段，
-/// 只能按 id 判；guo 模块 id 若恰以这些前缀开头会被误分，概率极低。
-String sourceGroupOf(String id) {
+/// 站源分类（切换源面板筛选）：TVBOX 配置导入的源（manifest
+/// convertedFrom=TVBOX，含 JAR 爬虫 jar+12 位哈希）归 TVBOX；
+/// 其余转换源靠模块 id 前缀区分——CMS 是 cms-，JS 爬虫 js-、
+/// DRpy 规则 rule-、PY 是 py+12 位哈希，合并 js/py；剩下的
+/// （guo 模块、内置红果）都算 guo。旧版导入的 TVBox 源没有
+/// convertedFrom 标记，仍按 id 前缀分，重新导入后进 TVBOX。
+String sourceGroupOf(SourceSite source) {
+  final id = source.id;
+  if (source.convertedFrom == 'TVBOX' ||
+      RegExp(r'^jar[0-9a-f]{12}$').hasMatch(id)) {
+    return 'TVBOX';
+  }
   if (id.startsWith('cms-')) return 'cms';
   if (id.startsWith('js-') ||
       id.startsWith('rule-') ||
@@ -28,10 +34,10 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   final value = await showChoicePanel<String>(
     context: anchor,
     title: tr('全部站源'),
-    filters: [tr('全部站源'), 'guo', 'cms', 'js/py'],
+    filters: [tr('全部站源'), 'guo', 'cms', 'js/py', 'TVBOX'],
     options: [
       for (final source in store.sources)
-        ChoiceOption(source.id, source.name, group: sourceGroupOf(source.id)),
+        ChoiceOption(source.id, source.name, group: sourceGroupOf(source)),
     ],
     selected: store.source,
     grid: ChoiceGrid.sources,

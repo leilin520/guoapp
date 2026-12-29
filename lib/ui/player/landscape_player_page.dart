@@ -40,7 +40,7 @@ import 'player_input.dart';
 
 enum _Panel { episodes, settings, danmaku, skip, speed, quality, fit, line }
 
-/// 横版全屏播放器。点播宽视频与 iptv 直播共用画面层，但
+/// 横版全屏播放器。点播宽视频与 IPTV 直播共用画面层，但
 /// [live] 时是独立的直播样式：永远全屏布局（竖握/转屏途中
 /// 也不露出下方的简介/选集区），返回直接退出播放器而不是
 /// 转竖屏，选集/上下集/跳过片头片尾/下载/收藏等点播控件
@@ -61,7 +61,7 @@ class LandscapePlayerPage extends StatefulWidget {
   final bool followSensor;
   final VoidCallback? onMiniWindow;
 
-  /// iptv 直播模式（见类注释）。
+  /// IPTV 直播模式（见类注释）。
   final bool live;
 
   @override

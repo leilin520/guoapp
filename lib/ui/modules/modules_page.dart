@@ -33,10 +33,10 @@ class ModulesPage extends StatefulWidget {
   const ModulesPage({super.key, required this.store, this.initialTab = 0});
   final LocalStore store;
 
-  /// 打开时落在哪个标签（底栏直播无源引导直达 iptv 标签）。
+  /// 打开时落在哪个标签（底栏直播无源引导直达 IPTV 标签）。
   final int initialTab;
 
-  /// iptv 标签下标：已安装/在线仓库/内置/手动/tvbox/iptv。
+  /// IPTV 标签下标：已安装/在线仓库/内置/手动/TVBOX/IPTV。
   static const iptvTabIndex = 5;
 
   @override
@@ -79,8 +79,8 @@ List<String> get _tabLabels => [
   tr('在线仓库'),
   tr('内置'),
   tr('手动'),
-  'tvbox',
-  'iptv',
+  'TVBOX',
+  'IPTV',
 ];
 
 /// 已安装分类：SourceModule 没有类型/origin 字段，只能按模块 id
@@ -88,7 +88,12 @@ List<String> get _tabLabels => [
 /// 其余 guo 模块与内置红果算 guo，js/py 合并为 js-py 一类）。
 /// 与 explore/source_actions.dart 的 sourceGroupOf 同规则——那边
 /// import 本页，无法反向引用，只能复刻；改判定规则两处一起改。
-String _moduleGroupOf(String id) {
+String _moduleGroupOf(SourceModule module) {
+  final id = module.id;
+  if (module.convertedFrom == 'TVBOX' ||
+      RegExp(r'^jar[0-9a-f]{12}$').hasMatch(id)) {
+    return 'TVBOX';
+  }
   if (id.startsWith('cms-')) return 'cms';
   if (id.startsWith('js-') ||
       id.startsWith('rule-') ||
@@ -99,7 +104,7 @@ String _moduleGroupOf(String id) {
 }
 
 /// 已安装分类行：null 为全部。
-const _installedCategories = <String?>[null, 'guo', 'cms', 'js-py'];
+const _installedCategories = <String?>[null, 'guo', 'cms', 'js-py', 'TVBOX'];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
@@ -220,9 +225,9 @@ class _ModulesPageState extends State<ModulesPage>
     ),
   );
 
-  /// 确认并安装一个已准备好的模块。tvbox 多仓配置先弹窗选仓
+  /// 确认并安装一个已准备好的模块。TVBOX 多仓配置先弹窗选仓
   /// 再按所选地址重新准备；配置随附的 lives 直播源在站源安装
-  /// 后一并导入 iptv；最后汇总提示（安装数/直播数/跳过数）。
+  /// 后一并导入 IPTV；最后汇总提示（安装数/直播数/跳过数）。
   Future<void> _install(SourceModule module) async {
     if (!mounted) return;
     final hasSites = module.token.isNotEmpty || module.batch.isNotEmpty;
@@ -257,7 +262,7 @@ class _ModulesPageState extends State<ModulesPage>
       );
       if (lives.imported > 0) {
         parts.add(
-          tr('直播源已导入 {0} 个（{1} 个频道），在 iptv 里看', [
+          tr('直播源已导入 {0} 个（{1} 个频道），在 IPTV 里看', [
             lives.imported,
             lives.channels,
           ]),
@@ -399,7 +404,7 @@ class _ModulesPageState extends State<ModulesPage>
         if (prepared.batchLives.isNotEmpty ||
             prepared.batchWarehouses.isNotEmpty ||
             (prepared.token.isEmpty && prepared.batch.isEmpty)) {
-          // tvbox 配置要走确认弹窗（选仓/导入直播/看跳过原因），
+          // TVBOX 配置要走确认弹窗（选仓/导入直播/看跳过原因），
           // 不能像普通源文件那样直接批量安装。
           await _install(prepared);
           succeeded++;
@@ -449,9 +454,9 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  /// tvbox 配置链接导入：粘贴配置地址，Go 侧解析 sites 批量
+  /// TVBOX 配置链接导入：粘贴配置地址，Go 侧解析 sites 批量
   /// 转换安装（CMS/JS/PY），jar 等不支持的逐项标注，lives
-  /// 直播源一并导入 iptv，多仓地址先选仓。
+  /// 直播源一并导入 IPTV，多仓地址先选仓。
   Future<void> _installTvBox() async {
     final input = await showDialog<String>(
       context: context,
@@ -558,7 +563,7 @@ class _ModulesPageState extends State<ModulesPage>
   /// 有效限制级（模块自带 adult 或手动标记）；自带 adult 的锁定
   /// 不可关（禁用 + tooltip 说明）。
   bool _showRestricted(SourceModule module) =>
-      _moduleGroupOf(module.id) != 'guo';
+      _moduleGroupOf(module) != 'guo';
 
   bool _restrictedOf(SourceModule module) =>
       module.adult || SourceSite.isAdult(module.id);
@@ -736,7 +741,7 @@ class _ModulesPageState extends State<ModulesPage>
                   label: Text(
                     category == null
                         ? tr('全部 {0}', [modules.length])
-                        : '$category ${modules.where((module) => _moduleGroupOf(module.id) == category).length}',
+                        : '$category ${modules.where((module) => _moduleGroupOf(module) == category).length}',
                   ),
                   selected: _installedCategory == category,
                   onSelected: (_) {
@@ -1005,7 +1010,7 @@ class _ModulesPageState extends State<ModulesPage>
     final filtered = [
       for (final module in modules)
         if (_installedCategory == null ||
-            _moduleGroupOf(module.id) == _installedCategory)
+            _moduleGroupOf(module) == _installedCategory)
           module,
     ];
     final header = <Widget>[
@@ -1213,17 +1218,17 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  /// tvbox 标签：输入/粘贴 tvbox 配置链接（或选本地配置
+  /// TVBOX 标签：输入/粘贴 TVBOX 配置链接（或选本地配置
   /// 文件）批量导入。sites 里的 CMS（type 0/1）、JS/PY
   /// （.js/.py）转换安装，jar 爬虫（csp_ 类）等不支持的在
-  /// 确认页逐项标注原因，lives 直播源一并导入 iptv。
+  /// 确认页逐项标注原因，lives 直播源一并导入 IPTV。
   Widget _tvboxTab() {
     final enabled = _canInstall;
     return _list([
       GroupCard(
         children: [
           SettingsTile(
-            title: tr('输入 tvbox 配置地址'),
+            title: tr('输入 TVBOX 配置地址'),
             subtitle: tr('粘贴配置链接，批量安装其中可支持的站源，直播源一并导入'),
             enabled: enabled,
             onTap: enabled ? _installTvBox : null,
@@ -1234,7 +1239,7 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('选择本地配置文件'),
-            subtitle: tr('导入本机的 tvbox 配置 JSON（或 base64 编码配置）'),
+            subtitle: tr('导入本机的 TVBOX 配置 JSON（或 base64 编码配置）'),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
           ),
@@ -1242,13 +1247,13 @@ class _ModulesPageState extends State<ModulesPage>
       ),
       _Note(
         tr(
-          '支持 TVBox 标准配置：sites 里的 CMS（type 0/1）与 JS/PY 源（api 为 .js/.py 链接，ext 参数透传）会转换安装；jar 爬虫（csp_ 类）、T4、本地代理等无法运行的站点会在确认页逐项标注原因，不会隐藏。lives 直播源导入到 iptv；parses 解析接口不导入，播放走站源自身线路。多仓配置会先让你选择一个仓库。',
+          '支持 TVBOX 标准配置：sites 里的 CMS（type 0/1）、JS/PY 源（api 为 .js/.py 链接，ext 参数透传）会转换安装；jar 爬虫（csp_ 类）安卓版可装可跑（下载配置 spider jar 运行），iOS/Mac 会在确认页逐项标注跳过；T4、本地代理等无法运行的站点同样逐项标注原因，不会隐藏。lives 直播源导入到 IPTV；parses 解析接口不导入，播放走站源自身线路。多仓配置会先让你选择一个仓库。',
         ),
       ),
     ]);
   }
 
-  /// iptv 标签：直播源与频道管理（图册/列表切换、添加、
+  /// IPTV 标签：直播源与频道管理（图册/列表切换、添加、
   /// 刷新/删除都在 LivePage 工具行与源管理弹窗里）。
   Widget _iptvTab() => LivePage(store: _store, embedded: true);
 
@@ -1264,7 +1269,7 @@ class _ModulesPageState extends State<ModulesPage>
     padding: const EdgeInsets.symmetric(horizontal: 4),
     child: TabBar(
       controller: _tabs,
-      // 六个标签一行排开（已安装/在线仓库/内置/手动/tvbox/iptv），
+      // 六个标签一行排开（已安装/在线仓库/内置/手动/TVBOX/IPTV），
       // 收紧标签内边距让常规手机宽度一屏放得下，窄屏仍可横滑。
       isScrollable: true,
       tabAlignment: TabAlignment.start,
@@ -1932,7 +1937,7 @@ class _InstalledGridCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            _moduleGroupOf(module.id),
+                            _moduleGroupOf(module),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: colors.onSurfaceVariant,
                               fontWeight: FontWeight.w600,
@@ -2324,7 +2329,7 @@ class _ModuleDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 多站点导入（订阅/tvbox 配置）：一次确认、全部安装；
+    // 多站点导入（订阅/TVBOX 配置）：一次确认、全部安装；
     // 单站源但带直播源/跳过说明、或没有可装站源只有直播源/
     // 跳过说明时也走这个列表弹窗，逐项展示不隐藏。
     final entries = module.batch.isNotEmpty
@@ -2385,7 +2390,7 @@ class _ModuleDialog extends StatelessWidget {
                   style: TextStyle(color: colors.error),
                 ),
               if (module.batchLives.isNotEmpty) ...[
-                Text(tr('以下直播源将一并导入到 iptv：')),
+                Text(tr('以下直播源将一并导入到 IPTV：')),
                 for (final live in module.batchLives)
                   Text('${live.name} · ${live.url}'),
               ],
@@ -2639,14 +2644,14 @@ class _TvBoxAddressDialogState extends State<_TvBoxAddressDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('输入 tvbox 配置地址')),
+    title: Text(tr('输入 TVBOX 配置地址')),
     content: FormTextField(
       controller: _controller,
       autofocus: true,
       url: true,
       decoration: InputDecoration(
         hintText: 'http://… 或 https://…/index.json',
-        helperText: tr('粘贴 tvbox 配置链接，没写协议时按 https 处理'),
+        helperText: tr('粘贴 TVBOX 配置链接，没写协议时按 https 处理'),
       ),
       onSubmitted: (_) => _submit(),
     ),
@@ -2666,7 +2671,7 @@ class _TvBoxAddressDialogState extends State<_TvBoxAddressDialog> {
   );
 }
 
-/// tvbox 多仓配置选择：列出全部仓库（名称+地址），点一条按
+/// TVBOX 多仓配置选择：列出全部仓库（名称+地址），点一条按
 /// 该配置地址继续导入。
 class _WarehouseDialog extends StatelessWidget {
   const _WarehouseDialog({required this.warehouses});
@@ -2674,7 +2679,7 @@ class _WarehouseDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('选择 tvbox 仓库')),
+    title: Text(tr('选择 TVBOX 仓库')),
     content: SizedBox(
       width: 520,
       child: SingleChildScrollView(
