@@ -6,8 +6,13 @@ import dalvik.system.DexClassLoader
 import java.io.File
 import java.io.FileOutputStream
 import java.lang.reflect.InvocationTargetException
+import java.io.BufferedInputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URL
+import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
@@ -28,14 +33,137 @@ object JarSpiderBridge {
     @JvmStatic
     private external fun nativeRegister(handler: Handler): Int
 
-    /** MainActivity 启动时调用一次；失败只记日志，JAR 源打开时再报错。 */
+    @Volatile
+    private var handler: Handler? = null
+
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var serverToken: String = ""
+
+    /**
+     * MainActivity 启动时调用；可重复调用（Activity 重建/引擎
+     * 配置时再注册一次）。两条通道并行：
+     * 1. JNI nativeRegister 快通道；
+     * 2. 127.0.0.1 本地 HTTP 兜底通道——真机出现过 JNI 注册
+     *    成功但 Go 侧仍报「宿主未注册」（loadLibrary 与 Dart
+     *    FFI dlopen 可能拿到两份 .so、全局状态不共享），HTTP
+     *    通道与 .so 份数无关，Dart 初始化时把端口/令牌经
+     *    核心请求交给 Go，Go 在 JNI 未注册时改走 HTTP。
+     */
     fun register(context: Context) {
+        val current = handler ?: Handler(context.applicationContext).also {
+            handler = it
+        }
+        startServer(current)
         try {
             System.loadLibrary("duanju_core")
-            val code = nativeRegister(Handler(context.applicationContext))
+            val code = nativeRegister(current)
             if (code != 0) Log.w(TAG, "nativeRegister failed: $code")
         } catch (error: Throwable) {
             Log.w(TAG, "register failed", error)
+        }
+    }
+
+    /** 本地 HTTP 兜底通道端点；未启动返回 null。 */
+    fun endpoint(context: Context): Map<String, Any>? {
+        register(context)
+        val socket = serverSocket ?: return null
+        if (socket.isClosed) return null
+        return mapOf("port" to socket.localPort, "token" to serverToken)
+    }
+
+    @Synchronized
+    private fun startServer(current: Handler) {
+        val existing = serverSocket
+        if (existing != null && !existing.isClosed) return
+        try {
+            val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+            serverSocket = socket
+            serverToken = UUID.randomUUID().toString()
+            Thread {
+                while (!socket.isClosed) {
+                    try {
+                        val client = socket.accept()
+                        Thread { serve(client, current) }.apply {
+                            isDaemon = true
+                            start()
+                        }
+                    } catch (error: Throwable) {
+                        if (!socket.isClosed) Log.w(TAG, "jar server accept", error)
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                name = "jar-spider-bridge"
+                start()
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "jar server start failed", error)
+        }
+    }
+
+    /** 单请求 HTTP：POST /jar，头 X-Jar-Token，体为请求 JSON。 */
+    private fun serve(client: Socket, current: Handler) {
+        client.use { socket ->
+            socket.soTimeout = 120_000
+            val input = BufferedInputStream(socket.getInputStream())
+            val header = StringBuilder()
+            var matched = 0
+            while (matched < 4) {
+                val byte = input.read()
+                if (byte < 0) return
+                header.append(byte.toChar())
+                matched = when {
+                    matched == 0 && byte == '\r'.code -> 1
+                    matched == 1 && byte == '\n'.code -> 2
+                    matched == 2 && byte == '\r'.code -> 3
+                    matched == 3 && byte == '\n'.code -> 4
+                    byte == '\r'.code -> 1
+                    else -> 0
+                }
+                if (header.length > 16_384) return
+            }
+            var contentLength = 0
+            var token = ""
+            for (line in header.toString().split("\r\n")) {
+                val colon = line.indexOf(':')
+                if (colon <= 0) continue
+                val name = line.substring(0, colon).trim().lowercase()
+                val value = line.substring(colon + 1).trim()
+                if (name == "content-length") {
+                    contentLength = value.toIntOrNull() ?: 0
+                } else if (name == "x-jar-token") {
+                    token = value
+                }
+            }
+            if (token != serverToken || contentLength !in 1..1_048_576) {
+                respond(socket, 403, "forbidden")
+                return
+            }
+            val body = ByteArray(contentLength)
+            var read = 0
+            while (read < contentLength) {
+                val count = input.read(body, read, contentLength - read)
+                if (count < 0) return
+                read += count
+            }
+            val result = current.jarCall(String(body, Charsets.UTF_8))
+            respond(socket, 200, result)
+        }
+    }
+
+    private fun respond(socket: Socket, code: Int, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.1 $code OK\r\n" +
+            "Content-Type: text/plain; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        socket.getOutputStream().apply {
+            write(head.toByteArray(Charsets.US_ASCII))
+            write(bytes)
+            flush()
         }
     }
 

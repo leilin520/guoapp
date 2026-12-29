@@ -53,7 +53,88 @@ class _OpaquePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) => PageBackdrop(child: child);
+  ) => _wrapEdgeBack(context, route.settings.name, child);
+}
+
+/// 手机/平板左边缘右滑返回包裹（见 [_EdgeBackGesture]）：
+/// 零时长直切取消了系统滑动返回手势，这里补回——滑过
+/// 阈值直接返回，不带滑动动画，与直切兼容、不闪背景。
+/// 电视（遥控）与桌面（鼠标）不启用；直播播放页左边缘
+/// 是频道抽屉呼出区，同样不启用。
+Widget _wrapEdgeBack(
+  BuildContext context,
+  String? routeName,
+  Widget child,
+) {
+  final page = PageBackdrop(child: child);
+  final platform = defaultTargetPlatform;
+  final touchPlatform =
+      platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+  final television =
+      context.getInheritedWidgetOfExactType<AppScope>()?.television ?? false;
+  if (!touchPlatform ||
+      television ||
+      routeName == livePlaybackRouteName) {
+    return page;
+  }
+  return _EdgeBackGesture(child: page);
+}
+
+/// 直播播放页路由名：左边缘右滑归频道抽屉，不做返回。
+const livePlaybackRouteName = 'live-playback';
+
+/// 左边缘 28px 内起滑、右移过 64px 且纵移不过半时返回。
+/// 用 Listener 原始指针（translucent）不进手势竞技场，
+/// 不抢页面内横滑列表/滑竿；触发后零时长直切返回。
+class _EdgeBackGesture extends StatefulWidget {
+  const _EdgeBackGesture({required this.child});
+  final Widget child;
+
+  @override
+  State<_EdgeBackGesture> createState() => _EdgeBackGestureState();
+}
+
+class _EdgeBackGestureState extends State<_EdgeBackGesture> {
+  int? _pointer;
+  Offset? _start;
+  var _fired = false;
+
+  void _down(PointerDownEvent event) {
+    if (_pointer != null || event.position.dx > 28) return;
+    _pointer = event.pointer;
+    _start = event.position;
+    _fired = false;
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _fired) return;
+    final start = _start;
+    if (start == null) return;
+    final delta = event.position - start;
+    if (delta.dx < 64 || delta.dy.abs() > delta.dx / 2) return;
+    _fired = true;
+    final navigator = Navigator.maybeOf(context);
+    if (navigator != null && navigator.canPop()) {
+      navigator.maybePop();
+    }
+  }
+
+  void _end(PointerEvent event) {
+    if (event.pointer == _pointer) {
+      _pointer = null;
+      _start = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: _down,
+    onPointerMove: _move,
+    onPointerUp: _end,
+    onPointerCancel: _end,
+    child: widget.child,
+  );
 }
 
 PageTransitionsTheme pageTransitions({required bool television}) {
@@ -83,5 +164,6 @@ Route<T> fadeRoute<T>(WidgetBuilder builder, {RouteSettings? settings}) =>
       reverseTransitionDuration: Motion.pageExit,
       pageBuilder: (context, _, _) => builder(context),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-          PageBackdrop(child: child),
+          _wrapEdgeBack(context, settings?.name, child),
     );
+

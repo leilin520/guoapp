@@ -1,15 +1,19 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +38,10 @@ import (
 // http(s)，本地/内网地址在转换阶段拒绝。
 
 const jarSourceVersion = "1.0.0"
+
+// jarErrorPrefix 是 Kotlin handler 返回错误时的哨兵前缀，须与
+// JarSpiderBridge.kt 的 ERROR_PREFIX 一致。
+const jarErrorPrefix = "\x01JAR_ERROR\x01"
 
 const jarUnavailableMessage = "JAR 爬虫仅安卓版支持：此源是 TVBox spider jar（csp_ 类），当前平台没有 Java/ART 运行时，无法打开。请在安卓版使用，或换一个 CMS/JS/PY 源。"
 
@@ -170,6 +178,71 @@ func convertJarSite(name, className, jarAddress, jarMD5, extend string, searchab
 		return nil, nil, fmt.Errorf("JAR 源转换失败：%w", parseErr)
 	}
 	return manifestJSON, code, nil
+}
+
+// JAR 宿主本地 HTTP 兜底通道端点：安卓 Kotlin 侧在
+// 127.0.0.1 随机端口起服务，Dart 初始化时把端口/令牌经
+// jarHost 动作交给这里。真机出现过 JNI 注册与 Go 侧状态
+// 不共享（loadLibrary 与 Dart FFI dlopen 两份 .so），报
+// 「宿主未注册」；HTTP 通道与 .so 份数无关，作为主通道，
+// JNI 保留为无端点时的兜底（见 module_jar_runtime_android.go）。
+var jarHostEndpoint struct {
+	sync.Mutex
+	url   string
+	token string
+}
+
+// setJarHostEndpoint 记录 Dart 转交的本地端点；只收回环地址。
+func setJarHostEndpoint(address, token string) error {
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "http" ||
+		(parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost") ||
+		parsed.Port() == "" || token == "" {
+		return errors.New("JAR 宿主端点无效")
+	}
+	jarHostEndpoint.Lock()
+	jarHostEndpoint.url = strings.TrimRight(address, "/")
+	jarHostEndpoint.token = token
+	jarHostEndpoint.Unlock()
+	return nil
+}
+
+var errJarHostNoEndpoint = errors.New("JAR 宿主端点未设置")
+
+// jarHTTPCall 经本地 HTTP 通道调用 Kotlin 宿主；响应体与
+// JNI 通道一致（成功 JSON 字符串，失败 jarErrorPrefix 前缀）。
+func jarHTTPCall(payload string) (string, error) {
+	jarHostEndpoint.Lock()
+	address, token := jarHostEndpoint.url, jarHostEndpoint.token
+	jarHostEndpoint.Unlock()
+	if address == "" {
+		return "", errJarHostNoEndpoint
+	}
+	request, err := http.NewRequest(http.MethodPost, address+"/jar",
+		bytes.NewReader([]byte(payload)))
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Jar-Token", token)
+	client := &http.Client{Timeout: jarCallTimeout + 10*time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("JAR 宿主本地通道连接失败：%w", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
+	if err != nil {
+		return "", err
+	}
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("JAR 宿主本地通道返回 %d", response.StatusCode)
+	}
+	raw := string(body)
+	if strings.HasPrefix(raw, jarErrorPrefix) {
+		return "", errors.New(strings.TrimSpace(strings.TrimPrefix(raw, jarErrorPrefix)))
+	}
+	return raw, nil
 }
 
 // jarHostCall 是 host.jarCall 的宿主实现（module_host.go 接线）。

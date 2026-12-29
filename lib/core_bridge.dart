@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
@@ -1380,6 +1381,25 @@ class NativeRepository extends AppRepository {
     });
     _initialized = true;
     _installSources(build['sources']);
+    if (Platform.isAndroid) {
+      // JAR 爬虫宿主本地 HTTP 端点转交 Go（JNI 注册在真机
+      // 出现过与 Go 侧状态不共享、报宿主未注册，HTTP 通道
+      // 兜底；失败不影响本体，JAR 源打开时再报错）。
+      try {
+        final endpoint = await const MethodChannel(
+          'duanju/jar',
+        ).invokeMapMethod<String, Object?>('endpoint');
+        final port = endpoint?['port'];
+        final token = endpoint?['token'];
+        if (port is int && token is String && token.isNotEmpty) {
+          await _call({
+            'action': 'jarHost',
+            'url': 'http://127.0.0.1:$port',
+            'token': token,
+          });
+        }
+      } catch (_) {}
+    }
     if (!background) {
       unawaited(BackgroundDownloads.prepare());
       SystemProxyMonitor.start((value) async {

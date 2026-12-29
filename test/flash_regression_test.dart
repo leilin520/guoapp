@@ -153,6 +153,39 @@ void main() {
     }
   });
 
+  testWidgets('left edge swipe right pops on touch platforms', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          pageTransitionsTheme: pageTransitions(television: false),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      const Scaffold(body: Center(child: Text('second'))),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('second'), findsOneWidget);
+    // 左边缘 28px 内起滑右移过阈值：直切返回，无滑动动画。
+    await tester.dragFrom(const Offset(10, 300), const Offset(120, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('second'), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+  });
+
   test('background blend filter bakes opacity into opaque draw', () {
     final filter = backgroundBlendFilter(0.5, Colors.white);
     // alpha 行恒 255：叠几层像素不变。

@@ -112,16 +112,27 @@ import (
 	"unsafe"
 )
 
-// jarErrorPrefix 是 Kotlin handler 返回错误时的哨兵前缀，须与
-// JarSpiderBridge.kt 的 ERROR_PREFIX 一致。
-const jarErrorPrefix = "\x01JAR_ERROR\x01"
-
 //export Java_com_guoapp_JarSpiderBridge_nativeRegister
 func Java_com_guoapp_JarSpiderBridge_nativeRegister(env *C.JNIEnv, _ C.jclass, handler C.jobject) C.jint {
 	return C.jint(C.yingguo_jar_register(env, handler))
 }
 
 func jarRuntimeCall(requestJSON string) (string, error) {
+	// 本地 HTTP 通道优先（与 .so 份数无关，见
+	// module_jar_source.go 的 jarHostEndpoint 说明）；
+	// 端点未设置或连接失败时回落 JNI 通道。
+	if raw, err := jarHTTPCall(requestJSON); err == nil {
+		return raw, nil
+	} else if !errors.Is(err, errJarHostNoEndpoint) &&
+		!strings.Contains(err.Error(), "本地通道连接失败") {
+		// 宿主已应答（爬虫自身报错等），不再换通道重试，
+		// 避免同一爬虫方法执行两遍。
+		return "", err
+	}
+	return jarJNIRuntimeCall(requestJSON)
+}
+
+func jarJNIRuntimeCall(requestJSON string) (string, error) {
 	cRequest := C.CString(requestJSON)
 	defer C.free(unsafe.Pointer(cRequest))
 	errbuf := make([]byte, 256)

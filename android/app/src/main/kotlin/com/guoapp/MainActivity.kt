@@ -423,6 +423,17 @@ class MainActivity : FlutterActivity() {
             ExoSurfaceViewFactory.VIEW_TYPE,
             ExoSurfaceViewFactory { exoPlayer },
         )
+        // JAR 爬虫宿主：引擎配置后再注册一次，并把本地 HTTP
+        // 兜底通道端点给 Dart（Dart 转交 Go，见 JarSpiderBridge）。
+        JarSpiderBridge.register(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duanju/jar")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "endpoint") {
+                    result.success(JarSpiderBridge.endpoint(this))
+                } else {
+                    result.notImplemented()
+                }
+            }
         deviceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duanju/device")
             .also { channel ->
                 channel.setMethodCallHandler { call, result ->

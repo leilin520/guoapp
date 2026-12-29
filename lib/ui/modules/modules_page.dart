@@ -113,16 +113,22 @@ class _ModulesPageState extends State<ModulesPage>
     initialIndex: widget.initialTab.clamp(0, _tabLabels.length - 1),
     vsync: this,
   )..addListener(_tabChanged);
-  List<SourceModule>? _modules;
+  // 上次进入模块页的数据缓存：再次进入首帧直接出列表，
+  // 不先闪加载圈再被刷新结果替换（lei 反馈进模块闪一下）。
+  static List<SourceModule>? _cachedModules;
+  static ModuleStore? _cachedIndex;
+  static bool? _cachedGridView;
+
+  List<SourceModule>? _modules = _cachedModules;
   List<String>? _moving;
   String? _error;
-  ModuleStore? _index;
+  ModuleStore? _index = _cachedIndex;
   String? _indexError;
   bool _busy = false;
   var _revision = 0;
   String? _storeCategory;
   String? _installedCategory;
-  var _gridView = false;
+  var _gridView = _cachedGridView ?? false;
   var _selecting = false;
   final _checked = <String>{};
   final _groupsScope = FocusScopeNode(
@@ -167,31 +173,71 @@ class _ModulesPageState extends State<ModulesPage>
     if (!_tabs.indexIsChanging) setState(() {});
   }
 
+  static String _modulesSignature(List<SourceModule>? modules) => [
+    for (final module in modules ?? const <SourceModule>[])
+      '${module.id}|${module.name}|${module.version}|${module.error}|'
+          '${module.adult}|${module.convertedFrom}',
+  ].join('\n');
+
   Future<void> _refresh() async {
     try {
       final modules = await _repository.modules();
-      if (mounted) {
-        setState(() {
-          _modules = modules;
-          _error = null;
-          _revision++;
-        });
+      _cachedModules = modules;
+      if (!mounted) return;
+      // 数据与首帧缓存一致时不 setState：进页面瞬间刷新
+      // 替换整页正是闪一下的来源。
+      if (_error == null &&
+          _modulesSignature(_modules) == _modulesSignature(modules)) {
+        _modules = modules;
+        return;
       }
+      setState(() {
+        _modules = modules;
+        _error = null;
+        _revision++;
+      });
     } catch (failure) {
-      if (mounted) setState(() => _error = '$failure');
+      if (mounted && _modules == null) {
+        setState(() => _error = '$failure');
+      }
     }
   }
 
   Future<void> _loadIndex() async {
-    setState(() {
-      _index = null;
-      _indexError = null;
-    });
+    // 有缓存时静默刷新，不先清空成加载圈再填回（闪一下）；
+    // 无缓存（首次进/手动刷新失败后）才显示加载状态。
+    if (_index == null && _indexError != null) {
+      setState(() => _indexError = null);
+    }
     try {
       final index = await _repository.moduleIndex();
-      if (mounted) setState(() => _index = index);
+      _cachedIndex = index;
+      if (!mounted) return;
+      final signature = [
+        index.warning,
+        for (final entry in index.entries) '${entry.id}|${entry.version}',
+      ].join('\n');
+      final current = _index;
+      final currentSignature = current == null
+          ? null
+          : [
+              current.warning,
+              for (final entry in current.entries)
+                '${entry.id}|${entry.version}',
+            ].join('\n');
+      if (_indexError == null && signature == currentSignature) {
+        _index = index;
+        return;
+      }
+      setState(() {
+        _index = index;
+        _indexError = null;
+      });
     } catch (failure) {
-      if (mounted) setState(() => _indexError = '$failure');
+      // 有缓存时刷新失败保留旧数据，不闪错误提示。
+      if (mounted && _index == null) {
+        setState(() => _indexError = '$failure');
+      }
     }
   }
 
@@ -588,13 +634,16 @@ class _ModulesPageState extends State<ModulesPage>
   /// 故在此直存直读。
   Future<void> _loadGridView() async {
     final preferences = await SharedPreferences.getInstance();
-    if (mounted) {
-      setState(() => _gridView = preferences.getBool('modulesGridView') ?? false);
+    final value = preferences.getBool('modulesGridView') ?? false;
+    _cachedGridView = value;
+    if (mounted && value != _gridView) {
+      setState(() => _gridView = value);
     }
   }
 
   void _toggleGridView() {
     final value = !_gridView;
+    _cachedGridView = value;
     setState(() => _gridView = value);
     unawaited(
       SharedPreferences.getInstance().then(

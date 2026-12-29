@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -137,5 +140,43 @@ func TestJarHostCallValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "仅安卓版支持") {
 			t.Fatalf("non-android jarCall err = %v", err)
 		}
+	}
+}
+
+func TestJarHostHTTPEndpoint(t *testing.T) {
+	// 只收回环端点。
+	if err := setJarHostEndpoint("http://192.168.1.2:9000", "tok"); err == nil {
+		t.Fatal("non-loopback endpoint should fail")
+	}
+	var gotToken, gotBody string
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			gotToken = r.Header.Get("X-Jar-Token")
+			body, _ := io.ReadAll(r.Body)
+			gotBody = string(body)
+			_, _ = w.Write([]byte(`{"class":[]}`))
+		}))
+	defer server.Close()
+	if err := setJarHostEndpoint(server.URL, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jarHTTPCall(`{"method":"homeContent"}`)
+	if err != nil || raw != `{"class":[]}` {
+		t.Fatalf("jarHTTPCall = %q, %v", raw, err)
+	}
+	if gotToken != "secret" || gotBody != `{"method":"homeContent"}` {
+		t.Fatalf("token/body = %q %q", gotToken, gotBody)
+	}
+	// 宿主错误前缀转 error。
+	server2 := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(jarErrorPrefix + "boom"))
+		}))
+	defer server2.Close()
+	if err := setJarHostEndpoint(server2.URL, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jarHTTPCall(`{}`); err == nil || err.Error() != "boom" {
+		t.Fatalf("error prefix err = %v", err)
 	}
 }

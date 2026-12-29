@@ -17,6 +17,7 @@ import '../../wide_window.dart';
 import '../app_scope.dart';
 import '../live/live_channel_drawer.dart';
 import '../live/live_playback_overlay.dart';
+import '../theme/motion.dart';
 import 'audio_player_page.dart';
 import 'landscape_player_page.dart';
 import 'mini_player.dart';
@@ -31,7 +32,8 @@ import 'window_fullscreen.dart';
 /// 不走子播放器（电视/横屏等）各自的 PopScope，避免关抽屉的同时
 /// 又触发它们的返回动作（隐藏控制栏、转回竖屏等）。
 class LivePlaybackRoute extends MaterialPageRoute<Object?> {
-  LivePlaybackRoute({required super.builder});
+  LivePlaybackRoute({required super.builder})
+      : super(settings: const RouteSettings(name: livePlaybackRouteName));
 
   bool Function()? isDrawerOpen;
   VoidCallback? closeDrawer;

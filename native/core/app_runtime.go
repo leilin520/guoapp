@@ -447,6 +447,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, engine.downloader.diagnostics.write(diagnosticEvent{
 			Event: "video.decoder", Level: "info", Source: input.Source, Message: message,
 		})
+	case "jarHost":
+		// 安卓 JAR 宿主本地 HTTP 端点（Dart 初始化时转交）。
+		return true, setJarHostEndpoint(input.URL, input.Token)
 	case "updateSystemProxy":
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resetNetwork":
