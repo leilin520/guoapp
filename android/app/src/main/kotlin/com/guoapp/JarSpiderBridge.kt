@@ -64,6 +64,9 @@ object JarSpiderBridge {
     private var handler: Handler? = null
 
     @Volatile
+    private var nativeRegistered = false
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
 
     @Volatile
@@ -74,7 +77,7 @@ object JarSpiderBridge {
     // 空闲连接最多占 MaxIdleConnsPerHost(4) 个线程、10 秒
     // 超时回收（见 serveRequest），其余线程照常接新连接。
     private val servePool = ThreadPoolExecutor(
-        8,
+        4,
         8,
         60,
         TimeUnit.SECONDS,
@@ -101,10 +104,12 @@ object JarSpiderBridge {
 
     // 爬虫执行池：jarCall 在此带超时执行（见 Handler.jarCall），
     // 挂死的爬虫只占自己的线程并被隔离，不堵 serve/JNI 线程。
-    // 上限与 Go 侧 jarInFlight(8) 对齐留余量；队列满直接报忙。
+    // 上限与 Go 侧 jarInFlight(4) 对齐留余量；队列满直接报忙。
+    // 低端机 8 路爬虫并行解析大 JSON 易把 PSS 顶到被 LMK 杀
+    // （闪退），4 路足够多源并行。
     internal val invokePool = ThreadPoolExecutor(
-        8,
-        12,
+        4,
+        6,
         60,
         TimeUnit.SECONDS,
         ArrayBlockingQueue(24),
@@ -143,10 +148,15 @@ object JarSpiderBridge {
             handler = it
         }
         startServer(current)
+        if (nativeRegistered) return
         try {
             System.loadLibrary("duanju_core")
             val code = nativeRegister(current)
-            if (code != 0) Log.w(TAG, "nativeRegister failed: $code")
+            if (code == 0) {
+                nativeRegistered = true
+            } else {
+                Log.w(TAG, "nativeRegister failed: $code")
+            }
         } catch (error: Throwable) {
             Log.w(TAG, "register failed", error)
         }
@@ -566,8 +576,15 @@ object JarSpiderBridge {
         // 实例与其公平锁：TVBox 爬虫普遍非线程安全，同实例
         // 方法仍串行（与 TVBox 一致），但用公平锁避免排队
         // 调用被后来者插队饿死；不同源/实例互不阻塞。
-        private class Holder(val spider: Any) {
+        private class Holder(
+            val spider: Any,
+            val loaderKey: String,
+            val loader: ClassLoader,
+        ) {
             val lock = ReentrantLock(true)
+
+            @Volatile
+            var lastUsedAt: Long = System.currentTimeMillis()
         }
 
         private val loaders = ConcurrentHashMap<String, ClassLoader>()
@@ -624,11 +641,14 @@ object JarSpiderBridge {
                 return ERROR_PREFIX + friendly(error)
             }
             val key = instanceKey(request)
-            val started = AtomicBoolean(false)
+            // invoked 只在真正进爬虫方法前置位：排队（池/同类
+            // 锁）超时不误杀健康实例、不触发重建重 init。
+            val invoked = AtomicBoolean(false)
+            val deadline =
+                System.currentTimeMillis() + INVOKE_TIMEOUT_MS
             val future = try {
                 JarSpiderBridge.invokePool.submit(Callable {
-                    started.set(true)
-                    execute(request)
+                    execute(request, deadline, invoked)
                 })
             } catch (error: RejectedExecutionException) {
                 Log.w(TAG, "jar invoke pool busy", error)
@@ -639,7 +659,7 @@ object JarSpiderBridge {
             } catch (error: TimeoutException) {
                 future.cancel(true)
                 // 仅隔离真正执行过的实例；排队超时不误伤健康实例。
-                if (started.get()) instances.remove(key)
+                if (invoked.get()) instances.remove(key)
                 Log.w(TAG, "jar invoke timeout, instance evicted: $key")
                 ERROR_PREFIX + "JAR 爬虫执行超时（${INVOKE_TIMEOUT_MS / 1000} 秒），" +
                     "已隔离该实例，请重试"
@@ -796,21 +816,28 @@ object JarSpiderBridge {
             }
         }
 
-        private fun execute(request: JSONObject): String {
+        private fun execute(
+            request: JSONObject,
+            deadline: Long,
+            invoked: AtomicBoolean,
+        ): String {
             if (request.optString("method") == "sniff") {
+                invoked.set(true)
                 return sniff(request)
             }
             val classKey = request.optString("jar") + "|" +
                 request.optString("md5") + "|" +
                 request.optString("className")
             return synchronized(lockFor(classLocks, classKey)) {
-                executeLocked(request, classKey)
+                executeLocked(request, classKey, deadline, invoked)
             }
         }
 
         private fun executeLocked(
             request: JSONObject,
             classKey: String,
+            deadline: Long,
+            invoked: AtomicBoolean,
         ): String {
             // 清掉池线程可能残留的中断标志（上一个超时任务
             // cancel(true) 的余波），避免误伤本次爬虫调用。
@@ -822,6 +849,11 @@ object JarSpiderBridge {
             val siteKey = request.optString("siteKey")
             val method = request.optString("method")
             val args = request.optJSONArray("args") ?: JSONArray()
+            // 同类锁排队已耗尽时限：直接放弃，不再执行已被
+            // 调用方丢弃的请求占锁拖住后续调用。
+            if (System.currentTimeMillis() >= deadline) {
+                throw InterruptedException("jar invoke queued past deadline")
+            }
             var holder = spiderInstance(
                 instanceKey(request), jarUrl, jarMd5, className, extend, siteKey,
             )
@@ -830,9 +862,12 @@ object JarSpiderBridge {
                 try {
                     // 排队等锁期间已超时被 cancel：不再执行
                     // 爬虫占实例，结果反正已被调用方丢弃。
-                    if (Thread.currentThread().isInterrupted) {
+                    if (Thread.currentThread().isInterrupted ||
+                        System.currentTimeMillis() >= deadline
+                    ) {
                         throw InterruptedException("jar invoke cancelled while queued")
                     }
+                    holder.lastUsedAt = System.currentTimeMillis()
                     JarSpiderBridge.withTccl(
                         holder.spider.javaClass.classLoader,
                     ) {
@@ -853,6 +888,7 @@ object JarSpiderBridge {
                             lastInitInstance[classKey] =
                                 instanceKey(request)
                         }
+                        invoked.set(true)
                         invoke(holder.spider, method, args)
                     }
                 } finally {
@@ -873,7 +909,9 @@ object JarSpiderBridge {
                         instanceKey(request), jarUrl, jarMd5, className,
                         extend, siteKey,
                     )
-                    return executeOnce(holder, method, args, request)
+                    return executeOnce(
+                        holder, method, args, request, deadline, invoked,
+                    )
                 }
                 // Error（OOM/链接错误等）后实例状态不可信，毒化
                 // 重建；普通 Exception 多为网络/站点问题，保留
@@ -908,7 +946,7 @@ object JarSpiderBridge {
             synchronized(lockFor(instanceLocks, key)) {
                 instances[key]?.let { return it }
                 val jarFile = ensureJar(jarUrl, jarMd5)
-                val loader = classLoader(jarFile)
+                val (loader, loaderKey) = classLoader(jarFile)
                 val clazz = loadSpiderClass(loader, className)
                 val instance = JarSpiderBridge.withTccl(loader) {
                     clazz.getDeclaredConstructor().apply {
@@ -926,8 +964,14 @@ object JarSpiderBridge {
                         initSpider(it, extend)
                     }
                 }
-                val holder = Holder(instance)
+                val holder = Holder(instance, loaderKey, loader)
                 instances[key] = holder
+                // 创建时已 init：登记为该类最近 init 的实例，
+                // 首调不再重跑 init（Amns 等 init 非幂等，
+                // 二次 init 会覆盖 token/host 致 homeContent
+                // 拿空响应 Gson End of input）。
+                lastInitInstance["$jarUrl|$jarMd5|$className"] = key
+                evictIdleInstances(keepKey = key)
                 return holder
             }
         }
@@ -979,13 +1023,22 @@ object JarSpiderBridge {
             method: String,
             args: JSONArray,
             request: JSONObject,
+            deadline: Long,
+            invoked: AtomicBoolean,
         ): String {
             val result = try {
                 holder.lock.lock()
                 try {
+                    if (System.currentTimeMillis() >= deadline) {
+                        throw InterruptedException(
+                            "jar invoke queued past deadline",
+                        )
+                    }
+                    holder.lastUsedAt = System.currentTimeMillis()
                     JarSpiderBridge.withTccl(
                         holder.spider.javaClass.classLoader,
                     ) {
+                        invoked.set(true)
                         invoke(holder.spider, method, args)
                     }
                 } finally {
@@ -1114,13 +1167,15 @@ object JarSpiderBridge {
             return null
         }
 
-        private fun classLoader(jarFile: File): ClassLoader {
+        private fun classLoader(
+            jarFile: File,
+        ): Pair<ClassLoader, String> {
             val key = "${jarFile.absolutePath}|${jarFile.length()}|${jarFile.lastModified()}"
-            loaders[key]?.let { return it }
+            loaders[key]?.let { return it to key }
             // 同 jar 并发首调不能建两个 DexClassLoader（同一
             // jar 两份类、静态状态分裂）；不同 jar 互不阻塞。
             synchronized(lockFor(loaderLocks, key)) {
-                loaders[key]?.let { return it }
+                loaders[key]?.let { return it to key }
                 val failure = initFailures[key]
                 if (failure != null &&
                     System.currentTimeMillis() - failure.at < INIT_FAILURE_TTL_MS
@@ -1156,7 +1211,46 @@ object JarSpiderBridge {
                 }
                 initFailures.remove(key)
                 loaders[key] = loader
-                return loader
+                return loader to key
+            }
+        }
+
+        /**
+         * 实例/loader 有界保留：浏览多个 JAR 源后每个 jar 的
+         * DexClassLoader+爬虫静态缓存常驻是 PSS 只涨不落、
+         * 低端机被 LMK 杀（闪退）的主因。超过上限淘汰最久
+         * 未用且未在执行的实例；其 loader 无其他实例引用时
+         * 一并放开（methodCache 的 Method 引用也要清，否则
+         * 类加载器仍被钉住无法回收）。淘汰后重开该源会
+         * 重建实例+loader（jar 文件已缓存，不重下）。
+         */
+        private fun evictIdleInstances(keepKey: String) {
+            while (instances.size > MAX_INSTANCES) {
+                // tryLock 成功才淘汰：与正在执行的实例竞态时
+                // 跳过它看下一个，不在执行中途摘实例/loader。
+                var victim: Map.Entry<String, Holder>? = null
+                val candidates = instances.entries
+                    .filter { it.key != keepKey }
+                    .sortedBy { it.value.lastUsedAt }
+                for (candidate in candidates) {
+                    if (candidate.value.lock.tryLock()) {
+                        victim = candidate
+                        break
+                    }
+                }
+                if (victim == null) return
+                val removed = instances.remove(victim.key, victim.value)
+                victim.value.lock.unlock()
+                if (!removed) return
+                val loaderKey = victim.value.loaderKey
+                if (instances.values.any { it.loaderKey == loaderKey }) {
+                    continue
+                }
+                loaders.remove(loaderKey, victim.value.loader)
+                val prefix =
+                    "${System.identityHashCode(victim.value.loader)}|"
+                methodCache.keys.removeIf { it.startsWith(prefix) }
+                missingMethods.keys.removeIf { it.startsWith(prefix) }
             }
         }
 
@@ -1459,8 +1553,11 @@ object JarSpiderBridge {
             // 与 Go 侧 jarErrorPrefix 一致。
             const val ERROR_PREFIX = "\u0001JAR_ERROR\u0001"
             private const val MAX_JAR_BYTES = 64L * 1024 * 1024
-            // 与 Go 侧 jarMaxResultBytes(16MB) 对齐的字符上限。
-            private const val MAX_RESULT_CHARS = 16 * 1024 * 1024
+            // 与 Go 侧 jarMaxResultBytes(8MB) 对齐的字符上限：
+            // 结果要在 Kotlin/HTTP/Go/JS 间多份拷贝，16M 字符
+            // 的尖峰在低端机足以触发 OOM/LMK 闪退。
+            private const val MAX_RESULT_CHARS = 8 * 1024 * 1024
+            private const val MAX_INSTANCES = 12
             // 先于 Go 侧 jarCallTimeout(55 秒) 触发隔离。
             private const val INVOKE_TIMEOUT_MS = 52_000L
             private const val INIT_FAILURE_TTL_MS = 60_000L

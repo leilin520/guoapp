@@ -38,7 +38,7 @@ import (
 // 自己导入的配置，确认页照常列出站点；jar 地址只收公网
 // http(s)，本地/内网地址在转换阶段拒绝。
 
-const jarSourceVersion = "1.1.0"
+const jarSourceVersion = "1.1.1"
 
 // jarErrorPrefix 是 Kotlin handler 返回错误时的哨兵前缀，须与
 // JarSpiderBridge.kt 的 ERROR_PREFIX 一致。
@@ -94,8 +94,10 @@ const jarCallTimeout = 55 * time.Second
 // jarMaxResultBytes 是单次 JAR 结果上限：home/category/detail
 // 的 JSON 正常远小于此；超限多半是爬虫异常输出，拒绝可避免
 // JNI/HTTP 拷贝 + json.Valid + JS 解析的内存尖峰闪退。
-// Kotlin 侧同有 16M 字符上限（MAX_RESULT_CHARS）。
-const jarMaxResultBytes = 16 << 20
+// Kotlin 侧同有 8M 字符上限（MAX_RESULT_CHARS）。结果要在
+// Kotlin/HTTP/Go/JS 间多份拷贝，16MB 的尖峰在低端机足以
+// 触发 OOM/LMK 闪退，8MB 对 home/detail JSON 仍很宽裕。
+const jarMaxResultBytes = 8 << 20
 
 // parseSpiderJarField 解析 TVBox 配置的 spider 字段与站点 jar
 // 字段：形态为「地址」或「地址;md5;校验值」。地址相对配置
@@ -228,9 +230,11 @@ func setJarHostEndpoint(address, token string) error {
 var errJarHostNoEndpoint = errors.New("JAR 宿主端点未设置")
 
 // jarInFlight 限制同时执行的 JAR 调用数（见 jarHostCall）。
-// 宿主侧同实例方法本就串行，8 路足够多源并行；超时未归还
+// 宿主侧同实例方法本就串行，4 路足够多源并行；超时未归还
 // 的槽位如实占用，防堆积。
-var jarInFlight = make(chan struct{}, 8)
+// 4 路：低端机 8 路爬虫并行解析大 JSON 易把 PSS 顶到被
+// LMK 杀（闪退）；与 Kotlin invokePool 核心线程数对齐。
+var jarInFlight = make(chan struct{}, 4)
 
 // errJarHostConnect 标记「爬虫尚未执行」的失败：拨号被拒、
 // 或宿主执行前拒绝（非 200，如 403 令牌/请求体过大）。
@@ -348,7 +352,7 @@ const (
 	jarHomeCacheTTL     = 10 * time.Minute
 	jarCategoryCacheTTL = 5 * time.Minute
 	jarCacheMaxEntries  = 192
-	jarCacheMaxBytes    = 32 << 20
+	jarCacheMaxBytes    = 16 << 20
 	jarCacheMaxItem     = 2 << 20
 )
 
@@ -736,7 +740,12 @@ function homeResult(force) {
   if (!force && homeCache && Date.now() - homeCacheAt < 600000) {
     return homeCache;
   }
-  homeCache = jarCall("homeContent", [JAR_FILTERABLE], !!force);
+  // 筛选条件本层不展示（catalogPage extend 恒 {}），恒传
+  // false：传 true 时部分爬虫（Amns 系）会额外拉筛选接口，
+  // 空响应直接 Gson End of input 整源打不开；且 Go 预取/
+  // home 快捷键都按 false 构造，传 true 永不命中还要串行
+  // 多跑一遍。JAR_FILTERABLE 仅保留配置信息不再下传。
+  homeCache = jarCall("homeContent", [false], !!force);
   homeCacheAt = Date.now();
   return homeCache;
 }
@@ -785,7 +794,7 @@ module.exports = {
     let tid = category;
     try { tid = decodeURIComponent(category); } catch (e) { /* 原样透传 */ }
     return pageOf(
-      jarCall("categoryContent", [tid, String(page), JAR_FILTERABLE, {}]), page);
+      jarCall("categoryContent", [tid, String(page), false, {}]), page);
   },
 
   search(page, query) {

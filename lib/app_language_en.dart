@@ -1105,7 +1105,6 @@ const englishTexts = <String, String>{
   '屏蔽视频流插播广告切片，缺段时可关闭':
       'Skip inserted ad segments in streams; turn off if parts go missing',
   '横屏视频竖屏看': 'Portrait style for landscape',
-  '竖屏居中播放，上下滑切集': 'Centered in portrait; swipe up/down to switch episodes',
   '竖长窗口居中播放，滚轮切集': 'Centered in tall windows; scroll to switch episodes',
   '点开剧集直接播放': 'Play directly on tap',
   '跳过详情页直接播放': 'Skips details page and plays directly',

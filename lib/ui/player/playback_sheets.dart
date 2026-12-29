@@ -5,12 +5,16 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../local_store.dart';
 import '../../media_controls.dart';
+import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
+import '../detail/season_strip.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
+import '../widgets/follow_button.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
 import 'skip_settings.dart';
@@ -102,6 +106,101 @@ class SheetHeader extends StatelessWidget {
 }
 
 const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
+
+/// 简介面板内容：标题/收藏/元信息/简介/季列表。
+///
+/// 横屏全屏侧栏与竖屏全屏底部面板共用；调用方负责外层
+/// 标题栏与关闭，季切换的后续动作（关面板/提示）也由
+/// 调用方在 [onPlaySeason] 里决定。
+class PlaybackIntroList extends StatelessWidget {
+  const PlaybackIntroList({
+    super.key,
+    required this.store,
+    required this.session,
+    required this.onPlaySeason,
+  });
+  final LocalStore store;
+  final PlaybackSession session;
+  final ValueChanged<DramaSeason> onPlaySeason;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) {
+      final colors = Theme.of(context).colorScheme;
+      final drama = session.detail.drama;
+      final meta = [
+        SourceSite.byId(drama.source).name,
+        tr('共 {0} 集', [session.detail.episodes.length]),
+        if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
+        if (drama.category.isNotEmpty) drama.category,
+      ];
+      final description = drama.description.trim();
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    drama.title,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              Transform.translate(
+                offset: const Offset(8, 0),
+                child: FollowIcon(
+                  store: store,
+                  drama: drama,
+                  color: colors.onSurfaceVariant,
+                  activeColor: colors.primary,
+                  extent: 44,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            meta.join(' · '),
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            description.isEmpty ? tr('暂无简介') : description,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.6,
+              color: description.isEmpty
+                  ? colors.onSurfaceVariant
+                  : colors.onSurface,
+            ),
+          ),
+          if (session.detail.seasons.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: SeasonStrip(
+                seasons: session.detail.seasons,
+                current: drama.id,
+                store: store,
+                metaSize: 13,
+                tagSize: 12,
+                sectionSize: 15,
+                collapsed: false,
+                currentStatus: tr('正在播放'),
+                onSelected: onPlaySeason,
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
 
 /// 换源面板：列出全部播放源（探活速度/不可用），点选同集同进度切换。
 class PlayLineSheet extends StatelessWidget {

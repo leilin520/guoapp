@@ -337,12 +337,12 @@ class SettingsSection extends StatelessWidget {
                   )
                 : null,
           ),
-          if (!television)
+          // 手机/平板点播已改按视频方向自适应全屏，此偏好
+          // 移动端不再生效，只在桌面（竖长窗口）保留。
+          if (!television && desktopPlatform)
             SwitchTile(
               title: tr('横屏视频竖屏看'),
-              subtitle: desktopPlatform
-                  ? tr('竖长窗口居中播放，滚轮切集')
-                  : tr('竖屏居中播放，上下滑切集'),
+              subtitle: tr('竖长窗口居中播放，滚轮切集'),
               value: preferences.portraitStyleForWide,
               onChanged: (value) => savePreferences(
                 preferences.copyWith(portraitStyleForWide: value),

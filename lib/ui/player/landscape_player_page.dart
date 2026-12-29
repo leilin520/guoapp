@@ -13,7 +13,6 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
-import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -38,13 +37,30 @@ import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
 
-enum _Panel { episodes, settings, danmaku, skip, speed, quality, fit, line }
+enum _Panel {
+  episodes,
+  intro,
+  settings,
+  danmaku,
+  skip,
+  speed,
+  quality,
+  fit,
+  line,
+}
 
 /// 横版全屏播放器。点播宽视频与 IPTV 直播共用画面层，但
 /// [live] 时是独立的直播样式：永远全屏布局（竖握/转屏途中
 /// 也不露出下方的简介/选集区），返回直接退出播放器而不是
 /// 转竖屏，选集/上下集/跳过片头片尾/下载/收藏等点播控件
 /// 不出现，换台靠左边缘右滑的三栏抽屉（PlaybackPage 层）。
+///
+/// [adaptiveFullscreen] 是手机/平板点播宽视频的自适应全屏：
+/// 同样永远全屏布局、返回直接退出，方向锁定由 PlaybackPage
+/// 按视频宽高比统一管理（本页不申/不放方向），简介/选集/
+/// 换源等都在播放器内侧栏面板，不再有上方视频+下方
+/// 简介选集的形态。桌面（窗口/平板模式）不传此标记，
+/// 保持原有竖长窗口下方简介选集与转屏行为。
 class LandscapePlayerPage extends StatefulWidget {
   const LandscapePlayerPage({
     super.key,
@@ -54,6 +70,7 @@ class LandscapePlayerPage extends StatefulWidget {
     this.onMiniWindow,
     this.followSensor = true,
     this.live = false,
+    this.adaptiveFullscreen = false,
   });
   final LocalStore store;
   final PlaybackHandle handle;
@@ -63,6 +80,9 @@ class LandscapePlayerPage extends StatefulWidget {
 
   /// IPTV 直播模式（见类注释）。
   final bool live;
+
+  /// 手机/平板点播自适应全屏（见类注释）。
+  final bool adaptiveFullscreen;
 
   @override
   State<LandscapePlayerPage> createState() => _LandscapePlayerPageState();
@@ -101,6 +121,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   PlaybackSession get _session => widget.handle.session;
 
+  /// 永远全屏布局（不露出下方简介/选集区）：直播与手机/
+  /// 平板自适应全屏。转屏途中/系统拒绝旋转时也一样。
+  bool get _alwaysFull => widget.live || widget.adaptiveFullscreen;
+
   @override
   void initState() {
     super.initState();
@@ -110,7 +134,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       // 窗口内纠偏）；这里再申是防直接以 live 模式挂载时
       // 方向还停在竖屏。
       unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.landscape));
-    } else if (widget.onFullscreen == null && widget.followSensor) {
+    } else if (!widget.adaptiveFullscreen &&
+        widget.onFullscreen == null &&
+        widget.followSensor) {
       unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.auto));
     }
     _session.addListener(_bind);
@@ -149,7 +175,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final full =
-        widget.live ||
+        _alwaysFull ||
         MediaQuery.orientationOf(context) == Orientation.landscape;
     if (full == _full) return;
     _full = full;
@@ -182,7 +208,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       if (_full == true && desktopPlatform) {
         unawaited(setWindowFullScreen(false));
       }
-      unawaited(AppDevice.releaseOrientation());
+      // 自适应全屏的方向由 PlaybackPage 统一申/放：切到
+      // 竖屏视频/音频/退出时它会改锁或释放，本页释放会
+      // 覆盖它刚申的新方向（平板上会变回自由旋转）。
+      if (!widget.adaptiveFullscreen) {
+        unawaited(AppDevice.releaseOrientation());
+      }
       unawaited(
         SystemChrome.setEnabledSystemUIMode(
           SystemUiMode.edgeToEdge,
@@ -393,10 +424,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       return;
     }
     if (_panel != null) {
-      setState(() => _panel = null);
-      _scheduleHide();
-    } else if (widget.live) {
-      // 直播没有竖版形态可退：返回即退出播放器。
+      _closePanel();
+    } else if (_alwaysFull) {
+      // 直播/自适应全屏没有竖版形态可退：返回即退出播放器。
       unawaited(Navigator.maybePop(context));
     } else if (full) {
       _rotate(true);
@@ -411,7 +441,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _closePanel() {
-    setState(() => _panel = null);
+    setState(() {
+      _panel = null;
+      // 选集面板里的下载多选随面板一起收掉，重开不残留。
+      _selecting = false;
+      _selected.clear();
+    });
     _scheduleHide();
   }
 
@@ -481,10 +516,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    // 直播永远按全屏布局：方向还没转过来（或用户竖握）时
-    // 画面仍铺满屏幕，绝不露出下方简介/选集区。
+    // 直播/自适应全屏永远按全屏布局：方向还没转过来
+    // （或系统拒绝旋转）时画面仍铺满屏幕，绝不露出
+    // 下方简介/选集区。
     final full =
-        widget.live ||
+        _alwaysFull ||
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final theme = Theme.of(context);
     final dark = playerTheme(context);
@@ -497,7 +533,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       repeatSeek: false,
       child: PopScope(
         canPop:
-            (widget.live || !full) &&
+            (_alwaysFull || !full) &&
             !_selecting &&
             _panel == null &&
             !_session.locked,
@@ -550,8 +586,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     onHint: _say,
     onFullscreen:
         widget.onFullscreen ??
-        (widget.live && !desktopPlatform
-            // 直播移动端不许快捷键转竖屏；桌面仍可切窗口全屏。
+        (_alwaysFull && !desktopPlatform
+            // 直播/自适应全屏移动端不许快捷键转竖屏；
+            // 桌面仍可切窗口全屏。
             ? () {}
             : () => _rotate(
                 MediaQuery.sizeOf(context).width >
@@ -690,7 +727,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           top: 0,
           right: 0,
           bottom: 0,
-          width: 360,
+          // 转屏途中竖宽可能小于 360，面板不超出屏幕。
+          width: math.min(360, MediaQuery.sizeOf(context).width),
           child: FadePresence(
             // A fresh key on every show keeps reopen-during-fade from reusing
             // the closing panel's state, matching the old unmount behavior.
@@ -761,6 +799,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   bool _sidePanel(_Panel panel) =>
       panel == _Panel.episodes ||
+      panel == _Panel.intro ||
       panel == _Panel.settings ||
       panel == _Panel.danmaku ||
       panel == _Panel.skip ||
@@ -885,6 +924,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final bottom = math.max(padding.bottom, 8.0);
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
     final ready = session.ready;
+    // 自适应全屏/直播转屏途中（或系统拒绝旋转）画面仍是
+    // 竖宽：收起次要按钮防控制栏溢出，清晰度/倍速/比例/
+    // 跳过/下载/小窗在设置与选集面板里仍可达。
+    final compact = MediaQuery.sizeOf(context).width < 560;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -917,8 +960,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             children: [
               _icon(
                 Icons.arrow_back_rounded,
-                widget.live ? tr('返回') : tr('退出全屏'),
-                widget.live
+                _alwaysFull ? tr('返回') : tr('退出全屏'),
+                _alwaysFull
                     ? () => unawaited(Navigator.maybePop(context))
                     : () => _rotate(true),
               ),
@@ -965,7 +1008,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
                 const SizedBox(width: 8),
               ],
-              if (preferences.showNetworkSpeed) ...[
+              if (preferences.showNetworkSpeed && !compact) ...[
                 NetworkSpeedText(
                   session: session,
                   active: visible,
@@ -977,11 +1020,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
                 const SizedBox(width: 12),
               ],
-              _FullSystemStatus(
-                active: visible,
-                showClock: preferences.showClock,
-              ),
-              const SizedBox(width: 4),
+              if (!compact) ...[
+                _FullSystemStatus(
+                  active: visible,
+                  showClock: preferences.showClock,
+                ),
+                const SizedBox(width: 4),
+              ],
               if (session.danmakuSupported) ...[
                 _danmakuButton(context),
                 _icon(
@@ -991,18 +1036,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   size: 40,
                 ),
               ],
-              if (_canDownload && !session.local)
+              if (_canDownload && !session.local && !compact)
                 _icon(
                   Icons.download_rounded,
                   tr('下载当前集'),
                   _downloadCurrent,
                 ),
-              if (widget.onMiniWindow case final onMiniWindow?)
-                _icon(
-                  Icons.picture_in_picture_alt_rounded,
-                  tr('小窗'),
-                  onMiniWindow,
-                ),
+              if (!compact)
+                if (widget.onMiniWindow case final onMiniWindow?)
+                  _icon(
+                    Icons.picture_in_picture_alt_rounded,
+                    tr('小窗'),
+                    onMiniWindow,
+                  ),
               if (session.hasPlaySources)
                 _icon(
                   Icons.swap_horiz_rounded,
@@ -1052,24 +1098,32 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               ],
               const Spacer(),
-              if (!widget.live)
+              if (!widget.live) ...[
+                _icon(
+                  Icons.info_outline_rounded,
+                  tr('简介'),
+                  () => _openPanel(_Panel.intro),
+                  iconSize: 26,
+                ),
                 _icon(
                   Icons.playlist_play_rounded,
                   tr('选集'),
                   () => _openPanel(_Panel.episodes),
                   iconSize: 28,
                 ),
-              CompositedTransformTarget(
-                link: _links[_Panel.quality]!,
-                child: _textButton(
-                  session.qualityLabel,
-                  tr('清晰度'),
-                  ready && !session.local
-                      ? () => _openPanel(_Panel.quality)
-                      : null,
+              ],
+              if (!compact)
+                CompositedTransformTarget(
+                  link: _links[_Panel.quality]!,
+                  child: _textButton(
+                    session.qualityLabel,
+                    tr('清晰度'),
+                    ready && !session.local
+                        ? () => _openPanel(_Panel.quality)
+                        : null,
+                  ),
                 ),
-              ),
-              if (!widget.live)
+              if (!widget.live && !compact)
                 CompositedTransformTarget(
                   link: _links[_Panel.speed]!,
                   child: _textButton(
@@ -1079,18 +1133,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     bold: true,
                   ),
                 ),
-              CompositedTransformTarget(
-                link: _links[_Panel.fit]!,
-                child: _icon(
-                  Icons.aspect_ratio_rounded,
-                  tr('画面比例 · {0}', [session.videoFit.label]),
-                  () => _openPanel(_Panel.fit),
-                  color: session.videoFit == VideoFit.auto
-                      ? null
-                      : Theme.of(context).colorScheme.primary,
+              if (!compact)
+                CompositedTransformTarget(
+                  link: _links[_Panel.fit]!,
+                  child: _icon(
+                    Icons.aspect_ratio_rounded,
+                    tr('画面比例 · {0}', [session.videoFit.label]),
+                    () => _openPanel(_Panel.fit),
+                    color: session.videoFit == VideoFit.auto
+                        ? null
+                        : Theme.of(context).colorScheme.primary,
+                  ),
                 ),
-              ),
-              if (!widget.live)
+              if (!widget.live && !compact)
                 _icon(
                   Icons.double_arrow_rounded,
                   tr('跳过片头片尾 · {0}', [skipRangeSummary(session.skipRange)]),
@@ -1099,9 +1154,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       ? Theme.of(context).colorScheme.primary
                       : null,
                 ),
-              // 直播移动端没有退出全屏（返回即退出播放器）；
-              // 桌面保留切窗口全屏。
-              if (!widget.live || desktopPlatform)
+              // 直播/自适应全屏移动端没有退出全屏（返回即
+              // 退出播放器）；桌面保留切窗口全屏。
+              if (!_alwaysFull || desktopPlatform)
                 _icon(
                   Icons.fullscreen_exit_rounded,
                   tr('退出全屏'),
@@ -1407,24 +1462,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               children: [
                 Text(switch (panel) {
                   _Panel.episodes => tr('选集'),
+                  _Panel.intro => tr('简介'),
                   _Panel.danmaku => tr('弹幕设置'),
                   _Panel.skip => tr('跳过片头片尾'),
                   _Panel.line => tr('换源'),
                   _ => tr('播放设置'),
                 }, style: sheetTitle),
-                Expanded(
-                  child: Text(
-                    episodes
-                        ? tr('共 {0} 集', [session.detail.episodes.length])
-                        : '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
+                // 选集的集数/状态在 _episodes 自己的表头里，
+                // 这里只占位把关闭按钮推到右侧。
+                const Expanded(child: SizedBox()),
                 IconButton(
                   onPressed: _closePanel,
                   icon: const Icon(Icons.close_rounded),
@@ -1433,21 +1479,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               ],
             ),
             Expanded(
+              // 选集复用下方区的 _episodes（含下载多选），
+              // 简介复用 _intro：自适应全屏删掉下方区后
+              // 功能不丢，桌面全屏面板也一并受益。
               child: episodes
-                  ? EpisodeGrid(
-                      episodes: session.detail.episodes,
-                      current: session.index,
-                      selecting: false,
-                      selected: const {},
-                      touch: true,
-                      onSelectionChanged: () {},
-                      onPick: (index) {
-                        _closePanel();
-                        if (index != session.index) {
-                          unawaited(session.play(index));
-                        }
-                      },
-                    )
+                  ? _episodes(context, inPanel: true)
+                  : panel == _Panel.intro
+                  ? _intro(context)
                   : panel == _Panel.danmaku
                   ? DanmakuSettingsList(
                       session: session,
@@ -1643,80 +1681,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
   }
 
-  Widget _intro(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final session = _session;
-    final drama = session.detail.drama;
-    final meta = [
-      SourceSite.byId(drama.source).name,
-      tr('共 {0} 集', [session.detail.episodes.length]),
-      if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
-      if (drama.category.isNotEmpty) drama.category,
-    ];
-    final description = drama.description.trim();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  drama.title,
-                  style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-            Transform.translate(
-              offset: const Offset(8, 0),
-              child: FollowIcon(
-                store: widget.store,
-                drama: drama,
-                color: colors.onSurfaceVariant,
-                activeColor: colors.primary,
-                extent: 44,
-              ),
-            ),
-          ],
-        ),
-        Text(
-          meta.join(' · '),
-          style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          description.isEmpty ? tr('暂无简介') : description,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.6,
-            color: description.isEmpty
-                ? colors.onSurfaceVariant
-                : colors.onSurface,
-          ),
-        ),
-        if (session.detail.seasons.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: SeasonStrip(
-              seasons: session.detail.seasons,
-              current: drama.id,
-              store: widget.store,
-              metaSize: 13,
-              tagSize: 12,
-              sectionSize: 15,
-              collapsed: false,
-              currentStatus: tr('正在播放'),
-              onSelected: (season) => unawaited(_playSeason(season)),
-            ),
-          ),
-      ],
-    );
-  }
+  Widget _intro(BuildContext context) => PlaybackIntroList(
+    store: widget.store,
+    session: _session,
+    onPlaySeason: (season) => unawaited(_playSeason(season)),
+  );
 
   Future<void> _playSeason(DramaSeason season) async {
     if (_session.switchingSeason) return;
@@ -1725,7 +1694,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     }
   }
 
-  Widget _episodes(BuildContext context) {
+  Widget _episodes(BuildContext context, {bool inPanel = false}) {
     final colors = Theme.of(context).colorScheme;
     final session = _session;
     final episodes = session.detail.episodes;
@@ -1772,6 +1741,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             touch: true,
             onSelectionChanged: () => setState(() {}),
             onPick: (index) {
+              // 面板里点选后收起面板回全屏画面；下方区
+              // （桌面竖长窗口）保持原样不收。
+              if (inPanel) _closePanel();
               if (index != session.index) unawaited(session.play(index));
             },
           ),

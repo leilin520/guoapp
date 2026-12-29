@@ -464,6 +464,36 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     ]),
   );
 
+  /// 简介进播放器内底部面板（与选集/换源一致），不再依赖
+  /// 视频下方区。仅手机/平板显示入口，桌面保持原样。
+  Future<void> _openIntro() => _sheet(
+    (sheetContext) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SheetHeader(
+          children: [
+            Expanded(child: Text(tr('简介'), style: sheetTitle)),
+            IconButton(
+              onPressed: () => Navigator.pop(sheetContext),
+              icon: const Icon(Icons.close_rounded),
+              tooltip: tr('关闭'),
+            ),
+          ],
+        ),
+        Expanded(
+          child: PlaybackIntroList(
+            store: widget.store,
+            session: _session,
+            onPlaySeason: (season) {
+              Navigator.pop(sheetContext);
+              unawaited(_playSeason(season));
+            },
+          ),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _openEpisodes() => _sheet(
     (_) => EpisodeSheet(
       session: _session,
@@ -728,11 +758,40 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               Positioned(
                 key: const ValueKey('episodes'),
                 left: left + 16,
-                right: right + (widget.onFullscreen == null ? 16 : 68),
+                // 右侧依次给简介（手机/平板）与全屏按钮让位，
+                // 每颗 44 + 8 间距；桌面无简介按钮，保持原位。
+                right:
+                    right +
+                    (desktopPlatform
+                        ? (widget.onFullscreen == null ? 16 : 68)
+                        : (widget.onFullscreen == null ? 68 : 120)),
                 bottom: bottom + 16,
                 height: 44,
                 child: _episodeStrip(),
               ),
+              if (!desktopPlatform)
+                Positioned(
+                  key: const ValueKey('intro'),
+                  right: right + (widget.onFullscreen == null ? 16 : 68),
+                  bottom: bottom + 16,
+                  width: 44,
+                  height: 44,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(_wake);
+                      unawaited(_openIntro());
+                    },
+                    icon: const Icon(Icons.info_outline_rounded),
+                    color: Colors.white,
+                    tooltip: tr('简介'),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: .14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ),
               if (widget.onFullscreen case final onFullscreen?)
                 Positioned(
                   key: const ValueKey('fullscreen'),

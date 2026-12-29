@@ -89,6 +89,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _locked = false;
   bool _forceDispose = false;
   bool _televisionCached = false;
+  bool _depsReady = false;
+
+  /// 手机/平板自适应全屏当前申的方向；为空表示未申
+  /// （桌面/电视/直播/音频不归这里管）。
+  PlayerOrientation? _adaptiveOrientation;
   BackgroundPlaybackController? _backgroundPlayback;
   Player? _bound;
   final _playbackStreams = <StreamSubscription<Object>>[];
@@ -133,6 +138,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.didChangeDependencies();
     _backgroundPlayback = AppScope.of(context).backgroundPlayback;
     _televisionCached = _television;
+    _depsReady = true;
+    _syncAdaptiveOrientation();
     final route = ModalRoute.of(context);
     if (route is LivePlaybackRoute) {
       _liveRoute = route;
@@ -186,6 +193,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
     }
     _unbind();
     _pageScope.dispose();
+    if (_adaptiveOrientation != null) {
+      // 退出播放（含进后台小窗续播）恢复进入前的方向：
+      // 手机模式锁竖屏、平板自由旋转（releaseOrientation）。
+      _adaptiveOrientation = null;
+      unawaited(AppDevice.releaseOrientation());
+    }
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
     unawaited(AppDevice.resetBrightness());
@@ -216,11 +229,44 @@ class _PlaybackPageState extends State<PlaybackPage> {
         _wideVideo = wide;
         _audio = audio;
       });
+      // 尺寸到达/切集/换源后方向翻转、或检出纯音频时，
+      // 跟着改锁/释放（子播放器页切换在同一帧重建）。
+      _syncAdaptiveOrientation();
     }
     if (_session.locked != _locked) {
       _locked = _session.locked;
       _holdOrientation(_locked);
     }
+  }
+
+  /// 手机/平板点播自适应全屏的方向锁定：宽视频锁横屏、
+  /// 竖视频（含尺寸未到）锁竖屏，点播放即按视频方向
+  /// 全屏，不再停在上方视频+下方简介选集的形态，也不
+  /// 跟随传感器转回。桌面（含 Mac 平板模式）、电视、
+  /// 直播、音频不申方向，保持各自原有行为；检出音频/
+  /// 退出时释放回进入前方向。
+  ///
+  /// 集中在这里申/放而不是子播放器页各自申/放：横竖页
+  /// 切换时旧页 dispose 在新页 initState 之后执行，
+  /// 各自释放会覆盖刚申的新方向。
+  void _syncAdaptiveOrientation() {
+    if (!_depsReady || desktopPlatform || widget.liveSwitch != null) return;
+    final desired = _televisionCached || _audio
+        ? null
+        : _wideVideo
+        ? PlayerOrientation.lockedLandscape
+        : PlayerOrientation.lockedPortrait;
+    if (desired == _adaptiveOrientation) return;
+    _adaptiveOrientation = desired;
+    // 播放器锁定时切集导致方向翻转也照申：锁的是控件，
+    // 画面方向必须跟视频走；setPlayerOrientation 会清掉
+    // hold 记录，解锁时 releaseHeldOrientation 无操作，
+    // 不会把方向拽回旧的。
+    unawaited(
+      desired == null
+          ? AppDevice.releaseOrientation()
+          : AppDevice.setPlayerOrientation(desired),
+    );
   }
 
   void _holdOrientation(bool locked) {
@@ -761,33 +807,34 @@ class _PlaybackPageState extends State<PlaybackPage> {
         FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
       };
     }
-    final portraitStyle = widget.store.playbackPreferences.portraitStyleForWide;
+    // 手机/平板点播自适应全屏：宽视频横屏全屏、竖视频
+    // 竖屏全屏，方向由 _syncAdaptiveOrientation 锁定；
+    // 简介/选集/换源等都在播放器内面板。平板不再进
+    // 侧栏页、横屏视频不再有上方视频+下方简介选集形态，
+    // 「横屏视频竖屏看」偏好在移动端不再生效（桌面保留）。
+    // window 形态移动端不可达（displayMode 已映射平板），
+    // 与平板同路兜底。
     return switch (form) {
-      FormFactor.pad || FormFactor.window => _padPage(context, mini),
-      FormFactor.phone
-          when _wideVideo &&
-              !(portraitStyle &&
-                  MediaQuery.orientationOf(context) == Orientation.portrait) =>
+      FormFactor.phone || FormFactor.pad || FormFactor.window
+          when _wideVideo =>
         LandscapePlayerPage(
           store: widget.store,
           handle: widget.handle,
-          followSensor: !portraitStyle,
+          adaptiveFullscreen: true,
           onMiniWindow: mini,
         ),
-      FormFactor.phone => PortraitPlayerPage(
-        store: widget.store,
-        handle: widget.handle,
-        onFullscreen: _wideVideo
-            ? () => unawaited(
-                AppDevice.setPlayerOrientation(PlayerOrientation.landscape),
-              )
-            : null,
-        onMiniWindow: mini,
-      ),
+      FormFactor.phone || FormFactor.pad || FormFactor.window =>
+        PortraitPlayerPage(
+          store: widget.store,
+          handle: widget.handle,
+          onMiniWindow: mini,
+        ),
       FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
     };
   }
 
+  /// 桌面平板/窗口模式的播放页（侧栏选集/窗口全屏）。
+  /// 移动端平板已改自适应全屏，不再走这里。
   Widget _padPage(BuildContext context, VoidCallback? mini) {
     final size = MediaQuery.sizeOf(context);
     if (_padFullscreen.value || size.width > size.height) {

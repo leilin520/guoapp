@@ -69,6 +69,13 @@ func TestConvertJarSite(t *testing.T) {
 		!strings.Contains(string(code), "XBPQKey") {
 		t.Fatal("generated JS missing jarCall wiring")
 	}
+	// filterable=1 的站点也不下传筛选开关：本层不展示筛选，
+	// Amns 系 homeContent(true) 拉筛选接口空响应会整源失败，
+	// 且须与 Go 预取/home 快捷键的 false 参数一致才命中缓存。
+	if !strings.Contains(string(code), `jarCall("homeContent", [false]`) ||
+		!strings.Contains(string(code), `"categoryContent", [tid, String(page), false, {}]`) {
+		t.Fatal("generated JS must pass filter=false to home/category")
+	}
 }
 
 // 安卓分支（jarRuntimeSupported 打开）：配置 spider 给 jar 地址

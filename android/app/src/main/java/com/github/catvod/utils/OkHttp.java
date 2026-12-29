@@ -28,13 +28,40 @@ public class OkHttp {
     private static final CookieJar COOKIE_JAR = new CookieJar() {
         @Override
         public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
-            COOKIES.put(url.host(), new ArrayList<>(cookies));
+            // 按 name+domain+path 合并：整表覆盖会把先前响应
+            // 种下的 token/buvid 等 cookie 冲掉（后续响应只
+            // 带一个新 cookie 时），站点随即回空体，爬虫
+            // Gson 解析报 End of input at character 0。
+            // 过期 cookie 视为删除。
+            long now = System.currentTimeMillis();
+            COOKIES.compute(url.host(), (host, existing) -> {
+                List<Cookie> merged = existing != null
+                        ? new ArrayList<>(existing) : new ArrayList<>();
+                for (Cookie cookie : cookies) {
+                    merged.removeIf(old -> old.name().equals(cookie.name())
+                            && old.domain().equals(cookie.domain())
+                            && old.path().equals(cookie.path()));
+                    if (cookie.expiresAt() > now) merged.add(cookie);
+                }
+                merged.removeIf(old -> old.expiresAt() <= now);
+                return merged.isEmpty() ? null : merged;
+            });
         }
 
         @Override
         public List<Cookie> loadForRequest(HttpUrl url) {
             List<Cookie> cookies = COOKIES.get(url.host());
-            return cookies != null ? cookies : new ArrayList<>();
+            if (cookies == null) return new ArrayList<>();
+            // 只发匹配 domain/path/secure 且未过期的，返回副本
+            // 防 OkHttp 侧改动共享列表。
+            long now = System.currentTimeMillis();
+            List<Cookie> matched = new ArrayList<>();
+            for (Cookie cookie : cookies) {
+                if (cookie.expiresAt() > now && cookie.matches(url)) {
+                    matched.add(cookie);
+                }
+            }
+            return matched;
         }
     };
 

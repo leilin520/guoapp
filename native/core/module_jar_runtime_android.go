@@ -126,9 +126,9 @@ static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
 		} else if (output != NULL) {
 			const char *chars = (*env)->GetStringUTFChars(env, output, NULL);
 			if (chars != NULL) {
-				// 与 Go/Kotlin 两侧 16MB 结果上限对齐（UTF-8
+				// 与 Go/Kotlin 两侧 8MB 结果上限对齐（UTF-8
 				// 字节略多于字符数，留 1MB 余量）：超限不拷贝。
-				if (strlen(chars) > (size_t)(17 << 20)) {
+				if (strlen(chars) > (size_t)(9 << 20)) {
 					snprintf(errbuf, errcap, "JAR 爬虫返回过大，已拒绝");
 				} else {
 					result = strdup(chars);
