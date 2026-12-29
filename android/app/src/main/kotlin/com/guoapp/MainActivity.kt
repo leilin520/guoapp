@@ -327,6 +327,7 @@ class MainActivity : FlutterActivity() {
             savedInstanceState.getBoolean("duanju.televisionMode")
         } else isTelevisionDevice()
         super.onCreate(savedInstanceState)
+        CrashLogBridge.install(this)
         // TVBox JAR 爬虫宿主注册（DexClassLoader 桥，失败不影响本体）。
         JarSpiderBridge.register(this)
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -426,6 +427,7 @@ class MainActivity : FlutterActivity() {
         // JAR 爬虫宿主：引擎配置后再注册一次，并把本地 HTTP
         // 兜底通道端点给 Dart（Dart 转交 Go，见 JarSpiderBridge）。
         JarSpiderBridge.register(this)
+        CrashLogBridge.register(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duanju/jar")
             .setMethodCallHandler { call, result ->
                 if (call.method == "endpoint") {

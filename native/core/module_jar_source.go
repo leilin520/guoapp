@@ -59,6 +59,10 @@ type jarCallRequest struct {
 	MD5       string            `json:"md5,omitempty"`
 	ClassName string            `json:"className"`
 	Extend    string            `json:"extend"`
+	// SiteKey 是配置站点 key，宿主在 init 前写入 Spider.siteKey
+	// （FongMi/TVBox 同做法；Amns 等爬虫靠它查站点配置，
+	// 缺失时 detailContent 可能数组越界 length=2; index=2）。
+	SiteKey string `json:"siteKey,omitempty"`
 	Method    string            `json:"method"`
 	Args      []json.RawMessage `json:"args"`
 	// ModuleID 由 Go 宿主填入（JS 不传），Kotlin 侧按它缓存
@@ -140,7 +144,7 @@ func jarClassName(api string) string {
 
 // convertJarSite 把一个 JAR 站点转换成 guo JS 模块的 manifest
 // 与 main.js。jarAddress 已由 parseSpiderJarField 校验。
-func convertJarSite(name, className, jarAddress, jarMD5, extend string, searchable int) (manifest, code []byte, err error) {
+func convertJarSite(name, className, jarAddress, jarMD5, extend, siteKey string, searchable int) (manifest, code []byte, err error) {
 	name = cleanSourceName(name)
 	if name == "" {
 		name = className
@@ -148,7 +152,7 @@ func convertJarSite(name, className, jarAddress, jarMD5, extend string, searchab
 	if className == "" || jarAddress == "" {
 		return nil, nil, errors.New("JAR 站点缺少爬虫类名或 spider jar 地址")
 	}
-	seed := jarAddress + "\x00" + className + "\x00" + extend + "\x00" + name
+	seed := jarAddress + "\x00" + className + "\x00" + extend + "\x00" + siteKey + "\x00" + name
 	sum := sha256.Sum256([]byte(seed))
 	id := "jar" + hex.EncodeToString(sum[:])[:12]
 	hosts := []string{}
@@ -181,7 +185,7 @@ func convertJarSite(name, className, jarAddress, jarMD5, extend string, searchab
 	if marshalErr != nil {
 		return nil, nil, marshalErr
 	}
-	code = []byte(jarModuleJS(name, className, jarAddress, jarMD5, extend))
+	code = []byte(jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey))
 	if len(code) > moduleEntryBytes {
 		return nil, nil, fmt.Errorf("JAR 源转换后超过 %d MB，无法安装", moduleEntryBytes>>20)
 	}
@@ -632,13 +636,14 @@ func jarExecute(ctx context.Context, request jarCallRequest) (string, error) {
 	}
 }
 
-func jarModuleJS(name, className, jarAddress, jarMD5, extend string) string {
+func jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey string) string {
 	replacer := strings.NewReplacer(
 		"__JAR_NAME__", jsonString(name),
 		"__JAR_CLASS__", jsonString(className),
 		"__JAR_URL__", jsonString(jarAddress),
 		"__JAR_MD5__", jsonString(jarMD5),
 		"__JAR_EXTEND__", jsonString(extend),
+		"__JAR_SITE_KEY__", jsonString(siteKey),
 		"__JAR_UNAVAILABLE__", jsonString(jarUnavailableMessage),
 	)
 	return replacer.Replace(jarModuleJSTemplate)
@@ -661,6 +666,7 @@ const JAR_CLASS = __JAR_CLASS__;
 const JAR_URL = __JAR_URL__;
 const JAR_MD5 = __JAR_MD5__;
 const JAR_EXTEND = __JAR_EXTEND__;
+const JAR_SITE_KEY = __JAR_SITE_KEY__;
 const JAR_UNAVAILABLE = __JAR_UNAVAILABLE__;
 
 let homeCache = null;
@@ -674,7 +680,7 @@ function jarCall(method, args, fresh) {
   try {
     raw = host.jarCall(JSON.stringify({
       jar: JAR_URL, md5: JAR_MD5, className: JAR_CLASS,
-      extend: JAR_EXTEND, method: method, args: args,
+      extend: JAR_EXTEND, siteKey: JAR_SITE_KEY, method: method, args: args,
       fresh: !!fresh,
     }));
   } catch (e) {

@@ -298,6 +298,7 @@ func newNativeEngine(directory, cache, downloads string, migrateLegacy ...bool) 
 	moveLegacyNativeCache(directory, cache)
 	cfg := DefaultConfig()
 	cfg.dataDir = directory
+	setCrashLogDirectory(directory)
 	setPyRuntimeDataDir(directory)
 	cfg.cacheDir = cache
 	router := &proxyRouter{}
@@ -345,7 +346,8 @@ func newNativeEngine(directory, cache, downloads string, migrateLegacy ...bool) 
 
 func NativeRequest(raw string) (result string) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			recordGoPanic("NativeRequest", recovered)
 			result = `{"ok":false,"error":"本地核心处理失败，请重试"}`
 		}
 	}()

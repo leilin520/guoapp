@@ -11,6 +11,7 @@ import (
 )
 
 func init() {
+	debug.SetTraceback("all")
 	// Mobile only: keep the Go heap bounded so the resident footprint stays
 	// small in the background (iOS jetsam pressure affects other apps too).
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
@@ -23,7 +24,13 @@ func init() {
 }
 
 //export DuanjuRequest
-func DuanjuRequest(input *C.char) *C.char {
+func DuanjuRequest(input *C.char) (result *C.char) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			core.RecordGoPanic("DuanjuRequest", recovered)
+			result = C.CString(`{"ok":false,"error":"本地核心处理失败，请重试"}`)
+		}
+	}()
 	if input == nil {
 		return C.CString(`{"ok":false,"error":"请求为空"}`)
 	}

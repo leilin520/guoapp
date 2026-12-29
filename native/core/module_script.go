@@ -328,6 +328,7 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	discard := false
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			recordGoPanic("module "+function, recovered)
 			discard = true
 			err = fmt.Errorf("站源执行失败（%s），请重试或换一条线路", function)
 		}

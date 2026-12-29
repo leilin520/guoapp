@@ -12,6 +12,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app_device.dart';
 import 'boss_key.dart';
 import 'core_bridge.dart';
+import 'crash_log.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
 import 'local_store.dart';
@@ -27,6 +28,7 @@ import 'window_on_top.dart';
 import 'windows_data_migration.dart';
 
 Future<void> main() async {
+  CrashLog.install();
   WidgetsFlutterBinding.ensureInitialized();
   // iOS 与其他应用共享内存压力，图片缓存上限收紧，进后台还会整体清空。
   final imageCacheBytes = Platform.isIOS ? 64 << 20 : 128 << 20;
@@ -88,7 +90,10 @@ Future<void> main() async {
     '[App] 应用启动，版本: ${device.version}, '
     '平台: ${Platform.operatingSystem}$rendering',
   );
-  runApp(AppBootstrap(device: device));
+  runZonedGuarded(
+    () => runApp(AppBootstrap(device: device)),
+    CrashLog.zoneError,
+  );
 }
 
 Future<void> _installLinuxExitGuard() async {

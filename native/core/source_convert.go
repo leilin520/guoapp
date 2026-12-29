@@ -1383,6 +1383,7 @@ type tvBoxSitePlan struct {
 		jarAddress string
 		jarMD5     string
 		extend     string
+		siteKey    string
 		searchable int
 	}
 	cms *struct {
@@ -1430,7 +1431,7 @@ func convertTVBoxSitesDetailed(sites []any, origin, spiderJar string) ([]convert
 	entries := make([]convertedEntry, 0, len(plans))
 	for _, plan := range plans {
 		if plan.jar != nil {
-			manifest, code, err := convertJarSite(plan.jar.name, plan.jar.className, plan.jar.jarAddress, plan.jar.jarMD5, plan.jar.extend, plan.jar.searchable)
+			manifest, code, err := convertJarSite(plan.jar.name, plan.jar.className, plan.jar.jarAddress, plan.jar.jarMD5, plan.jar.extend, plan.jar.siteKey, plan.jar.searchable)
 			if err == nil {
 				var pkg []byte
 				pkg, err = zipModulePackage(manifest, code)
@@ -1563,8 +1564,9 @@ func classifyTVBoxSite(site map[string]any, origin, spiderJar string) (tvBoxSite
 			jarAddress string
 			jarMD5     string
 			extend     string
+			siteKey    string
 			searchable int
-		}{name: name, className: jarClass, jarAddress: jarAddress, jarMD5: jarMD5, extend: extParam, searchable: searchable}
+		}{name: name, className: jarClass, jarAddress: jarAddress, jarMD5: jarMD5, extend: extParam, siteKey: firstStringField(site, "key"), searchable: searchable}
 		return plan, "jar\x00" + jarAddress + "\x00" + jarClass + "\x00" + extParam
 	}
 

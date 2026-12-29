@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
+import '../../crash_log.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../users/password_dialog.dart';
@@ -153,3 +154,27 @@ Future<bool?> _confirm(
     ],
   ),
 );
+
+/// 导出崩溃日志：合并 Dart/安卓/Go/日记，保存为文本文件；
+/// 无文件管理器（电视常见）时复制到剪贴板并保留落盘副本路径。
+Future<String?> exportCrashLogFile(BuildContext context) async {
+  final version = AppScope.of(context).version;
+  final content = await CrashLog.compose(version: version);
+  final copyPath = await CrashLog.saveCopy(content);
+  try {
+    final saved = await _runFilePicker(
+      () => FilePicker.saveFile(
+        fileName:
+            '$appSlug-crash-${DateTime.now().toIso8601String().substring(0, 10)}.txt',
+        bytes: Uint8List.fromList(utf8.encode(content)),
+        mimeType: 'text/plain',
+      ),
+    );
+    return saved == null ? null : tr('崩溃日志已保存');
+  } catch (_) {
+    await Clipboard.setData(ClipboardData(text: content));
+    return copyPath == null
+        ? tr('崩溃日志已复制到剪贴板')
+        : tr('崩溃日志已复制到剪贴板，文件在 {0}', [copyPath]);
+  }
+}

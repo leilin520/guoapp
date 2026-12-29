@@ -899,6 +899,7 @@ class SettingsSection extends StatelessWidget {
             subtitle: tr('查看并复制运行与播放日志'),
             onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
           ),
+          const _CrashLogTile(),
         ],
       ),
       for (final links in _links)
@@ -1137,5 +1138,41 @@ class _ProxyDialogState extends State<_ProxyDialog> {
         child: FilledButton(onPressed: _submit, child: Text(tr('保存'))),
       ),
     ],
+  );
+}
+
+class _CrashLogTile extends StatefulWidget {
+  const _CrashLogTile();
+
+  @override
+  State<_CrashLogTile> createState() => _CrashLogTileState();
+}
+
+class _CrashLogTileState extends State<_CrashLogTile> {
+  var _busy = false;
+
+  Future<void> _export() async {
+    setState(() => _busy = true);
+    String? message;
+    try {
+      message = await exportCrashLogFile(context);
+    } catch (failure) {
+      message = '$failure';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: tr('导出崩溃日志'),
+    subtitle: tr('闪退后重进点这里，保存或复制日志文件发给开发者'),
+    enabled: !_busy,
+    onTap: _export,
   );
 }

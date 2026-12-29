@@ -628,8 +628,14 @@ object JarSpiderBridge {
                 ERROR_PREFIX + "JAR 爬虫执行超时（${INVOKE_TIMEOUT_MS / 1000} 秒），" +
                     "已隔离该实例，请重试"
             } catch (error: ExecutionException) {
-                // Error 的实例毒化在 execute 内完成。
-                ERROR_PREFIX + friendly(error.cause ?: error)
+                // Error 的实例毒化在 execute 内完成。错误带
+                // 类名/方法/首栈帧，截图即可定位是源还是传参。
+                val cause = JarSpiderBridge.rootCause(error.cause ?: error)
+                val frame = cause.stackTrace.firstOrNull()
+                    ?.let { " @${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                    ?: ""
+                ERROR_PREFIX + friendly(error.cause ?: error) +
+                    "（${request.optString("className")}.${request.optString("method")}$frame）"
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
                 future.cancel(true)
@@ -642,7 +648,7 @@ object JarSpiderBridge {
         private fun instanceKey(request: JSONObject): String =
             "${request.optString("moduleId")}|${request.optString("jar")}|" +
                 "${request.optString("md5")}|${request.optString("className")}|" +
-                request.optString("extend")
+                "${request.optString("extend")}|${request.optString("siteKey")}"
 
         private fun execute(request: JSONObject): String {
             // 清掉池线程可能残留的中断标志（上一个超时任务
@@ -652,10 +658,11 @@ object JarSpiderBridge {
             val jarMd5 = request.optString("md5")
             val className = request.optString("className")
             val extend = request.optString("extend")
+            val siteKey = request.optString("siteKey")
             val method = request.optString("method")
             val args = request.optJSONArray("args") ?: JSONArray()
-            val holder = spiderInstance(
-                instanceKey(request), jarUrl, jarMd5, className, extend,
+            var holder = spiderInstance(
+                instanceKey(request), jarUrl, jarMd5, className, extend, siteKey,
             )
             val result = try {
                 holder.lock.lock()
@@ -674,10 +681,26 @@ object JarSpiderBridge {
                     holder.lock.unlock()
                 }
             } catch (error: Throwable) {
+                val cause = JarSpiderBridge.rootCause(error)
+                // detailContent 数组越界（length=2; index=2 一类）：
+                // 多为实例状态/siteKey 缺失时爬虫内部拆分失败。
+                // 换全新实例（重 init、已写 siteKey）重试一次，
+                // 仍失败才把带类名/方法的错误抛给用户。
+                if (method == "detailContent" &&
+                    (cause is ArrayIndexOutOfBoundsException ||
+                        cause is IndexOutOfBoundsException)
+                ) {
+                    instances.remove(instanceKey(request), holder)
+                    holder = spiderInstance(
+                        instanceKey(request), jarUrl, jarMd5, className,
+                        extend, siteKey,
+                    )
+                    return executeOnce(holder, method, args, request)
+                }
                 // Error（OOM/链接错误等）后实例状态不可信，毒化
                 // 重建；普通 Exception 多为网络/站点问题，保留
                 // 实例与 init 状态（与 TVBox 一致）。
-                if (JarSpiderBridge.rootCause(error) is Error) {
+                if (cause is Error) {
                     instances.remove(instanceKey(request), holder)
                 }
                 throw error
@@ -697,6 +720,7 @@ object JarSpiderBridge {
             jarMd5: String,
             className: String,
             extend: String,
+            siteKey: String,
         ): Holder {
             // key 含 jarMd5：同 URL 更新 jar 后必须重下重建，
             // 否则进程内一直跑旧代码、重启才生效。
@@ -711,7 +735,14 @@ object JarSpiderBridge {
                 val instance = JarSpiderBridge.withTccl(loader) {
                     clazz.getDeclaredConstructor().apply {
                         isAccessible = true
-                    }.newInstance().also { initSpider(it, extend) }
+                    }.newInstance().also {
+                        // FongMi/TVBox 在 init 前写 Spider.siteKey；
+                        // 旧模块没带 siteKey 时退用 extend（aowu 等
+                        // 配置 ext 多与 key 同名），避免爬虫查不到
+                        // 站点配置在 detail 里数组越界。
+                        writeSiteKey(it, siteKey.ifBlank { extend })
+                        initSpider(it, extend)
+                    }
                 }
                 val holder = Holder(instance)
                 instances[key] = holder
@@ -742,6 +773,55 @@ object JarSpiderBridge {
                     "${lastError?.javaClass?.simpleName}: ${lastError?.message}",
                 lastError,
             )
+        }
+
+        private fun writeSiteKey(instance: Any, siteKey: String) {
+            if (siteKey.isBlank()) return
+            var current: Class<*>? = instance.javaClass
+            while (current != null) {
+                try {
+                    val field = current.getDeclaredField("siteKey")
+                    field.isAccessible = true
+                    field.set(instance, siteKey)
+                    return
+                } catch (_: NoSuchFieldException) {
+                    current = current.superclass
+                } catch (_: Throwable) {
+                    return
+                }
+            }
+        }
+
+        private fun executeOnce(
+            holder: Holder,
+            method: String,
+            args: JSONArray,
+            request: JSONObject,
+        ): String {
+            val result = try {
+                holder.lock.lock()
+                try {
+                    JarSpiderBridge.withTccl(
+                        holder.spider.javaClass.classLoader,
+                    ) {
+                        invoke(holder.spider, method, args)
+                    }
+                } finally {
+                    holder.lock.unlock()
+                }
+            } catch (error: Throwable) {
+                if (JarSpiderBridge.rootCause(error) is Error) {
+                    instances.remove(instanceKey(request), holder)
+                }
+                throw error
+            }
+            val text = result?.toString()?.takeIf { it.isNotBlank() } ?: "{}"
+            if (text.length > MAX_RESULT_CHARS) {
+                throw IllegalStateException(
+                    "JAR 爬虫返回过大（超过 ${MAX_RESULT_CHARS / 1024 / 1024}M 字符），已拒绝",
+                )
+            }
+            return rewriteProxyUrls(text)
         }
 
         private fun initSpider(instance: Any, extend: String) {

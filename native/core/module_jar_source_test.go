@@ -52,7 +52,7 @@ func TestJarClassName(t *testing.T) {
 
 func TestConvertJarSite(t *testing.T) {
 	manifest, code, err := convertJarSite(
-		"JAR站", "XBPQ", "https://example.net/spider.jar", "", "{}", -1)
+		"JAR站", "XBPQ", "https://example.net/spider.jar", "", "{}", "XBPQKey", -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,8 @@ func TestConvertJarSite(t *testing.T) {
 		t.Fatalf("manifest = %+v", module.manifest)
 	}
 	if !strings.Contains(string(code), "host.jarCall") ||
-		!strings.Contains(string(code), "XBPQ") {
+		!strings.Contains(string(code), "XBPQ") ||
+		!strings.Contains(string(code), "XBPQKey") {
 		t.Fatal("generated JS missing jarCall wiring")
 	}
 }
