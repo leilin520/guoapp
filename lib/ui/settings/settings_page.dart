@@ -428,7 +428,75 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// macOS 设置：选项栏放左边侧边栏（不再横排顶栏压住左上
+  /// 红绿灯），顶部留 48 让开关闭/缩小/放大按钮；右侧内容区。
+  Widget _macDesktop() {
+    final groups = SettingsGroup.values
+        .where((g) => g.visibleFor(television: false))
+        .toList();
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 208,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 48, 12, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    BarButton(
+                      icon: Icons.arrow_back_rounded,
+                      tooltip: tr('返回'),
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                    Text(
+                      tr('设置'),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (final group in groups)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: SettingsGroupItem(
+                            key: ValueKey('settings-${group.name}'),
+                            icon: group.icon,
+                            label: group.label,
+                            selected: group == _group,
+                            focusNode: _groupFocus[group.index],
+                            autofocus: group == _group,
+                            onTap: () => _select(group),
+                            onFocus: () => _select(group),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        VerticalDivider(
+          width: 1,
+          thickness: 1,
+          color: colors.outlineVariant.withValues(alpha: .5),
+        ),
+        Expanded(child: _detail(false)),
+      ],
+    );
+  }
+
   Widget _desktop() {
+    if (macOSPlatform) return _macDesktop();
     final groups = SettingsGroup.values
         .where((g) => g.visibleFor(television: false))
         .toList();

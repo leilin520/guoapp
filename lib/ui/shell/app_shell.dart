@@ -1242,10 +1242,12 @@ class _RailHeader extends StatelessWidget {
 }
 
 abstract final class _RailMetrics {
-  static const double compactWidth = 80;
-  static const double labelWidth = 232 - compactWidth;
-  static const double iconWidth = compactWidth - 2 * horizontalPadding;
-  static const double itemHeight = 52;
+  // macOS 左侧栏适当缩窄（232→184，图标列 80→64）更美观，
+  // 平板/桌面窗口保持原宽。
+  static double get compactWidth => macOSPlatform ? 64 : 80;
+  static double get labelWidth => (macOSPlatform ? 184 : 232) - compactWidth;
+  static double get iconWidth => compactWidth - 2 * horizontalPadding;
+  static double get itemHeight => macOSPlatform ? 48 : 52;
   static const double itemGap = 3;
   static const double horizontalPadding = 12;
   static const double indicatorHeight = 20;
