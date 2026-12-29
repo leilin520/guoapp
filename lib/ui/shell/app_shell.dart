@@ -1253,7 +1253,8 @@ abstract final class _RailMetrics {
   static const double indicatorHeight = 20;
   static const double indicatorWidth = 3;
 
-  static const double extent = itemHeight + itemGap * 2;
+  // itemHeight 是 getter（macOS/平板不同），extent 不能是 const。
+  static double get extent => itemHeight + itemGap * 2;
 
   static (double, double) indicatorSpan(int index) {
     final center = index * extent + itemGap + itemHeight / 2;
