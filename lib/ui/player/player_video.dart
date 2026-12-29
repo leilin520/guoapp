@@ -73,7 +73,7 @@ class PlayerVideo extends StatelessWidget {
             // params 未到时按已知宽高比（未知 9/16）定尺寸，
             // 不全屏拉伸一帧再收缩跳变。
             final source = videoDisplaySize(snapshot.requireData) ??
-                Size(session.aspectRatio * 100, 100);
+                Size(handle.session.aspectRatio * 100, 100);
             final size = !box.isFinite || box.isEmpty
                 ? box
                 : fit.size(box, source, ratio);
@@ -117,7 +117,7 @@ class PlayerVideo extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 surface,
-                _CoverVeil(session: session, player: player),
+                _CoverVeil(session: handle.session, player: player),
               ],
             );
           },
