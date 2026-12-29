@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type nativePlaybackChoice struct {
@@ -26,13 +29,107 @@ type nativePlaybackChoice struct {
 	created         time.Time
 }
 
+// 站源（尤其 TVBOX 转换的 JS/PY/CMS）返回的线路字段全部是
+// 不可信输入：超长 URL/Referer、带 CRLF 的 headers、巨型
+// Playlist/密钥、无上限 variants 都曾是播放器/代理的崩溃面。
+// 在进入播放会话前统一钳制，坏线路直接丢弃而不是带进播放器。
+const (
+	nativeMaxRouteOptions  = 32
+	nativeMaxMediaURLBytes = 64 << 10
+	nativeMaxRefererBytes  = 8 << 10
+	nativeMaxPlaylistBytes = 4 << 20
+	nativeMaxMediaKeyBytes = 64
+	nativeMaxRouteNameRune = 128
+)
+
+// validHeaderValue 拒绝控制字符（含 CRLF）：这类值写进
+// Go/ExoPlayer 请求头会让请求构造失败甚至被原生层拒绝。
+func validHeaderValue(value string, maxBytes int) bool {
+	if len(value) > maxBytes {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validHeaderName(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	for _, r := range name {
+		if r <= ' ' || r >= 0x7f || strings.ContainsRune(`()<>@,;:\"/[]?={}`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeReferer(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !validHeaderValue(raw, nativeMaxRefererBytes) {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+		parsed.Hostname() == "" || parsed.User != nil {
+		return ""
+	}
+	return raw
+}
+
+func sanitizeMediaCredentials(in *MediaCredentials) *MediaCredentials {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	if !validHeaderValue(out.Cookie, 16<<10) {
+		out.Cookie = ""
+	}
+	if !validHeaderValue(out.UserAgent, 1024) {
+		out.UserAgent = ""
+	}
+	out.Referer = sanitizeReferer(out.Referer)
+	if origin, err := url.Parse(strings.TrimSpace(out.Origin)); err != nil ||
+		(origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" ||
+		!validHeaderValue(out.Origin, nativeMaxRefererBytes) {
+		out.Origin = ""
+	} else {
+		out.Origin = ProviderMediaOrigin(origin)
+	}
+	return &out
+}
+
 func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoice {
 	choice := nativePlaybackChoice{qualities: []int{}}
 	seen := map[string]bool{}
 	qualities := map[int]bool{}
-	for _, option := range append([]ProviderMedia{media}, media.Variants...) {
-		if !IsProviderHTTPMediaURL(option.URL) {
+	options := media.Variants
+	if len(options) > nativeMaxRouteOptions {
+		options = options[:nativeMaxRouteOptions]
+	}
+	for _, option := range append([]ProviderMedia{media}, options...) {
+		option.URL = strings.TrimSpace(option.URL)
+		if len(option.URL) > nativeMaxMediaURLBytes ||
+			!validHeaderValue(option.URL, nativeMaxMediaURLBytes) ||
+			!IsProviderHTTPMediaURL(option.URL) {
 			continue
+		}
+		if len(option.Playlist) > nativeMaxPlaylistBytes ||
+			len(option.HLSKey) > nativeMaxMediaKeyBytes ||
+			len(option.CENCKey) > nativeMaxMediaKeyBytes {
+			continue
+		}
+		option.Referer = sanitizeReferer(option.Referer)
+		option.Credentials = sanitizeMediaCredentials(option.Credentials)
+		if utf8.RuneCountInString(option.Name) > nativeMaxRouteNameRune {
+			option.Name = string([]rune(option.Name)[:nativeMaxRouteNameRune])
+		}
+		if option.Quality < 0 || option.Quality > 100000 {
+			option.Quality = 0
 		}
 		identity := option.URL + "\x00" + option.Referer + "\x00" + hex.EncodeToString(option.CENCKey) + "\x00" + hex.EncodeToString(option.HLSKey)
 		if seen[identity] {
@@ -43,6 +140,9 @@ func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoic
 		choice.media = append(choice.media, option)
 		if option.Quality > 0 {
 			qualities[option.Quality] = true
+		}
+		if len(choice.media) >= nativeMaxRouteOptions {
+			break
 		}
 	}
 	sort.SliceStable(choice.media, func(i, j int) bool { return choice.media[i].Quality > choice.media[j].Quality })

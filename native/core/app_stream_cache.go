@@ -127,6 +127,7 @@ func (stream *nativeStreamServer) streamCacheRoot() string {
 // （正常退出播放器已删，这里兜底进程被杀的情况）。只删 1 小时
 // 前的，避免误删其他引擎实例正在用的目录。
 func (stream *nativeStreamServer) cleanupStreamCacheOrphans() {
+	defer func() { _ = recover() }()
 	root := stream.streamCacheRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -278,6 +279,7 @@ func (cache *streamSegmentCache) prefetch(stream *nativeStreamServer, session *n
 			continue
 		}
 		go func(id string, asset nativeStreamAsset) {
+			defer func() { _ = recover() }()
 			select {
 			case cache.prefetchSem <- struct{}{}:
 				defer func() { <-cache.prefetchSem }()
@@ -348,7 +350,17 @@ func (cache *streamSegmentCache) ensure(stream *nativeStreamServer, session *nat
 // fetchCacheEntry 后台下载分片到 .part，断线自动 Range 续传重试，
 // 完成后改名为正式文件。所有状态变化都广播给 tail 等待的播放器请求。
 func (stream *nativeStreamServer) fetchCacheEntry(session *nativeStreamSession, cache *streamSegmentCache, entry *streamCacheEntry) {
+	// 后台 goroutine：panic 隔离成 bypass，播放器回退直连，
+	// 不能带崩进程，也不能让 tail 等待者永远挂着。
 	defer func() {
+		if recover() != nil {
+			entry.mu.Lock()
+			if entry.err == nil {
+				entry.err = errors.New("分片缓存处理失败")
+			}
+			entry.bypass = true
+			entry.mu.Unlock()
+		}
 		entry.mu.Lock()
 		entry.fetching = false
 		entry.done = true

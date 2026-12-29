@@ -575,3 +575,10 @@ func TestFilterHLSAdsSameHostPrerollAdDirectory(t *testing.T) {
 		t.Fatalf("expected 180s after preroll removal, got %v", got)
 	}
 }
+
+func TestFilterHLSAdsHugePlaylistPassesThrough(t *testing.T) {
+	raw := "#EXTM3U\n" + strings.Repeat("#EXTINF:4,\nseg.ts\n", 40000) + "#EXT-X-ENDLIST\n"
+	if got := FilterHLSAds(raw, "https://cdn.example/index.m3u8"); got != raw {
+		t.Fatal("超大播放列表应原样放行")
+	}
+}

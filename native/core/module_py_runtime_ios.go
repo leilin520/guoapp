@@ -296,6 +296,12 @@ func pyRuntimeCall(ctx context.Context, moduleID string, code []byte, request py
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		// 后台 goroutine：panic 隔离成错误，不能带崩进程。
+		defer func() {
+			if recover() != nil {
+				done <- outcome{err: errors.New("PY 源执行失败，请重试或换一条线路")}
+			}
+		}()
 		raw, err := pyIOSCall(string(encoded), request.Method)
 		done <- outcome{raw: raw, err: err}
 	}()
@@ -337,6 +343,9 @@ func pyIOSCall(requestJSON, method string) (json.RawMessage, error) {
 	}
 	responseText := C.GoString(cResponse)
 	C.free(unsafe.Pointer(cResponse))
+	if len(responseText) > ProviderMaxBodyBytes {
+		return nil, errors.New("PY 源返回的数据过大")
+	}
 	var response struct {
 		OK     bool            `json:"ok"`
 		Result json.RawMessage `json:"result"`

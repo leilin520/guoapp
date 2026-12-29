@@ -61,6 +61,10 @@ const _backupFlagDefaults = {
   'deleteAfterManualExport': false,
   'shareUsage': false,
   'youthMode': false,
+  // 电视「强制清除缓存」：退出应用时清封面/目录/系统缓存，
+  // 保留源、收藏、历史、下载与设置。进备份（旧备份无此键
+  // 时导入保留本机当前值，新备份导入旧版时未知键被忽略）。
+  'forceClearCacheOnExit': false,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
@@ -883,6 +887,7 @@ class LocalStore extends ChangeNotifier {
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
   bool get shareUsage => _backupFlag('shareUsage');
   bool get youthMode => _backupFlag('youthMode');
+  bool get forceClearCacheOnExit => _backupFlag('forceClearCacheOnExit');
 
   /// 手动限制级标记（cms/js-py 源卡开关），与模块自带 adult
   /// 合并为有效限制级（SourceSite.isAdult）。
@@ -1287,6 +1292,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setDeleteAfterManualExport(bool value) =>
       _setting('deleteAfterManualExport', value);
   Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
+  Future<void> setForceClearCacheOnExit(bool value) =>
+      _setting('forceClearCacheOnExit', value);
 
   /// 青少年模式与手动限制级标记都是全局设置，仅管理员可改，
   /// 避免子用户自行关掉隐藏。开启青少年模式后限制级源经

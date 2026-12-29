@@ -50,3 +50,36 @@ func TestPlaybackReopensUnreachableLoopback(t *testing.T) {
 		t.Fatalf("新监听返回 HTTP %d", response.StatusCode)
 	}
 }
+
+func TestPlaybackChoicesSanitizeUntrustedMedia(t *testing.T) {
+	variants := make([]ProviderMedia, 0, 64)
+	for i := 0; i < 64; i++ {
+		variants = append(variants, ProviderMedia{
+			URL:     "https://media.example/v" + string(rune('a'+i%26)) + ".m3u8?i=" + string(rune('0'+i/26)),
+			Referer: "https://site.example/\r\nX-Injected: 1",
+		})
+	}
+	choice := nativePlaybackChoices(ProviderMedia{
+		URL:      "https://media.example/main.m3u8",
+		Referer:  "https://site.example/watch",
+		Variants: variants,
+	}, 0)
+	if len(choice.media) == 0 || len(choice.media) > nativeMaxRouteOptions {
+		t.Fatalf("线路数未钳制: %d", len(choice.media))
+	}
+	if choice.media[0].Referer != "https://site.example/watch" {
+		t.Fatalf("正常 Referer 被误伤: %q", choice.media[0].Referer)
+	}
+	for _, option := range choice.media[1:] {
+		if option.Referer != "" {
+			t.Fatalf("CRLF Referer 未丢弃: %q", option.Referer)
+		}
+	}
+	bad := nativePlaybackChoices(ProviderMedia{
+		URL:      "https://media.example/main.m3u8",
+		Playlist: string(make([]byte, nativeMaxPlaylistBytes+1)),
+	}, 0)
+	if len(bad.media) != 0 {
+		t.Fatal("巨型 Playlist 线路未丢弃")
+	}
+}

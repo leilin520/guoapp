@@ -515,8 +515,10 @@ class _CoverImageState extends State<CoverImage>
         errorBuilder: (_, _, _) => _failure(asset),
       );
     }
+    final path = asset.path;
+    if (path == null || path.isEmpty) return widget.placeholder;
     return Image.file(
-      File(asset.path!),
+      File(path),
       fit: BoxFit.cover,
       gaplessPlayback: true,
       cacheWidth: widget.decodeWidth,

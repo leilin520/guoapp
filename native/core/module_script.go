@@ -150,7 +150,18 @@ type jsMedia struct {
 	Variants    []jsMedia      `json:"variants"`
 }
 
+// variants 是站源可控的递归结构：不设深度/总量上限时，
+// 深层嵌套能把 Go 栈打爆（fatal，recover 也救不回）。
+const (
+	moduleMediaMaxDepth    = 3
+	moduleMediaMaxVariants = 32
+)
+
 func (media jsMedia) providerMedia() ProviderMedia {
+	return media.providerMediaDepth(0)
+}
+
+func (media jsMedia) providerMediaDepth(depth int) ProviderMedia {
 	converted := ProviderMedia{Name: media.Name, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond}
 	if credentials := media.Credentials; credentials != nil {
@@ -160,13 +171,23 @@ func (media jsMedia) providerMedia() ProviderMedia {
 			converted.Credentials.Expires = time.UnixMilli(credentials.ExpiresMS)
 		}
 	}
-	for _, variant := range media.Variants {
-		converted.Variants = append(converted.Variants, variant.providerMedia())
+	if depth < moduleMediaMaxDepth {
+		variants := media.Variants
+		if len(variants) > moduleMediaMaxVariants {
+			variants = variants[:moduleMediaMaxVariants]
+		}
+		for _, variant := range variants {
+			converted.Variants = append(converted.Variants, variant.providerMediaDepth(depth+1))
+		}
 	}
 	return converted
 }
 
 func moduleMedia(media ProviderMedia) jsMedia {
+	return moduleMediaDepth(media, 0)
+}
+
+func moduleMediaDepth(media ProviderMedia, depth int) jsMedia {
 	converted := jsMedia{Name: media.Name, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds()}
 	if credentials := media.Credentials; credentials != nil {
@@ -176,8 +197,14 @@ func moduleMedia(media ProviderMedia) jsMedia {
 			converted.Credentials.ExpiresMS = credentials.Expires.UnixMilli()
 		}
 	}
-	for _, variant := range media.Variants {
-		converted.Variants = append(converted.Variants, moduleMedia(variant))
+	if depth < moduleMediaMaxDepth {
+		variants := media.Variants
+		if len(variants) > moduleMediaMaxVariants {
+			variants = variants[:moduleMediaMaxVariants]
+		}
+		for _, variant := range variants {
+			converted.Variants = append(converted.Variants, moduleMediaDepth(variant, depth+1))
+		}
 	}
 	return converted
 }
@@ -284,7 +311,7 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 	return media.providerMedia(), nil
 }
 
-func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) error {
+func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) (err error) {
 	ctx, cancel := context.WithTimeout(withProxySource(ctx, p.module.manifest.ID), moduleCallTimeout)
 	defer cancel()
 	encoded, err := json.Marshal(arguments)
@@ -295,7 +322,21 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return err
 	}
-	defer func() { p.idle <- instance }()
+	// 宿主回调/源代码触发的 Go panic 在这里隔离成普通错误；
+	// panic 过的 goja 实例状态不可信，丢弃并释放名额，
+	// 不能放回 idle 池给下一条线路复用。
+	discard := false
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			discard = true
+			err = fmt.Errorf("站源执行失败（%s），请重试或换一条线路", function)
+		}
+		if discard {
+			<-p.slots
+		} else {
+			p.idle <- instance
+		}
+	}()
 	instance.ctx = ctx
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -310,7 +351,11 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return moduleError(ctx, err)
 	}
-	return json.Unmarshal([]byte(value.String()), result)
+	raw := value.String()
+	if len(raw) > ProviderMaxBodyBytes {
+		return errors.New("站源返回的数据过大")
+	}
+	return json.Unmarshal([]byte(raw), result)
 }
 
 func moduleError(ctx context.Context, err error) error {
@@ -461,6 +506,9 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 				go func(index int) {
 					defer wait.Done()
 					defer func() { <-limit }()
+					// 后台 goroutine 的 panic 会带崩进程：
+					// 单条重定向解析失败就保留原地址。
+					defer func() { _ = recover() }()
 					reqCtx := instance.ctx
 					if dynamicFlags[index] {
 						reqCtx = withPublicNetworkOnly(reqCtx)
@@ -761,9 +809,24 @@ func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []b
 	}
 	noRedirect := request.NoRedirect && p.module.manifest.API >= 2
 	discoverySource := p.isDiscoverySource(request.URL)
+	// timeoutMs/limit 是源可控数值：不钳制时 Duration 乘法
+	// 可溢出成负数，limit 可让宿主把任意大响应读进内存。
+	timeoutMS := request.TimeoutMS
+	if timeoutMS < 0 {
+		timeoutMS = 0
+	} else if timeoutMS > 60000 {
+		timeoutMS = 60000
+	}
+	limit := request.Limit
+	if limit < 0 || limit > ProviderMaxBodyBytes {
+		limit = ProviderMaxBodyBytes
+	}
+	if len(body) > ProviderMaxBodyBytes {
+		return HTTPResponse{}, errors.New("站源请求体过大")
+	}
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: request.Method, URL: request.URL, Header: request.Headers,
-		Body: body, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: request.Limit,
+		Body: body, Timeout: time.Duration(timeoutMS) * time.Millisecond, Limit: limit,
 		FollowRedirects: request.FollowRedirects, NoRedirect: noRedirect, AnyStatus: request.AnyStatus,
 		AcceptJSONStatus: request.AcceptStatus, Ticket: request.Ticket, Direct: request.Direct,
 		PublicNetworkOnly: dynamic, ValidateRedirect: p.redirectValidator(),

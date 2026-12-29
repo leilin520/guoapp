@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../page_animation.dart';
 import '../theme/app_theme.dart';
 import 'page_transition.dart';
 import '../../app_language.dart';
+import '../../cover_loader.dart';
 import '../../dock_preferences.dart';
 import '../settings/settings_page.dart';
 import '../../download_converter.dart';
@@ -189,6 +192,10 @@ class AppShellState extends State<AppShell>
   late final _visitedTabs = <AppTab>{_tab};
   Timer? _exitWindow;
   Timer? _startupTimer;
+
+  /// 强制清除缓存退出进行中：期间返回键一律忽略，
+  /// 防止重复触发清缓存或凑出新的双击窗口。
+  var _exiting = false;
   DownloadOverview? _downloads;
   DownloadConverter? _converter;
   MergeQueue? _merges;
@@ -439,6 +446,43 @@ class AppShellState extends State<AppShell>
       ..showSnackBar(noticeBar(tr('再按一次返回退出应用'), duration: window));
   }
 
+  /// 「强制清除缓存」开启时的退出：先 await 清缓存
+  /// （Go 只清应用缓存目录，不碰源/收藏/历史/下载/设置；
+  /// 失败/超时由 clearCacheForExit 吞掉，绝不卡死退出），
+  /// 再清 Dart 内存封面/图片缓存，最后真正退出。
+  /// SystemNavigator.pop 在个别平台不生效（iOS/桌面）：
+  /// 2 秒后仍挂载则非 iOS 直接 exit(0) 兜底，iOS 复位
+  /// 状态等用户划掉应用，不能把人锁在退出流程里。
+  Future<void> _exitApp() async {
+    if (_exiting) return;
+    _exiting = true;
+    _exitWindow?.cancel();
+    if (mounted) setState(() => _exitWindow = null);
+    final repository = AppScope.of(context).repository;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        noticeBar(
+          tr('正在清理缓存…'),
+          duration: const Duration(seconds: 10),
+        ),
+      );
+    await repository.clearCacheForExit();
+    CoverLoader.clear();
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    await SystemNavigator.pop();
+    Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      if (!Platform.isIOS) {
+        exit(0);
+      } else {
+        setState(() => _exiting = false);
+      }
+    });
+  }
+
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore => ExplorePage(key: _explore, store: widget.store),
     AppTab.discover => DiscoverPage(store: widget.store),
@@ -470,10 +514,18 @@ class AppShellState extends State<AppShell>
           !(ModalRoute.isCurrentOf(context) ?? true)) {
         scheduleMicrotask(_clearExitWindow);
       }
+      // 强制清除缓存开启时 canPop 恒假：第二次返回先
+      // await 清缓存再退出（_exitApp），不能让系统先弹掉。
+      final forceClear = widget.store.forceClearCacheOnExit;
       return PopScope(
-        canPop: _exitWindow != null,
+        canPop: _exitWindow != null && !forceClear && !_exiting,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _armExit();
+          if (didPop || _exiting) return;
+          if (forceClear && _exitWindow != null) {
+            unawaited(_exitApp());
+          } else {
+            _armExit();
+          }
         },
         child: TelevisionHomePage(
           store: widget.store,
@@ -537,10 +589,20 @@ class AppShellState extends State<AppShell>
     if (covered && _exitWindow != null) {
       scheduleMicrotask(_clearExitWindow);
     }
+    // 同电视：强制清除缓存开启时第二次返回先清缓存再退出。
+    // 开关只在电视模式显示，但开启后切到其它界面模式，
+    // 退出仍按设置清缓存（设置本身随备份走）。
+    final forceClear = widget.store.forceClearCacheOnExit;
+    final exitArmed = _exitWindow != null && _tab == home && !covered;
     return PopScope(
-      canPop: _exitWindow != null && _tab == home && !covered,
+      canPop: exitArmed && !forceClear && !_exiting,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _back();
+        if (didPop || _exiting) return;
+        if (forceClear && exitArmed) {
+          unawaited(_exitApp());
+        } else {
+          _back();
+        }
       },
       // 导航形态先按平台定（电视模式除外）：macOS 左侧竖栏、移动端
       // 底部胶囊气泡；其余平台（Windows/Linux）保持原有界面模式逻辑。

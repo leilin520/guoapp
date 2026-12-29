@@ -105,8 +105,8 @@ class ExoPlayerBridge(
             }
             "open" -> withInstance(call, result) { instance ->
                 val url = call.argument<String>("url").orEmpty()
-                if (url.isEmpty()) {
-                    result.error("invalid_url", "缺少播放地址", null)
+                if (!isPlayableUrl(url)) {
+                    result.error("invalid_url", "播放地址无效", null)
                     return@withInstance
                 }
                 val headers = readHeaders(call.argument<Map<*, *>>("headers"))
@@ -118,7 +118,7 @@ class ExoPlayerBridge(
             }
             "setNext" -> withInstance(call, result) { instance ->
                 val url = call.argument<String>("url").orEmpty()
-                if (url.isEmpty()) {
+                if (!isPlayableUrl(url)) {
                     instance.clearNext()
                 } else {
                     val headers = readHeaders(call.argument<Map<*, *>>("headers"))
@@ -215,13 +215,29 @@ class ExoPlayerBridge(
         return activity?.isLowRamDevice ?: false
     }
 
+    // 坏 URL（空/超长/控制字符/非 http(s)/file/content scheme）
+    // 直接报错让上层换线，不交给 ExoPlayer 猜。
+    private fun isPlayableUrl(url: String): Boolean {
+        if (url.isEmpty() || url.length > 64 * 1024) return false
+        if (url.any { it < ' ' || it == '\u007f' }) return false
+        if (url.startsWith("/")) return true
+        val scheme = Uri.parse(url).scheme?.lowercase()
+        return scheme == "http" || scheme == "https" ||
+            scheme == "file" || scheme == "content"
+    }
+
     private fun readHeaders(raw: Map<*, *>?): Map<String, String> {
         if (raw == null || raw.isEmpty()) return emptyMap()
-        val headers = LinkedHashMap<String, String>(raw.size)
+        val headers = LinkedHashMap<String, String>()
+        val namePattern = Regex("^[!#\$%&'*+\\-.^_`|~0-9A-Za-z]{1,128}$")
         for ((key, value) in raw) {
-            if (key != null && value != null) {
-                headers[key.toString()] = value.toString()
-            }
+            if (headers.size >= 32) break
+            if (key == null || value == null) continue
+            val name = key.toString()
+            val text = value.toString()
+            if (!namePattern.matches(name) || text.length > 16 * 1024) continue
+            if (text.any { it < ' ' || it == '\u007f' }) continue
+            headers[name] = text
         }
         return headers
     }
@@ -593,7 +609,6 @@ private class ExoPlayerInstance(
     }
 
     private fun applyHeaders(headers: Map<String, String>) {
-        if (headers.isEmpty()) return
         val filtered = LinkedHashMap<String, String>()
         var userAgent: String? = null
         for ((key, value) in headers) {
@@ -607,9 +622,9 @@ private class ExoPlayerInstance(
         if (userAgent != null) {
             httpFactory.setUserAgent(userAgent)
         }
-        if (filtered.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(filtered)
-        }
+        // 每条线路都重设（含清空），避免上一条的 Referer/Cookie
+        // 残留到下一条线路造成 403 或串话。
+        httpFactory.setDefaultRequestProperties(filtered)
     }
 
     private fun buildMediaItem(url: String, tag: String?): MediaItem {

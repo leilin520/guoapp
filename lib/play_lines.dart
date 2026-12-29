@@ -46,21 +46,33 @@ Future<void> probePlayLines({
   required void Function(PlayLine line, LineProbeResult result) onResult,
   int concurrency = 3,
 }) async {
+  // 线路数与并发都钳制：详情/播放两处同时探活时不叠加
+  // 成多路 playerContent 并行冲击站源与原生运行时。
+  final capped = lines.length > 16 ? lines.sublist(0, 16) : lines;
   var next = 0;
   Future<void> worker() async {
-    while (!cancelled() && next < lines.length) {
-      final line = lines[next++];
+    while (!cancelled() && next < capped.length) {
+      final line = capped[next++];
       LineProbeResult result;
       try {
         result = await repository.probe(drama, episodeFor(line));
       } catch (error) {
         result = LineProbeResult.failed(error.toString());
       }
-      if (!cancelled()) onResult(line, result);
+      if (!cancelled()) {
+        try {
+          onResult(line, result);
+        } catch (_) {
+          // 回调异常不能变成未捕获异步错误带崩探活/界面。
+        }
+      }
     }
   }
 
-  final workers = concurrency.clamp(1, lines.isEmpty ? 1 : lines.length);
+  final workers = concurrency.clamp(
+    1,
+    capped.isEmpty ? 1 : (capped.length < 3 ? capped.length : 3),
+  );
   await Future.wait([for (var i = 0; i < workers; i++) worker()]);
 }
 

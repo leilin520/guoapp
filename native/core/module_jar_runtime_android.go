@@ -76,6 +76,7 @@ static int yingguo_jar_register(JNIEnv *env, jobject handler) {
 // 的 UTF-8 字符串（调用方 free），失败返回 NULL 并把原因写进
 // errbuf。
 static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
+	if (errbuf != NULL && errcap > 0) errbuf[0] = '\0';
 	pthread_mutex_lock(&yingguo_jar_lock);
 	JavaVM *vm = yingguo_jar_vm;
 	int registered = vm != NULL && yingguo_jar_handler != NULL &&
@@ -125,7 +126,13 @@ static char *yingguo_jar_call(const char *request, char *errbuf, int errcap) {
 		} else if (output != NULL) {
 			const char *chars = (*env)->GetStringUTFChars(env, output, NULL);
 			if (chars != NULL) {
-				result = strdup(chars);
+				// 与 Go/Kotlin 两侧 16MB 结果上限对齐（UTF-8
+				// 字节略多于字符数，留 1MB 余量）：超限不拷贝。
+				if (strlen(chars) > (size_t)(17 << 20)) {
+					snprintf(errbuf, errcap, "JAR 爬虫返回过大，已拒绝");
+				} else {
+					result = strdup(chars);
+				}
 				(*env)->ReleaseStringUTFChars(env, output, chars);
 			}
 			(*env)->DeleteLocalRef(env, output);

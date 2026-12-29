@@ -22,11 +22,24 @@ type nativeProbeResult struct {
 
 const nativeProbeLimit = 512 << 10
 
+// nativeProbeSlots 全局限制同时探活的线路数：详情页与播放页
+// 可能同时探活，Dart 侧各自并发 3 条会叠加成 6 路
+// playerContent 并行（JS 多实例/PY 排队/站源限流），
+// 某些线路在这种压力下容易把进程拖到被系统杀掉。
+// 探活是后台优化，宁可排队/超时报不可用，也不抢播放解析。
+var nativeProbeSlots = make(chan struct{}, 3)
+
 // nativeProbe 解析某一集并实际拉一段媒体，测这条播放源是否可用与速度。
 // 不建播放会话、不占播放解析的单飞序列，详情页可并发探多条源。
 func (engine *nativeEngine) nativeProbe(ctx context.Context, input nativeInput) (nativeProbeResult, error) {
 	if _, _, valid := SplitProviderDramaID(input.Drama.ID); !valid {
 		return nativeProbeResult{}, errors.New("剧集信息无效")
+	}
+	select {
+	case nativeProbeSlots <- struct{}{}:
+		defer func() { <-nativeProbeSlots }()
+	case <-ctx.Done():
+		return nativeProbeResult{Error: "线路检测排队超时"}, nil
 	}
 	ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
 	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}

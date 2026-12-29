@@ -262,6 +262,11 @@ func (process *pyProcess) call(ctx context.Context, code []byte, request pyCallR
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		defer func() {
+			if recover() != nil {
+				done <- outcome{nil, errors.New("PY 源执行失败，请重试或换一条线路")}
+			}
+		}()
 		line, err := pyReadLine(process.stdout, pyResponseMaxLine)
 		done <- outcome{line, err}
 	}()

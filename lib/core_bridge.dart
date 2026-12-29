@@ -319,6 +319,23 @@ abstract class AppRepository {
   Future<int> workLease(String id, String command) async => 0;
   Future<int> cacheBytes() async => 0;
   Future<void> clearCache() async => throw AppFailure(tr('当前环境不支持清理缓存'));
+
+  /// 退出应用前的强制清缓存（电视「强制清除缓存」开关）：
+  /// 只清应用缓存目录（封面/目录/榜单/分片/系统缓存），
+  /// 不碰源、收藏、历史、下载与设置（Go clearCache 的
+  /// 目录护栏保证）。失败或超时一律吞掉，绝不卡住退出；
+  /// 超时后底层删除可能仍在后台继续，进程退出即停，
+  /// 残留缓存下次启动照常可用/可再清。
+  Future<void> clearCacheForExit({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    try {
+      await clearCache().timeout(timeout);
+    } catch (_) {
+      // 清缓存失败不阻止退出。
+    }
+  }
+
   Future<List<String>> deleteAllData() async =>
       throw AppFailure(tr('当前环境不支持删除数据'));
   bool get supportsDownloads => false;
@@ -1040,6 +1057,8 @@ class NativeRepository extends AppRepository {
     'updateSystemProxy',
     'resetNetwork',
     'trimMemory',
+    // 清缓存不读用户数据；锁屏/未解锁时退出也要能清。
+    'clearCache',
     'recordVideoDiagnostic',
     'setIncognito',
   };
@@ -1542,6 +1561,9 @@ class NativeRepository extends AppRepository {
       'force': force,
     });
     if (result['bytes'] case final String encoded when encoded.isNotEmpty) {
+      if (encoded.length > 12 * 1024 * 1024) {
+        throw AppFailure(tr('海报暂不可用'));
+      }
       return CoverAsset.memory(
         _rememberMemoryCover(key, base64Decode(encoded)),
       );
@@ -1577,10 +1599,20 @@ class NativeRepository extends AppRepository {
   }
 
   Uint8List _rememberMemoryCover(String key, Uint8List bytes) {
+    // 只限条数不限字节时，200 张大封面能留住数百 MB 甚至
+    // 更多，低内存设备会被系统杀进程。按总字节 LRU 淘汰，
+    // 单张过大的只用不留。
     _memoryCovers.remove(key);
+    if (bytes.length > 8 * 1024 * 1024) return bytes;
     _memoryCovers[key] = bytes;
-    if (_memoryCovers.length > 200) {
-      _memoryCovers.remove(_memoryCovers.keys.first);
+    var total = 0;
+    for (final value in _memoryCovers.values) {
+      total += value.length;
+    }
+    while (_memoryCovers.length > 1 &&
+        (total > 32 * 1024 * 1024 || _memoryCovers.length > 128)) {
+      final oldest = _memoryCovers.keys.first;
+      total -= _memoryCovers.remove(oldest)?.length ?? 0;
     }
     return bytes;
   }

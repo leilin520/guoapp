@@ -572,6 +572,40 @@ class CatalogPage {
   );
 }
 
+/// 播放地址钳制：超长/带控制字符的地址不进播放器，
+/// 返回空串让上层按「未返回播放地址」报错换线。
+String _boundedPlanUrl(Object? raw) {
+  final url = raw is String ? raw.trim() : '';
+  if (url.length > 64 * 1024) return '';
+  for (final unit in url.codeUnits) {
+    if (unit < 0x20 || unit == 0x7f) return '';
+  }
+  return url;
+}
+
+/// headers 过滤：坏名/坏值（CRLF 等控制字符）与超长项丢弃，
+/// 避免原生播放器因非法请求头直接失败或闪退。
+Map<String, String> _sanitizePlanHeaders(Object? raw) {
+  if (raw is! Map) return const {};
+  final out = <String, String>{};
+  final namePattern = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$");
+  for (final entry in raw.entries) {
+    if (out.length >= 32) break;
+    final name = entry.key.toString();
+    final value = entry.value?.toString() ?? '';
+    if (!namePattern.hasMatch(name) || value.length > 16 * 1024) continue;
+    var bad = false;
+    for (final unit in value.codeUnits) {
+      if (unit < 0x20 || unit == 0x7f) {
+        bad = true;
+        break;
+      }
+    }
+    if (!bad) out[name] = value;
+  }
+  return out;
+}
+
 class PlaybackPlan {
   const PlaybackPlan({
     required this.url,
@@ -613,16 +647,20 @@ class PlaybackPlan {
   bool get hasAlternative => session.isNotEmpty && routeIndex + 1 < routeCount;
   String get decryptedOrRawUrl => decryptedUrl.isNotEmpty ? decryptedUrl : url;
   factory PlaybackPlan.fromJson(Map<String, dynamic> json) => PlaybackPlan(
-    url: json['url'] as String? ?? '',
-    decryptedUrl: json['decryptedUrl'] as String? ?? '',
+    url: _boundedPlanUrl(json['url']),
+    decryptedUrl: _boundedPlanUrl(json['decryptedUrl']),
     local: json['local'] == true,
-    headers: (json['headers'] as Map? ?? {}).map(
-      (key, value) => MapEntry(key.toString(), value.toString()),
-    ),
+    headers: _sanitizePlanHeaders(json['headers']),
     decryptionKey: json['decryptionKey'] as String? ?? '',
     quality: intValue(json['quality']),
-    qualities: (json['qualities'] as List? ?? []).map(intValue).toSet().toList()
-      ..sort((a, b) => b.compareTo(a)),
+    qualities:
+        (json['qualities'] as List? ?? [])
+            .take(32)
+            .map(intValue)
+            .where((value) => value > 0 && value <= 100000)
+            .toSet()
+            .toList()
+          ..sort((a, b) => b.compareTo(a)),
     session: json['session'] as String? ?? '',
     danmakuId: json['danmakuId'] as String? ?? '',
     danmakuLocal: json['danmakuLocal'] == true,
@@ -630,11 +668,17 @@ class PlaybackPlan {
     expiresAt: intValue(json['expiresAt']),
     routeIndex: intValue(json['routeIndex']),
     routeCount: intValue(json['routeCount']) > 0
-        ? intValue(json['routeCount'])
+        ? (intValue(json['routeCount']) > 32
+              ? 32
+              : intValue(json['routeCount']))
         : 1,
     routeName: json['routeName'] as String? ?? '',
     routes: (json['routes'] as List? ?? const [])
-        .map((value) => value?.toString() ?? '')
+        .take(32)
+        .map((value) {
+          final name = value?.toString() ?? '';
+          return name.length > 128 ? name.substring(0, 128) : name;
+        })
         .toList(),
   );
 }

@@ -169,6 +169,18 @@ class _DataCardState extends State<DataCard> {
           enabled: !_clearing,
           onTap: _clearCache,
         ),
+        // 强制清除缓存仅电视模式显示（lei）：退出应用时清
+        // 封面/目录等缓存，保留源、收藏、历史、下载与设置。
+        if (AppScope.of(context).television)
+          SwitchTile(
+            title: tr('强制清除缓存'),
+            subtitle: tr('退出应用时清理封面、目录等缓存，保留源、收藏、历史、下载与设置'),
+            value: widget.store.forceClearCacheOnExit,
+            onChanged: (value) => saveSetting(
+              context,
+              () => widget.store.setForceClearCacheOnExit(value),
+            ),
+          ),
         SettingsTile(
           title: tr('删除全部数据'),
           subtitle: admin ? tr('清空所有数据后退出应用') : tr('需要管理员'),

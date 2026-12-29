@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseSpiderJarField(t *testing.T) {
@@ -178,5 +181,163 @@ func TestJarHostHTTPEndpoint(t *testing.T) {
 	}
 	if _, err := jarHTTPCall(`{}`); err == nil || err.Error() != "boom" {
 		t.Fatalf("error prefix err = %v", err)
+	}
+}
+
+
+// jarFakeHost 是可计数的假宿主：homeContent 带一个分类，
+// 其余方法返回空列表；block 非空时 categoryContent 等它关闭。
+type jarFakeHost struct {
+	mu     sync.Mutex
+	counts map[string]int
+	home   string
+	block  chan struct{}
+}
+
+func (fake *jarFakeHost) call(payload string) (string, error) {
+	var request jarCallRequest
+	if err := json.Unmarshal([]byte(payload), &request); err != nil {
+		return "", err
+	}
+	fake.mu.Lock()
+	fake.counts[request.Method]++
+	block := fake.block
+	home := fake.home
+	fake.mu.Unlock()
+	if request.Method == "categoryContent" && block != nil {
+		<-block
+	}
+	switch request.Method {
+	case "homeContent":
+		if home != "" {
+			return home, nil
+		}
+		return `{"class":[{"type_id":"1","type_name":"电影"}],"list":[]}`, nil
+	case "searchContent":
+		return `{"list":[{"vod_id":"` + strings.Repeat("x", jarMaxResultBytes) + `"}]}`, nil
+	default:
+		return `{"list":[]}`, nil
+	}
+}
+
+func (fake *jarFakeHost) count(method string) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return fake.counts[method]
+}
+
+func installJarFake(t *testing.T, fake *jarFakeHost) {
+	t.Helper()
+	originalSupported := jarRuntimeSupported
+	originalFn := jarRuntimeCallFn
+	jarRuntimeSupported = true
+	jarRuntimeCallFn = fake.call
+	jarCacheState.Lock()
+	jarCacheState.entries = map[string]jarCacheEntry{}
+	jarCacheState.flights = map[string]*jarFlight{}
+	jarCacheState.bytes = 0
+	jarCacheState.Unlock()
+	t.Cleanup(func() {
+		jarRuntimeSupported = originalSupported
+		jarRuntimeCallFn = originalFn
+	})
+}
+
+func jarTestCall(t *testing.T, moduleID, method, args string) string {
+	t.Helper()
+	raw, err := jarHostCall(context.Background(), moduleID,
+		`{"jar":"https://example.net/s.jar","className":"Foo","method":"`+
+			method+`","args":`+args+`}`)
+	if err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	return raw
+}
+
+// home 缓存 + 首分类预取：打开源后 categoryContent 已被后台
+// 预取，用户 catalogPage 命中缓存不再执行爬虫；home 重复
+// 调用也命中 Go 层缓存（跨 JS 实例）。
+func TestJarHomeCacheAndPrefetch(t *testing.T) {
+	fake := &jarFakeHost{counts: map[string]int{}}
+	installJarFake(t, fake)
+	jarTestCall(t, "jar-cache", "homeContent", `[false]`)
+	deadline := time.Now().Add(5 * time.Second)
+	for fake.count("categoryContent") == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if fake.count("categoryContent") != 1 {
+		t.Fatalf("prefetch category count = %d, want 1", fake.count("categoryContent"))
+	}
+	// 等预取落缓存后用户调用应命中，不再执行。
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		jarTestCall(t, "jar-cache", "categoryContent", `["1","1",false,{}]`)
+		if fake.count("categoryContent") == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if fake.count("categoryContent") != 1 {
+		t.Fatalf("category executed %d times, want 1 (prefetch+cache)", fake.count("categoryContent"))
+	}
+	jarTestCall(t, "jar-cache", "homeContent", `[false]`)
+	if fake.count("homeContent") != 1 {
+		t.Fatalf("home executed %d times, want 1 (cache)", fake.count("homeContent"))
+	}
+	// 第 2 页不缓存，每次执行。
+	jarTestCall(t, "jar-cache", "categoryContent", `["1","2",false,{}]`)
+	jarTestCall(t, "jar-cache", "categoryContent", `["1","2",false,{}]`)
+	if fake.count("categoryContent") != 3 {
+		t.Fatalf("page2 category count = %d, want 3", fake.count("categoryContent"))
+	}
+}
+
+// 同键并发单飞：4 路 categoryContent 第 1 页只执行一次。
+func TestJarSingleflight(t *testing.T) {
+	fake := &jarFakeHost{counts: map[string]int{}, block: make(chan struct{})}
+	installJarFake(t, fake)
+	var group sync.WaitGroup
+	for range 4 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, _ = jarHostCall(context.Background(), "jar-flight",
+				`{"jar":"https://example.net/s.jar","className":"Foo","method":"categoryContent","args":["1","1",false,{}]}`)
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(fake.block)
+	group.Wait()
+	if fake.count("categoryContent") != 1 {
+		t.Fatalf("singleflight executed %d times, want 1", fake.count("categoryContent"))
+	}
+}
+
+// fresh 刷新绕过 home 缓存并失效该模块分类缓存；
+// 超大结果被拒（防内存尖峰）。
+func TestJarFreshInvalidatesAndOversize(t *testing.T) {
+	fake := &jarFakeHost{counts: map[string]int{}, home: `{"class":[],"list":[]}`}
+	installJarFake(t, fake)
+	jarTestCall(t, "jar-fresh", "homeContent", `[false]`)
+	jarTestCall(t, "jar-fresh", "categoryContent", `["1","1",false,{}]`)
+	jarTestCall(t, "jar-fresh", "categoryContent", `["1","1",false,{}]`)
+	if fake.count("categoryContent") != 1 {
+		t.Fatalf("category count = %d, want 1 (cache)", fake.count("categoryContent"))
+	}
+	if _, err := jarHostCall(context.Background(), "jar-fresh",
+		`{"jar":"https://example.net/s.jar","className":"Foo","method":"homeContent","args":[false],"fresh":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if fake.count("homeContent") != 2 {
+		t.Fatalf("fresh home count = %d, want 2", fake.count("homeContent"))
+	}
+	jarTestCall(t, "jar-fresh", "categoryContent", `["1","1",false,{}]`)
+	if fake.count("categoryContent") != 2 {
+		t.Fatalf("category after fresh = %d, want 2 (invalidated)", fake.count("categoryContent"))
+	}
+	if _, err := jarHostCall(context.Background(), "jar-fresh",
+		`{"jar":"https://example.net/s.jar","className":"Foo","method":"searchContent","args":["x",false,"1"]}`); err == nil ||
+		!strings.Contains(err.Error(), "过大") {
+		t.Fatalf("oversize err = %v", err)
 	}
 }

@@ -30,8 +30,41 @@ Matcher _failure(Object message) => throwsA(
   isA<AppFailure>().having((failure) => failure.message, 'message', message),
 );
 
+class _ExitCacheRepository extends AppRepository {
+  _ExitCacheRepository(this._clear);
+  final Future<void> Function() _clear;
+  var clears = 0;
+
+  @override
+  Future<void> clearCache() {
+    clears++;
+    return _clear();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('clear cache for exit swallows failures and timeouts', () async {
+    final failing = _ExitCacheRepository(
+      () async => throw AppFailure('清理失败'),
+    );
+    await failing.clearCacheForExit();
+    expect(failing.clears, 1);
+
+    // 永不完成的清理不能卡住退出：超时后直接返回。
+    final hanging = _ExitCacheRepository(
+      () => Future<void>.delayed(const Duration(days: 1)),
+    );
+    await hanging
+        .clearCacheForExit(timeout: const Duration(milliseconds: 20))
+        .timeout(const Duration(seconds: 5));
+    expect(hanging.clears, 1);
+
+    final ok = _ExitCacheRepository(() async {});
+    await ok.clearCacheForExit();
+    expect(ok.clears, 1);
+  });
 
   test('native rate limits retain the retry instant and error details', () {
     final failure = AppFailure.fromNative({

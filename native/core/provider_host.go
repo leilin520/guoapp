@@ -189,6 +189,14 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	limit, timeout := input.Limit, input.Timeout
 	if limit <= 0 {
 		limit = 4 << 20
+	} else if limit > ProviderMaxBodyBytes {
+		limit = ProviderMaxBodyBytes
+	}
+	if timeout > 60*time.Second {
+		timeout = 60 * time.Second
+	}
+	if len(input.Body) > ProviderMaxBodyBytes {
+		return HTTPResponse{}, errors.New("站源请求体过大")
 	}
 	if background, _ := ctx.Value(BackgroundCatalogKey{}).(bool); background && (timeout <= 0 || timeout > 8*time.Second) {
 		timeout = 8 * time.Second
@@ -209,7 +217,15 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	if err != nil {
 		return HTTPResponse{}, fmt.Errorf("无法创建%s请求", input.Label)
 	}
+	headerCount := 0
 	for name, value := range input.Header {
+		// 源给的坏 header 名/值（CRLF、控制字符、超长）直接
+		// 丢弃，避免请求构造在传输层以不可控方式失败。
+		if headerCount >= 64 || !validHeaderName(name) ||
+			!validHeaderValue(value, 16<<10) {
+			continue
+		}
+		headerCount++
 		request.Header.Set(name, value)
 	}
 	if input.Ticket == 0 && d.limiter != nil {

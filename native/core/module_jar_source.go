@@ -64,6 +64,9 @@ type jarCallRequest struct {
 	// ModuleID 由 Go 宿主填入（JS 不传），Kotlin 侧按它缓存
 	// Spider 实例，保留 init 状态。
 	ModuleID string `json:"moduleId,omitempty"`
+	// Fresh 由 JS 在用户强制刷新时传 true：跳过 Go 结果缓存
+	// 读取（仍回写缓存，并失效该模块的分类缓存）。
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 var jarCallMethods = map[string]bool{
@@ -76,9 +79,16 @@ var jarCallMethods = map[string]bool{
 }
 
 // jarCallTimeout 与 PY 运行时一致：爬虫网络请求再慢也该在
-// 一分钟内返回，超时先报错（Kotlin 侧实例锁可能仍被占，
-// 后续调用排队，重启应用可恢复）。
+// 一分钟内返回，超时先报错。Kotlin 侧 invoke 超时（52 秒，
+// 见 JarSpiderBridge.INVOKE_TIMEOUT_MS）先于此处触发并隔离
+// 毒化实例，下一次调用重建实例，不再被挂死的爬虫拖住。
 const jarCallTimeout = 55 * time.Second
+
+// jarMaxResultBytes 是单次 JAR 结果上限：home/category/detail
+// 的 JSON 正常远小于此；超限多半是爬虫异常输出，拒绝可避免
+// JNI/HTTP 拷贝 + json.Valid + JS 解析的内存尖峰闪退。
+// Kotlin 侧同有 16M 字符上限（MAX_RESULT_CHARS）。
+const jarMaxResultBytes = 16 << 20
 
 // parseSpiderJarField 解析 TVBox 配置的 spider 字段与站点 jar
 // 字段：形态为「地址」或「地址;md5;校验值」。地址相对配置
@@ -221,6 +231,24 @@ var jarInFlight = make(chan struct{}, 8)
 // 许久，回落会把同一爬虫方法再跑一遍（见 runtime_android）。
 var errJarHostConnect = errors.New("JAR 宿主本地通道连接失败")
 
+// jarHTTPClient 是回环通道的共享客户端：Transport 复用
+// keep-alive 连接（Kotlin serve 侧同连接连读多请求），
+// 不再每次调用新建 Transport + TCP 连接。回环不走代理；
+// 端点端口变化时旧连接按 IdleConnTimeout 自行回收。
+var jarHTTPClient = &http.Client{
+	Timeout: jarCallTimeout + 10*time.Second,
+	Transport: &http.Transport{
+		Proxy:               nil,
+		DisableCompression:  true,
+		ForceAttemptHTTP2:   false,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     30 * time.Second,
+		DialContext: (&net.Dialer{
+			Timeout: 2 * time.Second,
+		}).DialContext,
+	},
+}
+
 // jarHTTPCall 经本地 HTTP 通道调用 Kotlin 宿主；响应体与
 // JNI 通道一致（成功 JSON 字符串，失败 jarErrorPrefix 前缀）。
 func jarHTTPCall(payload string) (string, error) {
@@ -237,12 +265,7 @@ func jarHTTPCall(payload string) (string, error) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Jar-Token", token)
-	// 回环请求不走环境/系统代理。
-	client := &http.Client{
-		Timeout:   jarCallTimeout + 10*time.Second,
-		Transport: &http.Transport{Proxy: nil},
-	}
-	response, err := client.Do(request)
+	response, err := jarHTTPClient.Do(request)
 	if err != nil {
 		var opErr *net.OpError
 		if errors.As(err, &opErr) && opErr.Op == "dial" {
@@ -252,9 +275,14 @@ func jarHTTPCall(payload string) (string, error) {
 		return "", err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
+	// 多读 1 字节判超限：静默截断只会变成「不是 JSON」，
+	// 且超限响应不回落 JNI 重跑（宿主已执行）。
+	body, err := io.ReadAll(io.LimitReader(response.Body, jarMaxResultBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > jarMaxResultBytes {
+		return "", fmt.Errorf("JAR 爬虫返回过大（超过 %d MB），已拒绝", jarMaxResultBytes>>20)
 	}
 	if response.StatusCode != http.StatusOK {
 		// Kotlin 侧只在执行前返回非 200（403），回落安全。
@@ -289,6 +317,250 @@ func jarHostCall(ctx context.Context, moduleID, requestJSON string) (string, err
 		request.Args = []json.RawMessage{}
 	}
 	request.ModuleID = moduleID
+	return jarCallCached(ctx, request)
+}
+
+// jarRuntimeCallFn 是可替换的宿主调用入口（测试注入假宿主）；
+// 生产即平台实现 jarRuntimeCall（安卓 HTTP/JNI、其他平台报错）。
+var jarRuntimeCallFn = jarRuntimeCall
+
+// JAR 结果短缓存 + 单飞 + 首分类预取：打开 JAR 源的串行链是
+// categories() 的 homeContent 与紧接着 catalogPage 的
+// categoryContent（同实例在 Kotlin 侧串行、各自一次网络往返），
+// TVBox 因 home 直出列表显得秒出。这里：
+//   - homeContent/homeVideoContent 缓存 3 分钟、categoryContent
+//     第 1 页缓存 90 秒（跨 JS 实例，JS 层 homeCache 只在单个
+//     goja 实例内有效）；重进源/切回分类直接命中；
+//   - 同键并发调用单飞合并，只执行一次爬虫；
+//   - homeContent 返回后后台预取第一个分类第 1 页（用户打开
+//     源默认就落在首分类），catalogPage 到达时多半已在缓存或
+//     正在单飞中，省掉 Dart 渲染间隔那段串行等待。
+// 强制刷新（JS 传 fresh）跳过读缓存并失效该模块分类缓存。
+// detail/search/playerContent 不缓存不合并（时效/签名敏感）。
+const (
+	jarHomeCacheTTL     = 3 * time.Minute
+	jarCategoryCacheTTL = 90 * time.Second
+	jarCacheMaxEntries  = 64
+	jarCacheMaxBytes    = 32 << 20
+	jarCacheMaxItem     = 2 << 20
+)
+
+type jarCacheEntry struct {
+	moduleID string
+	raw      string
+	expires  time.Time
+}
+
+type jarFlight struct {
+	done chan struct{}
+	raw  string
+	err  error
+}
+
+var jarCacheState struct {
+	sync.Mutex
+	entries map[string]jarCacheEntry
+	flights map[string]*jarFlight
+	bytes   int
+}
+
+// jarPrefetchSlots 限制后台预取并发，预取永远让位于用户调用
+// （槽满直接放弃，不排队）。
+var jarPrefetchSlots = make(chan struct{}, 2)
+
+// jarCacheTTL 返回该请求可缓存时长；0 表示不缓存。
+func jarCacheTTL(request jarCallRequest) time.Duration {
+	switch request.Method {
+	case "homeContent", "homeVideoContent":
+		return jarHomeCacheTTL
+	case "categoryContent":
+		// 只缓存第 1 页（args[1] 是页码字符串）。
+		if len(request.Args) >= 2 {
+			var page string
+			if json.Unmarshal(request.Args[1], &page) == nil && page == "1" {
+				return jarCategoryCacheTTL
+			}
+		}
+	}
+	return 0
+}
+
+func jarCacheKey(request jarCallRequest) string {
+	// Fresh 不入键：刷新与普通调用共享同一缓存槽。
+	request.Fresh = false
+	// Args 归一化后再入键：预取构造的 args 与 JS
+	// JSON.stringify 的转义形态可能不同（如 & 的 \u0026），
+	// 不归一化预取就命中不了用户调用的缓存槽。
+	for index, arg := range request.Args {
+		var value any
+		if json.Unmarshal(arg, &value) == nil {
+			if normalized, err := json.Marshal(value); err == nil {
+				request.Args[index] = normalized
+			}
+		}
+	}
+	payload, _ := json.Marshal(request)
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func jarCallCached(ctx context.Context, request jarCallRequest) (string, error) {
+	ttl := jarCacheTTL(request)
+	if ttl == 0 {
+		return jarExecute(ctx, request)
+	}
+	key := jarCacheKey(request)
+	now := time.Now()
+	jarCacheState.Lock()
+	if jarCacheState.entries == nil {
+		jarCacheState.entries = map[string]jarCacheEntry{}
+		jarCacheState.flights = map[string]*jarFlight{}
+	}
+	if !request.Fresh {
+		if entry, ok := jarCacheState.entries[key]; ok && now.Before(entry.expires) {
+			raw := entry.raw
+			jarCacheState.Unlock()
+			jarMaybePrefetch(request, raw)
+			return raw, nil
+		}
+	}
+	if flight, ok := jarCacheState.flights[key]; ok && !request.Fresh {
+		// 单飞跟随：等领队结果，不重复执行爬虫。领队 ctx
+		// 取消时跟随者拿到同一错误（并发同键 + 领队取消的
+		// 极小概率，可接受；预取领队用后台 ctx 不受影响）。
+		jarCacheState.Unlock()
+		select {
+		case <-flight.done:
+			if flight.err == nil {
+				jarMaybePrefetch(request, flight.raw)
+			}
+			return flight.raw, flight.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	flight := &jarFlight{done: make(chan struct{})}
+	jarCacheState.flights[key] = flight
+	jarCacheState.Unlock()
+
+	raw, err := jarExecute(ctx, request)
+
+	jarCacheState.Lock()
+	if jarCacheState.flights[key] == flight {
+		delete(jarCacheState.flights, key)
+	}
+	if err == nil {
+		if request.Fresh && request.Method == "homeContent" {
+			jarInvalidateModuleLocked(request.ModuleID, key)
+		}
+		jarStoreCacheLocked(key, request.ModuleID, raw, ttl)
+	}
+	flight.raw, flight.err = raw, err
+	close(flight.done)
+	jarCacheState.Unlock()
+	if err == nil {
+		jarMaybePrefetch(request, raw)
+	}
+	return raw, err
+}
+
+// jarStoreCacheLocked 写入缓存并守住条数/总字节上限
+// （超大单条不缓存；满时先清过期，再按最早过期淘汰）。
+func jarStoreCacheLocked(key, moduleID, raw string, ttl time.Duration) {
+	if len(raw) > jarCacheMaxItem {
+		return
+	}
+	if old, ok := jarCacheState.entries[key]; ok {
+		jarCacheState.bytes -= len(old.raw)
+		delete(jarCacheState.entries, key)
+	}
+	for len(jarCacheState.entries) >= jarCacheMaxEntries ||
+		jarCacheState.bytes+len(raw) > jarCacheMaxBytes {
+		victimKey := ""
+		var victim jarCacheEntry
+		for candidateKey, candidate := range jarCacheState.entries {
+			if victimKey == "" || candidate.expires.Before(victim.expires) {
+				victimKey, victim = candidateKey, candidate
+			}
+		}
+		if victimKey == "" {
+			break
+		}
+		jarCacheState.bytes -= len(victim.raw)
+		delete(jarCacheState.entries, victimKey)
+	}
+	jarCacheState.entries[key] = jarCacheEntry{
+		moduleID: moduleID,
+		raw:      raw,
+		expires:  time.Now().Add(ttl),
+	}
+	jarCacheState.bytes += len(raw)
+}
+
+// jarInvalidateModuleLocked 失效某模块除 keepKey 外的缓存
+// （强制刷新 home 后分类列表随之重取）。
+func jarInvalidateModuleLocked(moduleID, keepKey string) {
+	for key, entry := range jarCacheState.entries {
+		if entry.moduleID == moduleID && key != keepKey {
+			jarCacheState.bytes -= len(entry.raw)
+			delete(jarCacheState.entries, key)
+		}
+	}
+}
+
+// jarMaybePrefetch 在 homeContent 成功后后台预取首分类第 1 页。
+// 已缓存/单飞中时 jarCallCached 直接命中或合并，近乎零成本；
+// 预取失败静默（用户真打开时照常执行并报错）。
+func jarMaybePrefetch(request jarCallRequest, homeRaw string) {
+	if request.Method != "homeContent" {
+		return
+	}
+	var home struct {
+		Class []struct {
+			TypeID json.RawMessage `json:"type_id"`
+		} `json:"class"`
+	}
+	if json.Unmarshal([]byte(homeRaw), &home) != nil || len(home.Class) == 0 {
+		return
+	}
+	// type_id 可能是字符串或数字，统一成 JS catalogPage 传的
+	// 字符串形态，与用户调用的缓存键一致。
+	var tid string
+	if json.Unmarshal(home.Class[0].TypeID, &tid) != nil {
+		var number json.Number
+		decoder := json.NewDecoder(strings.NewReader(string(home.Class[0].TypeID)))
+		decoder.UseNumber()
+		if decoder.Decode(&number) != nil {
+			return
+		}
+		tid = number.String()
+	}
+	if tid == "" {
+		return
+	}
+	select {
+	case jarPrefetchSlots <- struct{}{}:
+	default:
+		return
+	}
+	prefetch := request
+	prefetch.Method = "categoryContent"
+	prefetch.Fresh = false
+	tidJSON, _ := json.Marshal(tid)
+	prefetch.Args = []json.RawMessage{tidJSON, json.RawMessage(`"1"`),
+		json.RawMessage(`false`), json.RawMessage(`{}`)}
+	go func() {
+		defer func() { <-jarPrefetchSlots }()
+		ctx, cancel := context.WithTimeout(context.Background(),
+			jarCallTimeout+10*time.Second)
+		defer cancel()
+		_, _ = jarCallCached(ctx, prefetch)
+	}()
+}
+
+// jarExecute 真正执行一次宿主调用（in-flight 门 + 超时 +
+// 结果校验），缓存/单飞层在其外。
+func jarExecute(ctx context.Context, request jarCallRequest) (string, error) {
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return "", err
@@ -309,7 +581,7 @@ func jarHostCall(ctx context.Context, moduleID, requestJSON string) (string, err
 	done := make(chan outcome, 1)
 	go func() {
 		defer func() { <-jarInFlight }()
-		raw, callErr := jarRuntimeCall(string(payload))
+		raw, callErr := jarRuntimeCallFn(string(payload))
 		done <- outcome{raw, callErr}
 	}()
 	timer := time.NewTimer(jarCallTimeout)
@@ -318,6 +590,10 @@ func jarHostCall(ctx context.Context, moduleID, requestJSON string) (string, err
 	case result := <-done:
 		if result.err != nil {
 			return "", result.err
+		}
+		if len(result.raw) > jarMaxResultBytes {
+			return "", fmt.Errorf("JAR 爬虫 %s 返回过大（超过 %d MB），已拒绝",
+				request.Method, jarMaxResultBytes>>20)
 		}
 		raw := strings.TrimSpace(result.raw)
 		if raw == "" {
@@ -366,8 +642,9 @@ const JAR_EXTEND = __JAR_EXTEND__;
 const JAR_UNAVAILABLE = __JAR_UNAVAILABLE__;
 
 let homeCache = null;
+let homeCacheAt = 0;
 
-function jarCall(method, args) {
+function jarCall(method, args, fresh) {
   if (typeof host.jarCall !== "function") {
     throw new Error(JAR_UNAVAILABLE);
   }
@@ -376,6 +653,7 @@ function jarCall(method, args) {
     raw = host.jarCall(JSON.stringify({
       jar: JAR_URL, md5: JAR_MD5, className: JAR_CLASS,
       extend: JAR_EXTEND, method: method, args: args,
+      fresh: !!fresh,
     }));
   } catch (e) {
     throw new Error(e && e.message ? e.message : String(e));
@@ -419,9 +697,14 @@ function pageOf(result, page) {
   return { items: items, hasMore: hasMore };
 }
 
-function homeResult() {
-  if (homeCache) return homeCache;
-  homeCache = jarCall("homeContent", [false]);
+function homeResult(force) {
+  // 与 Go 层 home 缓存同为 3 分钟；force（用户刷新）绕过
+  // 两层缓存重取。Go 层另有跨实例缓存与首分类预取。
+  if (!force && homeCache && Date.now() - homeCacheAt < 180000) {
+    return homeCache;
+  }
+  homeCache = jarCall("homeContent", [false], !!force);
+  homeCacheAt = Date.now();
   return homeCache;
 }
 
@@ -442,8 +725,8 @@ module.exports = {
     return true;
   },
 
-  categories() {
-    const home = homeResult();
+  categories(force) {
+    const home = homeResult(!!force);
     const classes = Array.isArray(home.class) ? home.class : [];
     const categories = classes
       .filter((item) => item && text(item.type_name) !== "")

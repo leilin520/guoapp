@@ -21,7 +21,9 @@ import (
 	"time"
 )
 
-const nativeCoverMaxBytes = 20 << 20
+// 单张封面上限：8 路并发下载时 20MB/张会叠到 160MB+
+// 解码副本，低内存设备容易被系统杀；海报远用不到 8MB。
+const nativeCoverMaxBytes = 8 << 20
 const nativeCoverCacheBytes = 256 << 20
 const nativeCoverCacheEntries = 2000
 const nativeCoverMemoryBytes = 32 << 20
@@ -90,6 +92,7 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 }
 
 func (cache *nativeCoverCache) scan() {
+	defer func() { _ = recover() }()
 	cache.scanMu.Lock()
 	defer cache.scanMu.Unlock()
 	cache.mu.RLock()
@@ -691,6 +694,20 @@ func (cache *nativeCoverCache) writeCoverFile(filePath string, data []byte) erro
 }
 
 func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, referer, fallback string, call *nativeCoverCall) {
+	// 后台 goroutine：panic 不能带崩进程，也要把等待者放行。
+	defer func() {
+		if recover() != nil {
+			if !cache.mu.TryLock() {
+				return
+			}
+			if _, pending := cache.pending[key]; pending {
+				call.err = errors.New("海报加载失败")
+				delete(cache.pending, key)
+				close(call.done)
+			}
+			cache.mu.Unlock()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 25*time.Second)
 	defer cancel()
 	var data []byte
@@ -1208,6 +1225,19 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 }
 
 func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDrama, referer string, call *nativeMemoryCoverCall) {
+	defer func() {
+		if recover() != nil {
+			if !cache.mu.TryLock() {
+				return
+			}
+			if _, pending := cache.memoryPending[key]; pending {
+				call.err = errors.New("海报加载失败")
+				delete(cache.memoryPending, key)
+				close(call.done)
+			}
+			cache.mu.Unlock()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 25*time.Second)
 	defer cancel()
 	var data []byte

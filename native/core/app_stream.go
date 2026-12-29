@@ -325,8 +325,14 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 	if stream.downloader.filterHLSAdsEnabled() {
 		body = FilterHLSAds(body, base)
 	}
+	if len(body) > 4<<20 {
+		return "", errors.New("播放列表过大")
+	}
 	parsedBase, baseErr := url.Parse(base)
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	if len(lines) > 60000 {
+		return "", errors.New("播放列表过大")
+	}
 	output := make([]string, 0, len(lines))
 	type stagedAsset struct {
 		id    string
@@ -417,6 +423,26 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 				session.assets[item.id] = item.asset
 			}
 		}
+		// 直播滑动窗口/超长点播会让 assets 只增不减：超限时
+		// 淘汰不在当前列表里的分片资产（入口与子列表保留），
+		// 被淘汰的旧分片再请求只是 404 触发播放器重试/换线，
+		// 好过内存无限增长被系统杀进程。
+		if len(session.assets) > 24000 {
+			keep := make(map[string]bool, len(staged))
+			for _, item := range staged {
+				keep[item.id] = true
+			}
+			for id, asset := range session.assets {
+				if len(session.assets) <= 24000 {
+					break
+				}
+				if keep[id] || asset.kind == "entry_playlist" ||
+					asset.kind == "child_playlist" || asset.kind == "media" {
+					continue
+				}
+				delete(session.assets, id)
+			}
+		}
 		session.mu.Unlock()
 		// 记录分片顺序并预取，让播放器前方始终有数片缓冲。
 		segmentIDs := make([]string, 0, len(staged))
@@ -431,6 +457,13 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 }
 
 func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, request *http.Request) {
+	// net/http 本身会 recover handler panic，但只关连接；
+	// 这里显式兜住并尽量回 502，让播放器走换线而不是卡死。
+	defer func() {
+		if recover() != nil {
+			http.Error(writer, "媒体代理处理失败", http.StatusBadGateway)
+		}
+	}()
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		writer.WriteHeader(http.StatusMethodNotAllowed)
 		return

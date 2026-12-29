@@ -3,7 +3,6 @@ package com.guoapp
 import android.content.Context
 import android.util.Log
 import dalvik.system.DexClassLoader
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -11,19 +10,26 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLDecoder
 import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,6 +45,9 @@ import org.json.JSONObject
 object JarSpiderBridge {
     private const val TAG = "JarSpiderBridge"
 
+    // Proxy 单响应上限（流式写出后仅防无限流，512MB）。
+    private const val MAX_PROXY_BYTES = 512L * 1024 * 1024
+
     @JvmStatic
     private external fun nativeRegister(handler: Handler): Int
 
@@ -52,7 +61,9 @@ object JarSpiderBridge {
     private var serverToken: String = ""
 
     // serve 有界线程池：慢爬虫占满时新连接直接拒绝关闭，
-    // 不再每连接无限新建线程（fd/内存被打爆）。
+    // 不再每连接无限新建线程（fd/内存被打爆）。keep-alive
+    // 空闲连接最多占 MaxIdleConnsPerHost(4) 个线程、10 秒
+    // 超时回收（见 serveRequest），其余线程照常接新连接。
     private val servePool = ThreadPoolExecutor(
         4,
         8,
@@ -61,6 +72,35 @@ object JarSpiderBridge {
         ArrayBlockingQueue(32),
         { runnable ->
             Thread(runnable, "jar-spider-serve").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    // Proxy 转发独立池：媒体流是长连接，与 jarCall 共用一池
+    // 时播放占满线程会饿死打开其他 JAR 源的调用。
+    private val proxyPool = ThreadPoolExecutor(
+        2,
+        8,
+        60,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(16),
+        { runnable ->
+            Thread(runnable, "jar-spider-proxy").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    // 爬虫执行池：jarCall 在此带超时执行（见 Handler.jarCall），
+    // 挂死的爬虫只占自己的线程并被隔离，不堵 serve/JNI 线程。
+    // 上限与 Go 侧 jarInFlight(8) 对齐留余量；队列满直接报忙。
+    internal val invokePool = ThreadPoolExecutor(
+        4,
+        12,
+        60,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(24),
+        { runnable ->
+            Thread(runnable, "jar-spider-invoke").apply { isDaemon = true }
         },
         ThreadPoolExecutor.AbortPolicy(),
     )
@@ -168,59 +208,81 @@ object JarSpiderBridge {
 
     private fun serveRequest(client: Socket, current: Handler) {
         client.use { socket ->
-            socket.soTimeout = 120_000
+            // 读超时只管请求头/体到达（Go 侧立即发送）与
+            // keep-alive 空闲回收；爬虫执行期间不读 socket，
+            // 不受此超时影响。
+            socket.soTimeout = 10_000
             val input = BufferedInputStream(socket.getInputStream())
-            val header = StringBuilder()
-            var matched = 0
-            while (matched < 4) {
-                val byte = input.read()
-                if (byte < 0) return
-                header.append(byte.toChar())
-                matched = when {
-                    matched == 0 && byte == '\r'.code -> 1
-                    matched == 1 && byte == '\n'.code -> 2
-                    matched == 2 && byte == '\r'.code -> 3
-                    matched == 3 && byte == '\n'.code -> 4
-                    byte == '\r'.code -> 1
-                    else -> 0
+            // keep-alive 连读多请求：Go 侧共享 Transport 复用
+            // 连接，省每次调用的 TCP 建连。对方要求 close、
+            // 空闲超时或协议异常即关连接。
+            while (true) {
+                val header = StringBuilder()
+                var matched = 0
+                try {
+                    while (matched < 4) {
+                        val byte = input.read()
+                        if (byte < 0) return
+                        header.append(byte.toChar())
+                        matched = when {
+                            matched == 0 && byte == '\r'.code -> 1
+                            matched == 1 && byte == '\n'.code -> 2
+                            matched == 2 && byte == '\r'.code -> 3
+                            matched == 3 && byte == '\n'.code -> 4
+                            byte == '\r'.code -> 1
+                            else -> 0
+                        }
+                        if (header.length > 16_384) return
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // keep-alive 空闲到期，静默回收线程。
+                    return
                 }
-                if (header.length > 16_384) return
-            }
-            var contentLength = 0
-            var token = ""
-            for (line in header.toString().split("\r\n")) {
-                val colon = line.indexOf(':')
-                if (colon <= 0) continue
-                val name = line.substring(0, colon).trim().lowercase()
-                val value = line.substring(colon + 1).trim()
-                if (name == "content-length") {
-                    contentLength = value.toIntOrNull() ?: 0
-                } else if (name == "x-jar-token") {
-                    token = value
+                var contentLength = 0
+                var token = ""
+                var closeAfter = false
+                for (line in header.toString().split("\r\n")) {
+                    val colon = line.indexOf(':')
+                    if (colon <= 0) continue
+                    val name = line.substring(0, colon).trim().lowercase()
+                    val value = line.substring(colon + 1).trim()
+                    when (name) {
+                        "content-length" ->
+                            contentLength = value.toIntOrNull() ?: 0
+                        "x-jar-token" -> token = value
+                        "connection" ->
+                            closeAfter = value.lowercase().contains("close")
+                    }
                 }
+                if (token != serverToken || contentLength !in 1..1_048_576) {
+                    respond(socket, 403, "forbidden", keepAlive = false)
+                    return
+                }
+                val body = ByteArray(contentLength)
+                var read = 0
+                while (read < contentLength) {
+                    val count = input.read(body, read, contentLength - read)
+                    if (count < 0) return
+                    read += count
+                }
+                val result = current.jarCall(String(body, Charsets.UTF_8))
+                respond(socket, 200, result, keepAlive = !closeAfter)
+                if (closeAfter) return
             }
-            if (token != serverToken || contentLength !in 1..1_048_576) {
-                respond(socket, 403, "forbidden")
-                return
-            }
-            val body = ByteArray(contentLength)
-            var read = 0
-            while (read < contentLength) {
-                val count = input.read(body, read, contentLength - read)
-                if (count < 0) return
-                read += count
-            }
-            val result = current.jarCall(String(body, Charsets.UTF_8))
-            respond(socket, 200, result)
         }
     }
 
-    private fun respond(socket: Socket, code: Int, body: String) {
+    private fun respond(
+        socket: Socket,
+        code: Int,
+        body: String,
+        keepAlive: Boolean = false,
+    ) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 $code OK\r\n" +
             "Content-Type: text/plain; charset=utf-8\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
-            "Connection: close\r\n\r\n"
+            "Connection: ${if (keepAlive) "keep-alive" else "close"}\r\n\r\n"
         socket.getOutputStream().apply {
             write(head.toByteArray(Charsets.US_ASCII))
             write(bytes)
@@ -255,7 +317,7 @@ object JarSpiderBridge {
                     try {
                         val client = socket.accept()
                         try {
-                            servePool.execute { serveProxy(client) }
+                            proxyPool.execute { serveProxy(client) }
                         } catch (error: RejectedExecutionException) {
                             Log.w(TAG, "jar proxy busy, reject", error)
                             try {
@@ -386,6 +448,10 @@ object JarSpiderBridge {
      * Proxy.proxy 返回 Object[]：[状态码, MIME, 体
      * (InputStream/String/ByteArray), 头 Map(可选)]，
      * 与 TVBox/FongMi 约定一致；非数组按纯文本体处理。
+     * InputStream 流式 chunked 写出，不再整段读进内存
+     * （旧实现 64MB 全内存：大分片既吃内存又在超限时
+     * 整段失败）；已知长度的 ByteArray/String 用
+     * Content-Length。总字节仍设上限防无限流占连接。
      */
     private fun writeProxyResult(socket: Socket, result: Any?) {
         var code = 200
@@ -398,12 +464,15 @@ object JarSpiderBridge {
             body = result.getOrNull(2)
             headers = result.getOrNull(3) as? Map<*, *>
         }
-        val bytes = when (body) {
+        val knownBytes = when (body) {
             null -> ByteArray(0)
             is ByteArray -> body
-            is InputStream -> body.use { readCapped(it) }
             is String -> body.toByteArray(Charsets.UTF_8)
+            is InputStream -> null
             else -> body.toString().toByteArray(Charsets.UTF_8)
+        }
+        if (knownBytes != null && knownBytes.size > MAX_PROXY_BYTES) {
+            throw IllegalStateException("jar proxy response too large")
         }
         val head = StringBuilder()
         head.append("HTTP/1.1 $code OK\r\n")
@@ -423,29 +492,44 @@ object JarSpiderBridge {
             // 头值防注入：去掉 CR/LF。
             head.append("$name: ${text.replace("\r", "").replace("\n", "")}\r\n")
         }
-        head.append("Content-Length: ${bytes.size}\r\n")
+        val output = BufferedOutputStream(socket.getOutputStream())
+        if (knownBytes != null) {
+            head.append("Content-Length: ${knownBytes.size}\r\n")
+            head.append("Connection: close\r\n\r\n")
+            output.write(head.toString().toByteArray(Charsets.US_ASCII))
+            output.write(knownBytes)
+            output.flush()
+            return
+        }
+        head.append("Transfer-Encoding: chunked\r\n")
         head.append("Connection: close\r\n\r\n")
-        socket.getOutputStream().apply {
-            write(head.toString().toByteArray(Charsets.US_ASCII))
-            write(bytes)
-            flush()
-        }
-    }
-
-    private fun readCapped(input: InputStream): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > 64L * 1024 * 1024) {
-                throw IllegalStateException("jar proxy response too large (64MB)")
+        output.write(head.toString().toByteArray(Charsets.US_ASCII))
+        val stream = body as InputStream
+        stream.use { input ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                total += read
+                if (total > MAX_PROXY_BYTES) {
+                    // 已写出部分无法改状态码：断连接让播放器
+                    // 明确失败，不静默截断冒充完整分片。
+                    throw IllegalStateException(
+                        "jar proxy response too large (${MAX_PROXY_BYTES / 1024 / 1024}MB)",
+                    )
+                }
+                output.write(
+                    "${read.toString(16)}\r\n".toByteArray(Charsets.US_ASCII),
+                )
+                output.write(buffer, 0, read)
+                output.write("\r\n".toByteArray(Charsets.US_ASCII))
+                output.flush()
             }
-            output.write(buffer, 0, read)
         }
-        return output.toByteArray()
+        output.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
     }
 
     internal fun rootCause(error: Throwable): Throwable {
@@ -470,48 +554,156 @@ object JarSpiderBridge {
     }
 
     class Handler(private val context: Context) {
-        private val loaders = ConcurrentHashMap<String, ClassLoader>()
-        private val instances = ConcurrentHashMap<String, Any>()
-        private val downloadLock = Any()
+        // 实例与其公平锁：TVBox 爬虫普遍非线程安全，同实例
+        // 方法仍串行（与 TVBox 一致），但用公平锁避免排队
+        // 调用被后来者插队饿死；不同源/实例互不阻塞。
+        private class Holder(val spider: Any) {
+            val lock = ReentrantLock(true)
+        }
 
-        /** Go 线程调用，必须同步返回。 */
+        private val loaders = ConcurrentHashMap<String, ClassLoader>()
+        private val instances = ConcurrentHashMap<String, Holder>()
+        // 按键细粒度锁替代全局锁：创建 A 源实例/下载 A jar
+        // 不再阻塞 B 源首调（旧 synchronized(instances) /
+        // synchronized(loaders) / downloadLock 均为全局）。
+        private val instanceLocks = ConcurrentHashMap<String, Any>()
+        private val loaderLocks = ConcurrentHashMap<String, Any>()
+        private val downloadLocks = ConcurrentHashMap<String, Any>()
+        // md5 结果按 path+mtime+len 缓存：ensureJar 不再每次
+        // 创建实例都全文件哈希（大 jar 数十 MB 的读盘+哈希）。
+        private data class Md5Entry(
+            val modified: Long,
+            val length: Long,
+            val md5: String,
+        )
+
+        private val md5Cache = ConcurrentHashMap<String, Md5Entry>()
+        // 反射 Method 缓存（含未找到的负缓存）：searchContent
+        // 三参探测等每次调用沿继承链抛 NoSuchMethodException
+        // 的查找只做一次。键含 loader 身份，jar 更新不串。
+        private val methodCache = ConcurrentHashMap<String, Method>()
+        private val missingMethods = ConcurrentHashMap<String, Boolean>()
+        // Init 失败负缓存：失败 jar 不再每次调用都重建 loader
+        // 并把 Init 重试 3 遍（+sleep），60 秒内快速失败。
+        private data class InitFailure(val at: Long, val message: String)
+
+        private val initFailures = ConcurrentHashMap<String, InitFailure>()
+
+        private fun lockFor(
+            locks: ConcurrentHashMap<String, Any>,
+            key: String,
+        ): Any = locks.computeIfAbsent(key) { Any() }
+
+        /**
+         * Go 线程调用，必须同步返回。执行放 invokePool 并带
+         * 超时：超时隔离毒化该实例（下次调用重建，挂死线程
+         * 只占池中一格），不再让后续调用在实例锁上无限排队；
+         * Error（含 OOM）同样毒化并降级为错误串，不杀进程。
+         * 超时 52 秒先于 Go 侧 55 秒，错误原因可达用户。
+         */
         fun jarCall(requestJson: String): String {
+            val request = try {
+                JSONObject(requestJson)
+            } catch (error: Throwable) {
+                return ERROR_PREFIX + friendly(error)
+            }
+            val key = instanceKey(request)
+            val started = AtomicBoolean(false)
+            val future = try {
+                JarSpiderBridge.invokePool.submit(Callable {
+                    started.set(true)
+                    execute(request)
+                })
+            } catch (error: RejectedExecutionException) {
+                Log.w(TAG, "jar invoke pool busy", error)
+                return ERROR_PREFIX + "JAR 爬虫并发已满，请稍后重试"
+            }
             return try {
-                val request = JSONObject(requestJson)
-                val jarUrl = request.optString("jar")
-                val jarMd5 = request.optString("md5")
-                val className = request.optString("className")
-                val extend = request.optString("extend")
-                val method = request.optString("method")
-                val moduleId = request.optString("moduleId")
-                val args = request.optJSONArray("args") ?: JSONArray()
-                val spider = spiderInstance(moduleId, jarUrl, jarMd5, className, extend)
-                val result = synchronized(spider) {
-                    JarSpiderBridge.withTccl(spider.javaClass.classLoader) {
-                        invoke(spider, method, args)
-                    }
-                }
-                val text = result?.toString()?.takeIf { it.isNotBlank() } ?: "{}"
-                rewriteProxyUrls(text)
+                future.get(INVOKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (error: TimeoutException) {
+                future.cancel(true)
+                // 仅隔离真正执行过的实例；排队超时不误伤健康实例。
+                if (started.get()) instances.remove(key)
+                Log.w(TAG, "jar invoke timeout, instance evicted: $key")
+                ERROR_PREFIX + "JAR 爬虫执行超时（${INVOKE_TIMEOUT_MS / 1000} 秒），" +
+                    "已隔离该实例，请重试"
+            } catch (error: ExecutionException) {
+                // Error 的实例毒化在 execute 内完成。
+                ERROR_PREFIX + friendly(error.cause ?: error)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                future.cancel(true)
+                ERROR_PREFIX + "JAR 爬虫调用被中断"
             } catch (error: Throwable) {
                 ERROR_PREFIX + friendly(error)
             }
         }
 
+        private fun instanceKey(request: JSONObject): String =
+            "${request.optString("moduleId")}|${request.optString("jar")}|" +
+                "${request.optString("md5")}|${request.optString("className")}|" +
+                request.optString("extend")
+
+        private fun execute(request: JSONObject): String {
+            // 清掉池线程可能残留的中断标志（上一个超时任务
+            // cancel(true) 的余波），避免误伤本次爬虫调用。
+            Thread.interrupted()
+            val jarUrl = request.optString("jar")
+            val jarMd5 = request.optString("md5")
+            val className = request.optString("className")
+            val extend = request.optString("extend")
+            val method = request.optString("method")
+            val args = request.optJSONArray("args") ?: JSONArray()
+            val holder = spiderInstance(
+                instanceKey(request), jarUrl, jarMd5, className, extend,
+            )
+            val result = try {
+                holder.lock.lock()
+                try {
+                    // 排队等锁期间已超时被 cancel：不再执行
+                    // 爬虫占实例，结果反正已被调用方丢弃。
+                    if (Thread.currentThread().isInterrupted) {
+                        throw InterruptedException("jar invoke cancelled while queued")
+                    }
+                    JarSpiderBridge.withTccl(
+                        holder.spider.javaClass.classLoader,
+                    ) {
+                        invoke(holder.spider, method, args)
+                    }
+                } finally {
+                    holder.lock.unlock()
+                }
+            } catch (error: Throwable) {
+                // Error（OOM/链接错误等）后实例状态不可信，毒化
+                // 重建；普通 Exception 多为网络/站点问题，保留
+                // 实例与 init 状态（与 TVBox 一致）。
+                if (JarSpiderBridge.rootCause(error) is Error) {
+                    instances.remove(instanceKey(request), holder)
+                }
+                throw error
+            }
+            val text = result?.toString()?.takeIf { it.isNotBlank() } ?: "{}"
+            if (text.length > MAX_RESULT_CHARS) {
+                throw IllegalStateException(
+                    "JAR 爬虫返回过大（超过 ${MAX_RESULT_CHARS / 1024 / 1024}M 字符），已拒绝",
+                )
+            }
+            return rewriteProxyUrls(text)
+        }
+
         private fun spiderInstance(
-            moduleId: String,
+            key: String,
             jarUrl: String,
             jarMd5: String,
             className: String,
             extend: String,
-        ): Any {
+        ): Holder {
             // key 含 jarMd5：同 URL 更新 jar 后必须重下重建，
             // 否则进程内一直跑旧代码、重启才生效。
-            val key = "$moduleId|$jarUrl|$jarMd5|$className|$extend"
             instances[key]?.let { return it }
-            // 创建段加锁双重检查：并发首调不能建两个实例
-            // （双 init、synchronized(spider) 锁不同对象失效）。
-            synchronized(instances) {
+            // 同键创建加锁双重检查（防双 init/锁分裂），不同
+            // 键互不阻塞。
+            synchronized(lockFor(instanceLocks, key)) {
                 instances[key]?.let { return it }
                 val jarFile = ensureJar(jarUrl, jarMd5)
                 val loader = classLoader(jarFile)
@@ -521,8 +713,9 @@ object JarSpiderBridge {
                         isAccessible = true
                     }.newInstance().also { initSpider(it, extend) }
                 }
-                instances[key] = instance
-                return instance
+                val holder = Holder(instance)
+                instances[key] = holder
+                return holder
             }
         }
 
@@ -629,30 +822,49 @@ object JarSpiderBridge {
             return target.invoke(spider, *call.second)
         }
 
-        /** 沿继承链找方法（Spider 基类方法多在父类声明）。 */
+        /**
+         * 沿继承链找方法（Spider 基类方法多在父类声明），
+         * 结果与未找到都缓存：每次调用不再重复反射查找/
+         * 抛 NoSuchMethodException 沿链重试。
+         */
         private fun findMethod(
             clazz: Class<*>,
             name: String,
             types: Array<Class<*>>,
-        ): java.lang.reflect.Method? {
+        ): Method? {
+            val key = "${System.identityHashCode(clazz.classLoader)}|" +
+                "${clazz.name}|$name|" +
+                types.joinToString(",") { it.name }
+            methodCache[key]?.let { return it }
+            if (missingMethods.containsKey(key)) return null
             var current: Class<*>? = clazz
             while (current != null) {
                 try {
-                    return current.getDeclaredMethod(name, *types)
+                    val method = current.getDeclaredMethod(name, *types)
+                    method.isAccessible = true
+                    methodCache[key] = method
+                    return method
                 } catch (_: NoSuchMethodException) {
                     current = current.superclass
                 }
             }
+            missingMethods[key] = true
             return null
         }
 
         private fun classLoader(jarFile: File): ClassLoader {
             val key = "${jarFile.absolutePath}|${jarFile.length()}|${jarFile.lastModified()}"
             loaders[key]?.let { return it }
-            // 同 spiderInstance：并发首调不能建两个 DexClassLoader
-            // （同一 jar 两份类、静态状态分裂）。
-            synchronized(loaders) {
+            // 同 jar 并发首调不能建两个 DexClassLoader（同一
+            // jar 两份类、静态状态分裂）；不同 jar 互不阻塞。
+            synchronized(lockFor(loaderLocks, key)) {
                 loaders[key]?.let { return it }
+                val failure = initFailures[key]
+                if (failure != null &&
+                    System.currentTimeMillis() - failure.at < INIT_FAILURE_TTL_MS
+                ) {
+                    throw IllegalStateException(failure.message)
+                }
                 val optimized = File(context.codeCacheDir, "jar-dex").apply { mkdirs() }
                 // Android 14+ 要求动态加载的 dex 文件只读，否则抛异常。
                 jarFile.setReadOnly()
@@ -668,9 +880,19 @@ object JarSpiderBridge {
                     optimized.absolutePath,
                     context.classLoader,
                 )
-                // 缓存前先 Init：失败抛带 cause 且不缓存 loader，
-                // 下次调用重新建 loader 重试，不拿半初始化的用。
-                initJar(loader)
+                // 缓存前先 Init：失败不缓存 loader（不拿半初始
+                // 化的用），但记负缓存 60 秒快速失败，避免每次
+                // 调用重建 loader + Init 重试 3 遍拖慢报错。
+                try {
+                    initJar(loader)
+                } catch (error: Throwable) {
+                    initFailures[key] = InitFailure(
+                        System.currentTimeMillis(),
+                        error.message ?: "spider jar Init 初始化失败",
+                    )
+                    throw error
+                }
+                initFailures.remove(key)
                 loaders[key] = loader
                 return loader
             }
@@ -826,32 +1048,47 @@ object JarSpiderBridge {
             val dir = File(context.filesDir, "jar-spiders").apply { mkdirs() }
             val name = md5Hex(jarUrl.toByteArray(Charsets.UTF_8)) + ".jar"
             val target = File(dir, name)
-            synchronized(downloadLock) {
+            // 文件级锁：下载/校验 A jar 不阻塞 B jar 的首调。
+            synchronized(lockFor(downloadLocks, target.absolutePath)) {
                 if (target.isFile && target.length() > 0 &&
                     (jarMd5.isEmpty() || md5Hex(target) == jarMd5.lowercase())
                 ) {
                     return target
                 }
-                val temp = File(dir, "$name.tmp")
-                download(jarUrl, temp)
-                if (jarMd5.isNotEmpty() && md5Hex(temp) != jarMd5.lowercase()) {
+                val temp = File(dir, "$name.${Thread.currentThread().id}.tmp")
+                try {
+                    // 下载中顺带算 md5，不再落盘后整文件重读哈希。
+                    val downloadedMd5 = download(jarUrl, temp)
+                    if (jarMd5.isNotEmpty() &&
+                        downloadedMd5 != jarMd5.lowercase()
+                    ) {
+                        throw IllegalStateException(
+                            "spider jar md5 校验不通过，已丢弃下载文件",
+                        )
+                    }
+                    if (target.exists()) {
+                        target.setWritable(true)
+                        target.delete()
+                    }
+                    if (!temp.renameTo(target)) {
+                        temp.copyTo(target, overwrite = true)
+                        temp.delete()
+                    }
+                    target.setReadOnly()
+                    // 回填 md5 缓存：同 mtime/len 的下次校验免哈希。
+                    md5Cache[target.absolutePath] = Md5Entry(
+                        target.lastModified(), target.length(), downloadedMd5,
+                    )
+                    return target
+                } catch (error: Throwable) {
                     temp.delete()
-                    throw IllegalStateException("spider jar md5 校验不通过，已丢弃下载文件")
+                    throw error
                 }
-                if (target.exists()) {
-                    target.setWritable(true)
-                    target.delete()
-                }
-                if (!temp.renameTo(target)) {
-                    temp.copyTo(target, overwrite = true)
-                    temp.delete()
-                }
-                target.setReadOnly()
-                return target
             }
         }
 
-        private fun download(address: String, target: File) {
+        /** 下载 jar 到 target，返回内容 md5（边下边算）。 */
+        private fun download(address: String, target: File): String {
             var url = URL(address)
             var redirects = 0
             while (true) {
@@ -863,6 +1100,7 @@ object JarSpiderBridge {
                     "User-Agent",
                     "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
                 )
+                var keepAlive = false
                 try {
                     val code = connection.responseCode
                     if (code in 300..399) {
@@ -877,8 +1115,12 @@ object JarSpiderBridge {
                     if (code != HttpURLConnection.HTTP_OK) {
                         throw IllegalStateException("spider jar 下载失败（HTTP $code）")
                     }
+                    if (connection.contentLengthLong > MAX_JAR_BYTES) {
+                        throw IllegalStateException("spider jar 过大（上限 64MB）")
+                    }
+                    val digest = MessageDigest.getInstance("MD5")
                     connection.inputStream.use { input ->
-                        FileOutputStream(target).use { output ->
+                        BufferedOutputStream(FileOutputStream(target)).use { output ->
                             val buffer = ByteArray(64 * 1024)
                             var total = 0L
                             while (true) {
@@ -888,6 +1130,7 @@ object JarSpiderBridge {
                                 if (total > MAX_JAR_BYTES) {
                                     throw IllegalStateException("spider jar 过大（上限 64MB）")
                                 }
+                                digest.update(buffer, 0, read)
                                 output.write(buffer, 0, read)
                             }
                         }
@@ -895,14 +1138,25 @@ object JarSpiderBridge {
                     if (target.length() == 0L) {
                         throw IllegalStateException("spider jar 下载为空")
                     }
-                    return
+                    // 响应体读尽：不 disconnect，连接回池复用
+                    // keep-alive（同 host 后续 jar 下载免建连）。
+                    keepAlive = true
+                    return digest.digest()
+                        .joinToString("") { "%02x".format(it) }
                 } finally {
-                    connection.disconnect()
+                    if (!keepAlive) connection.disconnect()
                 }
             }
         }
 
         private fun md5Hex(file: File): String {
+            val modified = file.lastModified()
+            val length = file.length()
+            md5Cache[file.absolutePath]?.let { entry ->
+                if (entry.modified == modified && entry.length == length) {
+                    return entry.md5
+                }
+            }
             val digest = MessageDigest.getInstance("MD5")
             file.inputStream().use { input ->
                 val buffer = ByteArray(64 * 1024)
@@ -912,7 +1166,9 @@ object JarSpiderBridge {
                     digest.update(buffer, 0, read)
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            val md5 = digest.digest().joinToString("") { "%02x".format(it) }
+            md5Cache[file.absolutePath] = Md5Entry(modified, length, md5)
+            return md5
         }
 
         private fun md5Hex(bytes: ByteArray): String =
@@ -927,6 +1183,8 @@ object JarSpiderBridge {
                 return "JAR 爬虫带签名/防盗校验，无法在本应用运行（不做绕过）：$detail"
             }
             return when (cause) {
+                is OutOfMemoryError ->
+                    "JAR 爬虫内存不足，已隔离该实例，请重试或换源"
                 is NoClassDefFoundError ->
                     "JAR 爬虫缺少依赖类（$detail），该 jar 可能依赖 TVBox 应用本体，无法在本应用运行"
                 is ClassNotFoundException ->
@@ -939,6 +1197,11 @@ object JarSpiderBridge {
             // 与 Go 侧 jarErrorPrefix 一致。
             const val ERROR_PREFIX = "\u0001JAR_ERROR\u0001"
             private const val MAX_JAR_BYTES = 64L * 1024 * 1024
+            // 与 Go 侧 jarMaxResultBytes(16MB) 对齐的字符上限。
+            private const val MAX_RESULT_CHARS = 16 * 1024 * 1024
+            // 先于 Go 侧 jarCallTimeout(55 秒) 触发隔离。
+            private const val INVOKE_TIMEOUT_MS = 52_000L
+            private const val INIT_FAILURE_TTL_MS = 60_000L
             private val PROXY_URL = Regex("proxy://([^\"'\\s\\\\]+)")
         }
     }

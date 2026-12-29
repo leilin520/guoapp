@@ -57,11 +57,36 @@ func (engine *nativeEngine) cacheBytes() int64 {
 	return nativeTreeSize(engine.cacheDirectory)
 }
 
+// nativeResolvedPath 尽量解析符号链接后再比对目录归属：
+// 缓存目录若是软链指向数据/下载目录，字面路径比对看不
+// 出来，清缓存会误删源、收藏、历史、下载与设置。
+func nativeResolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+// nativeCacheHolds 判断 path 是否落在缓存目录内（含相等）；
+// path 为空（未初始化）不算落入。
+func nativeCacheHolds(cache, path string) bool {
+	if path == "" {
+		return false
+	}
+	return nativePathInside(cache, nativeResolvedPath(path))
+}
+
 func (engine *nativeEngine) clearCache() error {
 	engine.downloads.mu.Lock()
 	root := engine.downloads.root
 	engine.downloads.mu.Unlock()
-	if nativePathInside(engine.cacheDirectory, engine.directory) || nativePathInside(engine.cacheDirectory, root) {
+	// 只清已知缓存目录本身：空路径/文件系统根一律拒绝；
+	// 数据目录（源/收藏/历史/设置）或下载目录落在缓存内
+	// （含软链指向）也拒绝，宁可不清也不误删。
+	cache := nativeResolvedPath(engine.cacheDirectory)
+	if engine.cacheDirectory == "" || !filepath.IsAbs(cache) ||
+		cache == filepath.Dir(cache) ||
+		nativeCacheHolds(cache, engine.directory) || nativeCacheHolds(cache, root) {
 		return errors.New("缓存目录包含应用数据，无法清理")
 	}
 	engine.mu.Lock()

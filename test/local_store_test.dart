@@ -519,6 +519,28 @@ void main() {
       await restarted.setRestrictedOverride('guipian', false);
     });
 
+    test('force clear cache on exit defaults off and survives a round trip',
+        () async {
+      final store = await _open();
+      expect(store.forceClearCacheOnExit, isFalse);
+
+      await store.setForceClearCacheOnExit(true);
+      expect(store.forceClearCacheOnExit, isTrue);
+      final backup = jsonDecode(await store.exportBackup()) as Map;
+      expect(backup['forceClearCacheOnExit'], isTrue);
+
+      await store.setForceClearCacheOnExit(false);
+      await store.importBackup(jsonEncode(backup));
+      expect(store.forceClearCacheOnExit, isTrue);
+      final restarted = await restartStore(store);
+      expect(restarted.forceClearCacheOnExit, isTrue);
+
+      // 旧备份没有这个键：导入保留本机当前值，不报错。
+      backup.remove('forceClearCacheOnExit');
+      await restarted.importBackup(jsonEncode(backup));
+      expect(restarted.forceClearCacheOnExit, isTrue);
+    });
+
     test(
       'the admin source order sorts sources and survives a round trip',
       () async {

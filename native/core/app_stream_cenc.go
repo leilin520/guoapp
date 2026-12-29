@@ -189,6 +189,8 @@ func (stream *nativeStreamServer) cencLayout(ctx context.Context, session *nativ
 }
 
 func (stream *nativeStreamServer) warmCENC(token string) {
+	// 后台 goroutine：panic 不能带崩整个进程，预热失败就算了。
+	defer func() { _ = recover() }()
 	stream.mu.Lock()
 	session := stream.sessions[token]
 	stream.mu.Unlock()

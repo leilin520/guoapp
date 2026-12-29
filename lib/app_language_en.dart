@@ -1017,6 +1017,10 @@ const englishTexts = <String, String>{
   '请从后台划掉应用后重新打开。': 'Swipe the app away from recents, then reopen it.',
   '退出应用': 'Quit app',
   '清理缓存': 'Clear cache',
+  '强制清除缓存': 'Force-clear cache on exit',
+  '退出应用时清理封面、目录等缓存，保留源、收藏、历史、下载与设置':
+      'On exit, clears covers, catalog and other caches; keeps sources, favorites, history, downloads and settings',
+  '正在清理缓存…': 'Clearing cache…',
   '已用 {0}': '{0} used',
   '删除全部数据': 'Delete all data',
   '清空所有数据后退出应用': 'Clears all data, then quits',

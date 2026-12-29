@@ -379,6 +379,11 @@ func FilterHLSAds(body, base string) string {
 		strings.Contains(body, "#EXT-X-I-FRAME-STREAM-INF:") {
 		return body
 	}
+	// 广告过滤是可选优化：异常巨大的列表（数万分片）直接
+	// 原样放行，避免解析/打分把 CPU 与内存打满被系统杀进程。
+	if len(body) > 4<<20 || strings.Count(body, "\n") > 60000 {
+		return body
+	}
 	isLive := !strings.Contains(body, "#EXT-X-ENDLIST")
 	// 直播滑动窗口里启发式猜测太容易误删正片：无标记时只认
 	// 强信号拼接段（hlsMarkLiveAdRuns），其余原样放行；
@@ -609,6 +614,19 @@ func FilterHLSAds(body, base string) string {
 		// 异源广告候选块：整块不在主 scope、≤90s、占比有限。
 		// 30s 以上的还要一个佐证信号（广告关键词，或该 scope
 		// 只出现在这块），避免误删多 CDN 分发的正片段。
+		// scope 出现在几个块里预先数好：原实现对每个候选块
+		// 三重循环扫全部块/分片，分片带 DISCONTINUITY 的
+		// 列表（块数≈分片数）会退化成 O(n²) 卡死。
+		scopeBlockCount := map[string]int{}
+		for _, block := range blocks {
+			seenInBlock := map[string]bool{}
+			for _, segment := range block.segments {
+				if !seenInBlock[segment.scope] {
+					seenInBlock[segment.scope] = true
+					scopeBlockCount[segment.scope]++
+				}
+			}
+		}
 		foreignAd := make([]bool, len(blocks))
 		for i, block := range blocks {
 			if !hasDominantScope || !block.allOutsideScope(mainScope) ||
@@ -626,17 +644,8 @@ func FilterHLSAds(body, base string) string {
 				if segment.keyword || segment.knownAdHost {
 					keyword = true
 				}
-			}
-			for j, other := range blocks {
-				if j == i {
-					continue
-				}
-				for _, segment := range other.segments {
-					for _, mine := range block.segments {
-						if segment.scope == mine.scope {
-							onlyHere = false
-						}
-					}
+				if scopeBlockCount[segment.scope] > 1 {
+					onlyHere = false
 				}
 			}
 			foreignAd[i] = keyword || onlyHere
@@ -931,6 +940,15 @@ func hlsMarkSpliceRuns(
 		sort.Float64s(mainDurations)
 		median = mainDurations[len(mainDurations)/2]
 	}
+	// 主 scope 前缀计数：每个 run 查前后是否有正片 O(1)，
+	// 原逐 run 全表扫描在 run 数≈分片数时是 O(n²)。
+	mainPrefix := make([]int, len(segments)+1)
+	for i, segment := range segments {
+		mainPrefix[i+1] = mainPrefix[i]
+		if segment.scope == mainScope {
+			mainPrefix[i+1]++
+		}
+	}
 
 	for _, current := range runs {
 		first := segments[current.start]
@@ -942,19 +960,8 @@ func hlsMarkSpliceRuns(
 			current.duration > totalDuration*ratioLimit {
 			continue
 		}
-		mainBefore, mainAfter := false, false
-		for i := 0; i < current.start; i++ {
-			if segments[i].scope == mainScope {
-				mainBefore = true
-				break
-			}
-		}
-		for i := current.end; i < len(segments); i++ {
-			if segments[i].scope == mainScope {
-				mainAfter = true
-				break
-			}
-		}
+		mainBefore := mainPrefix[current.start] > 0
+		mainAfter := mainPrefix[len(segments)]-mainPrefix[current.end] > 0
 		if !mainBefore && !mainAfter {
 			continue
 		}
@@ -1151,6 +1158,12 @@ func hlsMarkLiveAdRuns(
 		}
 		runs = append(runs, run{start: i, end: i + 1, duration: segment.duration})
 	}
+	mainCount := 0
+	for _, segment := range segments {
+		if segment.scope == mainScope {
+			mainCount++
+		}
+	}
 	for _, current := range runs {
 		first := segments[current.start]
 		if first.scope == mainScope || current.duration <= 0 ||
@@ -1172,14 +1185,8 @@ func hlsMarkLiveAdRuns(
 		}
 		// 窗口里至少留两片正片，否则这一轮不删（最终比例
 		// 把关之外再加一道，防窗口刚滑到广告段时误删）。
-		kept := 0
-		for i, segment := range segments {
-			if segment.scope == mainScope &&
-				(i < current.start || i >= current.end) {
-				kept++
-			}
-		}
-		if kept < 2 {
+		// run 内同 scope 且已排除主 scope，保留数即主片总数。
+		if mainCount < 2 {
 			continue
 		}
 		for i := current.start; i < current.end; i++ {
