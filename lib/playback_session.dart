@@ -193,6 +193,7 @@ class PlaybackSession extends ChangeNotifier {
           if (!_progressed &&
               position.inMilliseconds / 1000 > _startupPosition + 0.3) {
             _progressed = true;
+            _recoveryStreak = 0;
             _startupTimer?.cancel();
             _startupTimer = null;
             _linePolicy.noteProgress();
@@ -483,6 +484,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _docked = false;
   bool _playIntent = true;
   bool _pendingError = false;
+  int _recoveryStreak = 0;
   bool _boosting = false;
   bool _boostLocked = false;
   bool _locked = false;
@@ -1176,7 +1178,10 @@ class PlaybackSession extends ChangeNotifier {
       '[Play] 播放器报错：${_diagnostic(error)} '
       'error_target=${_diagnosticPlaybackTarget(target)} plan_target=$planned',
     );
-    if (_canFallbackEngine) {
+    // HTTP 403/404 是地址/凭证失效，换引擎用同一地址必然
+    // 再失败一次，只多一轮 stop/open/表面重建；直接换线。
+    final httpDead = RegExp(r'\b(403|404)\b').hasMatch(error);
+    if (_canFallbackEngine && !httpDead) {
       unawaited(_fallbackEngine('player_error'));
       return;
     }
@@ -1515,7 +1520,11 @@ class PlaybackSession extends ChangeNotifier {
     if (!_foreground || (_errorTimer?.isActive ?? false)) return;
     final ticket = _generation;
     final position = player.state.position;
-    _errorTimer = Timer(const Duration(milliseconds: 900), () {
+    // 连续失败退避：全线 403 时避免 6 秒内 6 次 stop/open
+    // 反复重建表面（ANR 放大器）。出进度即清零。
+    _recoveryStreak++;
+    final delayMs = 900 + (_recoveryStreak - 1) * 1100;
+    _errorTimer = Timer(Duration(milliseconds: delayMs > 5000 ? 5000 : delayMs), () {
       if (!_current(ticket) || !_foreground || !_acceptErrors) return;
       _pendingError = false;
       if (!_playIntent) return;

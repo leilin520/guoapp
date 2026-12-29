@@ -787,7 +787,7 @@ object JarSpiderBridge {
                         latch.countDown()
                     }
                 }
-                if (!latch.await(20, TimeUnit.SECONDS) ||
+                if (!latch.await(8, TimeUnit.SECONDS) ||
                     found.get() == null
                 ) {
                     throw IllegalStateException(
