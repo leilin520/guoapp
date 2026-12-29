@@ -10,6 +10,7 @@ import '../../drama_details.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -335,8 +336,11 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
-  Future<void> _awaitVideoSize() async {
-    final session = _handle?.session;
+  Future<void> _awaitVideoSize({
+    PlaybackSession? sessionOverride,
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final session = sessionOverride ?? _handle?.session;
     if (session == null) return;
     final known = Completer<void>();
     void check() {
@@ -349,7 +353,7 @@ class _DetailPageState extends State<DetailPage> {
     session.addListener(check);
     check();
     try {
-      await known.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+      await known.future.timeout(timeout, onTimeout: () {});
     } finally {
       session.removeListener(check);
     }
@@ -457,6 +461,16 @@ class _DetailPageState extends State<DetailPage> {
       _handle = null;
       handle.session.syncSeasons(details.seasons);
       handle.session.start(index, position: position);
+    }
+    // 等宽高比（短超时）再进播放器：否则竖版页先上、尺寸
+    // 到达整页换横版+旋转，开始播放闪一下。预开会话通常
+    // 已知尺寸，不等。
+    if (!AppScope.of(context).television) {
+      await _awaitVideoSize(
+        sessionOverride: handle.session,
+        timeout: const Duration(milliseconds: 900),
+      );
+      if (!mounted) return false;
     }
     _watching = true;
     _watched = handle;
@@ -642,7 +656,10 @@ class _DetailPageState extends State<DetailPage> {
                     drama: drama,
                     radius: 0,
                     details: false,
-                    decodeWidth: 1200,
+                    decodeWidth: (posterWidth *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(380, 1200),
                     placeholderColor: Colors.transparent,
                     placeholderIcon: false,
                   ),
@@ -718,14 +735,6 @@ class _DetailPageState extends State<DetailPage> {
                                 radius: 0,
                                 details: false,
                                 placeholderColor: surface,
-                                placeholderIcon: false,
-                              ),
-                              DramaCover(
-                                drama: drama,
-                                radius: 0,
-                                details: false,
-                                decodeWidth: 1200,
-                                placeholderColor: Colors.transparent,
                                 placeholderIcon: false,
                               ),
                             ],

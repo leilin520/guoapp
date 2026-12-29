@@ -52,7 +52,7 @@ func TestJarClassName(t *testing.T) {
 
 func TestConvertJarSite(t *testing.T) {
 	manifest, code, err := convertJarSite(
-		"JAR站", "XBPQ", "https://example.net/spider.jar", "", "{}", "XBPQKey", -1)
+		"JAR站", "XBPQ", "https://example.net/spider.jar", "", "{}", "XBPQKey", -1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,8 @@ func TestConvertTVBoxJarSitesAndroid(t *testing.T) {
 		"sites": [
 			{"key":"a","name":"甲站","type":3,"api":"csp_Foo","ext":"token"},
 			{"key":"b","name":"乙站","type":3,"api":"csp_Bar","jar":"https://other.example.net/b.jar"},
-			{"key":"c","name":"丙站","type":1,"api":"https://cms.example.net/api.php/provide/vod/"}
+			{"key":"c","name":"丙站","type":1,"api":"https://cms.example.net/api.php/provide/vod/"},
+			{"key":"a2","name":"甲站二","type":3,"api":"csp_Foo","ext":"token"}
 		]
 	}`
 	entries, _, err := convertSourcePackagesDetailedFull(
@@ -91,8 +92,9 @@ func TestConvertTVBoxJarSitesAndroid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 3 {
-		t.Fatalf("entries = %d, want 3", len(entries))
+	// 同 jar/同类/同 ext 不同 key 是两个站，不得去重吞掉。
+	if len(entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(entries))
 	}
 	for index, wantClass := range []string{"Foo", "Bar"} {
 		if entries[index].pkg == nil {
@@ -114,6 +116,10 @@ func TestConvertTVBoxJarSitesAndroid(t *testing.T) {
 	}
 	if cmsModule.manifest.ConvertedFrom != "tvbox" {
 		t.Fatalf("cms convertedFrom = %q", cmsModule.manifest.ConvertedFrom)
+	}
+
+	if entries[3].pkg == nil {
+		t.Fatalf("same class/ext different key dropped: %q", entries[3].skipped)
 	}
 
 	// 没给 spider/jar 地址：标注缺少，不成包。

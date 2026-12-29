@@ -80,7 +80,7 @@ object CrashLogBridge {
         appendLine(tail(file, 256 * 1024).ifBlank { "（无记录）" })
         appendLine("--- 历史退出原因（ApplicationExitInfo） ---")
         appendLine(exitInfoText(context).ifBlank { "（无记录或系统不支持）" })
-        appendLine("--- logcat 尾部（本进程，尽力而为） ---")
+        appendLine("--- logcat 尾部（本应用，含上次进程，尽力而为） ---")
         appendLine(logcatTail().ifBlank { "（读不到，普通应用权限受限）" })
     }
 
@@ -95,6 +95,12 @@ object CrashLogBridge {
             if (marker.exists() && marker.readText() == firstLine) return
             marker.writeText(firstLine)
             append(context, "[${stamp()}] 上次退出原因\n$text\n")
+            // 启动即快照 logcat：环形缓冲会轮转，隔久导出
+            // 上次崩溃日志可能已被冲掉。
+            val snapshot = logcatTail()
+            if (snapshot.isNotBlank()) {
+                append(context, "[${stamp()}] 启动 logcat 快照\n$snapshot\n")
+            }
         } catch (error: Throwable) {
             Log.w(TAG, "exit info record failed", error)
         }
@@ -127,22 +133,57 @@ object CrashLogBridge {
             }
             val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(Date(info.timestamp))
-            "$time $reason status=${info.status} " +
+            val head = "$time $reason status=${info.status} " +
                 "importance=${info.importance} " +
                 "pss=${info.pss}KB rss=${info.rss}KB " +
                 "desc=${info.description ?: ""}"
+            // API 31+ native 崩溃/ANR 的栈只能从这里取。
+            val trace = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                    info.reason == ApplicationExitInfo.REASON_ANR ||
+                    info.reason == ApplicationExitInfo.REASON_CRASH)
+            ) {
+                try {
+                    info.traceInputStream?.bufferedReader()?.readText()
+                        ?.take(64 * 1024).orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+            } else {
+                ""
+            }
+            if (trace.isBlank()) head else "$head\n$trace"
         }
     }
 
-    private fun logcatTail(): String = try {
-        val process = Runtime.getRuntime().exec(
-            arrayOf("logcat", "-d", "-t", "300", "--pid=${android.os.Process.myPid()}"),
-        )
-        val text = process.inputStream.bufferedReader().readText()
-        process.waitFor()
-        if (text.length > 128 * 1024) text.takeLast(128 * 1024) else text
-    } catch (_: Throwable) {
-        ""
+    private fun logcatTail(): String {
+        // 不按 pid 过滤：导出在闪退后重进的新进程，pid 已变，
+        // 上次崩溃日志会被滤掉。普通应用 logd 只放行本 uid，
+        // 按 uid 取即可含上次进程残留；旧系统不支持 --uid
+        // 时回退无过滤。
+        for (command in listOf(
+            arrayOf(
+                "logcat", "-d", "-t", "2000",
+                "--uid=${android.os.Process.myUid()}",
+            ),
+            arrayOf("logcat", "-d", "-t", "2000"),
+        )) {
+            try {
+                val process = Runtime.getRuntime().exec(command)
+                val text = process.inputStream.bufferedReader().readText()
+                process.waitFor()
+                if (text.isNotBlank()) {
+                    return if (text.length > 256 * 1024) {
+                        text.takeLast(256 * 1024)
+                    } else {
+                        text
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return ""
     }
 
     private fun crashDir(context: Context): File =

@@ -587,7 +587,8 @@ class AppShellState extends State<AppShell>
     final foreground = ModalRoute.isCurrentOf(context) ?? true;
     final pages = ShellForeground(foreground: foreground, child: stack);
     final covered = _navigator?.canPop() ?? false;
-    if (covered && _exitWindow != null) {
+    if ((covered || !(ModalRoute.isCurrentOf(context) ?? true)) &&
+        _exitWindow != null) {
       scheduleMicrotask(_clearExitWindow);
     }
     // 同电视：强制清除缓存开启时第二次返回先清缓存再退出。
@@ -596,9 +597,12 @@ class AppShellState extends State<AppShell>
     final forceClear = widget.store.forceClearCacheOnExit;
     final exitArmed = _exitWindow != null && _tab == home && !covered;
     return PopScope(
-      canPop: exitArmed && !forceClear && !_exiting,
+      canPop: exitArmed && !forceClear && !_exiting && !EdgeBackGuard.justReturned,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || _exiting) return;
+        // 边缘右滑刚返回、系统手势 back 紧随：同一次手势
+        // 不再计数，避免武装/执行退出误回桌面。
+        if (EdgeBackGuard.justReturned) return;
         if (forceClear && exitArmed) {
           unawaited(_exitApp());
         } else {

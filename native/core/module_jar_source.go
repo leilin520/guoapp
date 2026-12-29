@@ -38,7 +38,7 @@ import (
 // 自己导入的配置，确认页照常列出站点；jar 地址只收公网
 // http(s)，本地/内网地址在转换阶段拒绝。
 
-const jarSourceVersion = "1.0.0"
+const jarSourceVersion = "1.1.0"
 
 // jarErrorPrefix 是 Kotlin handler 返回错误时的哨兵前缀，须与
 // JarSpiderBridge.kt 的 ERROR_PREFIX 一致。
@@ -80,6 +80,9 @@ var jarCallMethods = map[string]bool{
 	"detailContent":    true,
 	"searchContent":    true,
 	"playerContent":    true,
+	// sniff 是宿主伪方法：parse=1 解析页 WebView 嗅探直链
+	// （安卓 Kotlin 侧隐藏 WebView 拦截 m3u8/mp4/flv/mpd）。
+	"sniff": true,
 }
 
 // jarCallTimeout 与 PY 运行时一致：爬虫网络请求再慢也该在
@@ -144,7 +147,7 @@ func jarClassName(api string) string {
 
 // convertJarSite 把一个 JAR 站点转换成 guo JS 模块的 manifest
 // 与 main.js。jarAddress 已由 parseSpiderJarField 校验。
-func convertJarSite(name, className, jarAddress, jarMD5, extend, siteKey string, searchable int) (manifest, code []byte, err error) {
+func convertJarSite(name, className, jarAddress, jarMD5, extend, siteKey string, searchable, filterable int) (manifest, code []byte, err error) {
 	name = cleanSourceName(name)
 	if name == "" {
 		name = className
@@ -185,7 +188,7 @@ func convertJarSite(name, className, jarAddress, jarMD5, extend, siteKey string,
 	if marshalErr != nil {
 		return nil, nil, marshalErr
 	}
-	code = []byte(jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey))
+	code = []byte(jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey, filterable != 0))
 	if len(code) > moduleEntryBytes {
 		return nil, nil, fmt.Errorf("JAR 源转换后超过 %d MB，无法安装", moduleEntryBytes>>20)
 	}
@@ -636,7 +639,7 @@ func jarExecute(ctx context.Context, request jarCallRequest) (string, error) {
 	}
 }
 
-func jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey string) string {
+func jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey string, filterable bool) string {
 	replacer := strings.NewReplacer(
 		"__JAR_NAME__", jsonString(name),
 		"__JAR_CLASS__", jsonString(className),
@@ -644,6 +647,7 @@ func jarModuleJS(name, className, jarAddress, jarMD5, extend, siteKey string) st
 		"__JAR_MD5__", jsonString(jarMD5),
 		"__JAR_EXTEND__", jsonString(extend),
 		"__JAR_SITE_KEY__", jsonString(siteKey),
+		"__JAR_FILTERABLE__", map[bool]string{true: "true", false: "false"}[filterable],
 		"__JAR_UNAVAILABLE__", jsonString(jarUnavailableMessage),
 	)
 	return replacer.Replace(jarModuleJSTemplate)
@@ -667,6 +671,7 @@ const JAR_URL = __JAR_URL__;
 const JAR_MD5 = __JAR_MD5__;
 const JAR_EXTEND = __JAR_EXTEND__;
 const JAR_SITE_KEY = __JAR_SITE_KEY__;
+const JAR_FILTERABLE = __JAR_FILTERABLE__;
 const JAR_UNAVAILABLE = __JAR_UNAVAILABLE__;
 
 let homeCache = null;
@@ -731,7 +736,7 @@ function homeResult(force) {
   if (!force && homeCache && Date.now() - homeCacheAt < 600000) {
     return homeCache;
   }
-  homeCache = jarCall("homeContent", [false], !!force);
+  homeCache = jarCall("homeContent", [JAR_FILTERABLE], !!force);
   homeCacheAt = Date.now();
   return homeCache;
 }
@@ -780,7 +785,7 @@ module.exports = {
     let tid = category;
     try { tid = decodeURIComponent(category); } catch (e) { /* 原样透传 */ }
     return pageOf(
-      jarCall("categoryContent", [tid, String(page), false, {}]), page);
+      jarCall("categoryContent", [tid, String(page), JAR_FILTERABLE, {}]), page);
   },
 
   search(page, query) {
@@ -863,11 +868,25 @@ module.exports = {
     }
     url = text(url);
     const direct = /\.(m3u8|mp4|mkv|flv|ts|mov)(\?|#|$)/i.test(url);
-    if (!url || ((result.parse === 1 || result.jx === 1) && !direct)) {
-      throw new Error(JAR_NAME + " 返回的是解析页（parse=1），当前不支持 WebView 解析");
-    }
-    const header = result.header && typeof result.header === "object"
+    let header = result.header && typeof result.header === "object"
       ? result.header : {};
+    const needParse = result.parse === 1 || result.parse === "1" ||
+      result.jx === 1 || result.jx === "1";
+    if (!url) {
+      throw new Error(JAR_NAME + " 未返回播放地址");
+    }
+    if (needParse && !direct) {
+      // parse=1 解析页：安卓宿主隐藏 WebView 嗅探直链
+      // （花卷等），嗅到的 referer/cookie 并入 header。
+      const sniffed = jarCall("sniff", [url, header]);
+      if (!text(sniffed.url)) {
+        throw new Error(JAR_NAME + " 解析页未嗅探到直链");
+      }
+      url = text(sniffed.url);
+      if (sniffed.header && typeof sniffed.header === "object") {
+        header = Object.assign({}, header, sniffed.header);
+      }
+    }
     const pick = (names) => {
       for (const name of names) {
         for (const key of Object.keys(header)) {

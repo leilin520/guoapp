@@ -172,9 +172,22 @@ Future<String?> exportCrashLogFile(BuildContext context) async {
     );
     return saved == null ? null : tr('崩溃日志已保存');
   } catch (_) {
-    await Clipboard.setData(ClipboardData(text: content));
-    return copyPath == null
-        ? tr('崩溃日志已复制到剪贴板')
-        : tr('崩溃日志已复制到剪贴板，文件在 {0}', [copyPath]);
+    // 剪贴板 Binder 上限约 1MB：只放尾部截断版，
+    // 失败也不掩盖落盘副本路径。
+    final clipped = content.length > 200 * 1024
+        ? content.substring(content.length - 200 * 1024)
+        : content;
+    var copied = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: clipped));
+    } catch (_) {
+      copied = false;
+    }
+    if (copyPath != null) {
+      return copied
+          ? tr('崩溃日志已复制到剪贴板，文件在 {0}', [copyPath])
+          : tr('崩溃日志文件在 {0}', [copyPath]);
+    }
+    return copied ? tr('崩溃日志已复制到剪贴板') : tr('崩溃日志导出失败');
   }
 }

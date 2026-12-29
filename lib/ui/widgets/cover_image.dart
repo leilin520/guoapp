@@ -233,6 +233,8 @@ class _CoverImageState extends State<CoverImage>
   CoverRequest? _request;
   Future<CoverAsset>? _asset;
   CoverAsset? _direct;
+  // 封面身份变化重载时保留旧图垫底，不回落占位闪一下。
+  CoverAsset? _previous;
   AnimationController? _fadeController;
   CurvedAnimation? _fadeOpacity;
   final _opacityProxy = ProxyAnimation(kAlwaysCompleteAnimation);
@@ -290,6 +292,7 @@ class _CoverImageState extends State<CoverImage>
         (_failed && oldWidget.drama.cover != widget.drama.cover)) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
+      if (oldWidget.drama.id == widget.drama.id) _previous = _direct;
       _revision = widget.repository.catalogUpdates.coverRevision(
         widget.drama.id,
       );
@@ -471,9 +474,10 @@ class _CoverImageState extends State<CoverImage>
     bool wasSynchronouslyLoaded,
   ) {
     if (wasSynchronouslyLoaded || _fadeComplete) return child;
-    // 已加载过的封面重建：不闪占位图标、不重播淡入，
-    // 解码完成直接上图（gaplessPlayback 保旧帧）。
-    if (_instant) return child;
+    // 高清层（decodeWidth>默认）与列表低清是不同解码缓存键，
+    // 异步解码完成硬切会闪：帧到达后淡入盖住低清垫底。
+    final hdLayer = widget.decodeWidth > CoverImage.defaultDecodeWidth;
+    if (_instant && !hdLayer) return child;
     if (frame == null) {
       _asyncDecoding = true;
       return widget.placeholder;
@@ -493,8 +497,10 @@ class _CoverImageState extends State<CoverImage>
       future: _asset,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return widget.placeholder;
+          final previous = _previous;
+          return previous != null ? _image(previous) : widget.placeholder;
         }
+        _previous = null;
         if (snapshot.hasError || !snapshot.hasData) return _failure(null);
         return _image(snapshot.data!);
       },
@@ -509,7 +515,6 @@ class _CoverImageState extends State<CoverImage>
         fit: BoxFit.cover,
         gaplessPlayback: true,
         cacheWidth: widget.decodeWidth,
-        cacheHeight: widget.decodeWidth * 2,
         opacity: opacity,
         excludeFromSemantics: true,
         frameBuilder: _frameBuilder,
@@ -523,7 +528,6 @@ class _CoverImageState extends State<CoverImage>
       fit: BoxFit.cover,
       gaplessPlayback: true,
       cacheWidth: widget.decodeWidth,
-        cacheHeight: widget.decodeWidth * 2,
       opacity: opacity,
       excludeFromSemantics: true,
       frameBuilder: _frameBuilder,

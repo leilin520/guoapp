@@ -161,6 +161,7 @@ class ExploreFeed extends ChangeNotifier {
     final id = store.source;
     if (id == _catalog?.source.id) return;
     unawaited(repository.cancelCatalog());
+    unawaited(repository.cancelCategories());
     unawaited(repository.cancelRecommendations());
     _dropFeeds();
     _tabsCache = null;
@@ -352,6 +353,7 @@ class ExploreFeed extends ChangeNotifier {
     _dropFeeds();
     _structure.dispose();
     unawaited(repository.cancelCatalog());
+    unawaited(repository.cancelCategories());
     unawaited(repository.cancelRecommendations());
     super.dispose();
   }

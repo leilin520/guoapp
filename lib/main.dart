@@ -28,8 +28,8 @@ import 'window_on_top.dart';
 import 'windows_data_migration.dart';
 
 Future<void> main() async {
-  CrashLog.install();
   WidgetsFlutterBinding.ensureInitialized();
+  CrashLog.install();
   // iOS 与其他应用共享内存压力，图片缓存上限收紧，进后台还会整体清空。
   final imageCacheBytes = Platform.isIOS ? 64 << 20 : 128 << 20;
   PaintingBinding.instance.imageCache.maximumSizeBytes = imageCacheBytes;

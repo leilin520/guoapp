@@ -1179,6 +1179,8 @@ const englishTexts = <String, String>{
   '崩溃日志已保存': 'Crash log saved',
   '崩溃日志已复制到剪贴板': 'Crash log copied to clipboard',
   '崩溃日志已复制到剪贴板，文件在 {0}': 'Crash log copied; file at {0}',
+  '崩溃日志文件在 {0}': 'Crash log file at {0}',
+  '崩溃日志导出失败': 'Crash log export failed',
   '查看并复制运行与播放日志': 'View and copy app and playback logs',
   '检查更新': 'Check for updates',
   '检查中': 'Checking',

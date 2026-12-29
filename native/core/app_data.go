@@ -5,6 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
 func nativeTreeSize(root string) int64 {
@@ -32,7 +35,18 @@ func nativeClearDirectory(directory string) []string {
 	var leftover []string
 	for _, entry := range entries {
 		path := filepath.Join(directory, entry.Name())
-		if err := os.RemoveAll(path); err != nil {
+		// 先改名隔离再删：冷启动清缓存超时后删除在后台
+		// 继续，用户已开始播放写入的新分片落在原路径，
+		// 不会被续删一并删掉。残留的隔离目录直接删。
+		target := path
+		if !strings.HasPrefix(entry.Name(), ".yingguo-clearing-") {
+			staged := filepath.Join(directory,
+				".yingguo-clearing-"+strconv.FormatInt(time.Now().UnixNano(), 10)+"-"+entry.Name())
+			if err := os.Rename(path, staged); err == nil {
+				target = staged
+			}
+		}
+		if err := os.RemoveAll(target); err != nil {
 			leftover = append(leftover, path+"："+err.Error())
 		}
 	}

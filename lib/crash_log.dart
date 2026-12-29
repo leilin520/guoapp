@@ -21,6 +21,8 @@ class CrashLog {
   static const _maxBytes = 512 * 1024;
   static File? _file;
   static bool _installed = false;
+  // 文件路径就绪前的异常先排队，就绪后回放落盘。
+  static final List<String> _pending = [];
 
   /// main() 最早期调用（runApp 之前）：先装异常钩子，文件
   /// 路径异步就绪后回填，期间异常先记日记。
@@ -50,6 +52,10 @@ class CrashLog {
       final crashDir = Directory(path.join(directory.path, 'crash'));
       await crashDir.create(recursive: true);
       _file = File(path.join(crashDir.path, 'crash-dart.log'));
+      for (final text in _pending) {
+        _append(text);
+      }
+      _pending.clear();
     } catch (_) {
       // 路径拿不到时只记日记，不影响启动。
     }
@@ -59,6 +65,14 @@ class CrashLog {
     final text = '[${DateTime.now().toIso8601String()}] [$source] '
         '$error\n${stack ?? ''}\n';
     DiaryService.add('[Crash] $source 异常：$error');
+    if (_file == null) {
+      if (_pending.length < 32) _pending.add(text);
+      return;
+    }
+    _append(text);
+  }
+
+  static void _append(String text) {
     final file = _file;
     if (file == null) return;
     try {
@@ -146,8 +160,13 @@ class CrashLog {
   /// 导出副本落盘（电视无文件管理器时也能按路径找到）。
   static Future<String?> saveCopy(String content) async {
     try {
-      final support = await getApplicationSupportDirectory();
-      final dir = Directory(path.join(support.path, 'crash'));
+      // 安卓优先外部应用目录（文件管理器/USB 可见），
+      // 私有 filesDir 电视上无 root 取不出来。
+      final base = (Platform.isAndroid
+              ? await getExternalStorageDirectory()
+              : null) ??
+          await getApplicationSupportDirectory();
+      final dir = Directory(path.join(base.path, 'crash'));
       await dir.create(recursive: true);
       final stamp = DateTime.now()
           .toIso8601String()

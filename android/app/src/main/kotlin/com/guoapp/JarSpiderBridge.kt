@@ -1,7 +1,14 @@
 package com.guoapp
 
 import android.content.Context
+import android.os.Handler as AndroidHandler
+import android.os.Looper
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import dalvik.system.DexClassLoader
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +33,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -567,6 +576,13 @@ object JarSpiderBridge {
         // 不再阻塞 B 源首调（旧 synchronized(instances) /
         // synchronized(loaders) / downloadLock 均为全局）。
         private val instanceLocks = ConcurrentHashMap<String, Any>()
+        // Amns 系爬虫把 host/token/cookie 放静态字段，init 时
+        // 按 ext 写入；同 jar 同类多站共用类加载器，静态状态
+        // 全类一份。类级锁串行同类调用，实例切换时重跑
+        // writeSiteKey+init（对齐 FongMi 每次取用都 init），
+        // 防别的站 init 覆盖后拿错配置解密/请求。
+        private val classLocks = ConcurrentHashMap<String, Any>()
+        private val lastInitInstance = ConcurrentHashMap<String, String>()
         private val loaderLocks = ConcurrentHashMap<String, Any>()
         private val downloadLocks = ConcurrentHashMap<String, Any>()
         // md5 结果按 path+mtime+len 缓存：ensureJar 不再每次
@@ -650,7 +666,152 @@ object JarSpiderBridge {
                 "${request.optString("md5")}|${request.optString("className")}|" +
                 "${request.optString("extend")}|${request.optString("siteKey")}"
 
+        private val sniffGate = Semaphore(2)
+
+        /**
+         * parse=1 解析页 WebView 嗅探（花卷等）：隐藏 WebView
+         * 加载解析页，拦截请求里首个 m3u8/mp4/flv/mpd 直链
+         * 返回 {url, header}。主线程建 WebView，invoke 线程
+         * 等待结果；20 秒超时/失败抛错回落明确提示。
+         */
+        private fun sniff(request: JSONObject): String {
+            val args = request.optJSONArray("args") ?: JSONArray()
+            val pageUrl = args.optString(0)
+            if (!pageUrl.startsWith("http")) {
+                throw IllegalStateException("解析页地址无效")
+            }
+            val header = args.optJSONObject(1) ?: JSONObject()
+            if (!sniffGate.tryAcquire()) {
+                throw IllegalStateException("解析页嗅探并发已满，请稍后重试")
+            }
+            try {
+                val latch = CountDownLatch(1)
+                val found = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                val pattern = Regex(
+                    """\.(m3u8|mp4|flv|mpd)(\?|#|$)""",
+                    RegexOption.IGNORE_CASE,
+                )
+                fun hit(url: String?) {
+                    if (url.isNullOrBlank()) return
+                    if (pattern.containsMatchIn(url) &&
+                        found.compareAndSet(null, url)
+                    ) {
+                        latch.countDown()
+                    }
+                }
+                AndroidHandler(Looper.getMainLooper()).post {
+                    try {
+                        val webView = WebView(context)
+                        webView.settings.javaScriptEnabled = true
+                        webView.settings.domStorageEnabled = true
+                        webView.settings.mediaPlaybackRequiresUserGesture = false
+                        val ua = header.optString("User-Agent")
+                            .ifBlank { header.optString("user-agent") }
+                        if (ua.isNotBlank()) {
+                            webView.settings.userAgentString = ua
+                        }
+                        webView.webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView,
+                                req: WebResourceRequest,
+                            ): WebResourceResponse? {
+                                hit(req.url?.toString())
+                                return null
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                req: WebResourceRequest,
+                            ): Boolean {
+                                hit(req.url?.toString())
+                                return false
+                            }
+
+                            override fun onPageFinished(
+                                view: WebView,
+                                url: String,
+                            ) {
+                                // 部分解析页要点播放才出流。
+                                view.evaluateJavascript(
+                                    "document.querySelectorAll('video')" +
+                                        ".forEach(function(v){v.play&&v.play()});" +
+                                        "var b=document.querySelector(" +
+                                        "'[class*=play],#play,.play');" +
+                                        "if(b)b.click();",
+                                    null,
+                                )
+                            }
+                        }
+                        val headers = mutableMapOf<String, String>()
+                        val keys = header.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            headers[key] = header.optString(key)
+                        }
+                        webView.loadUrl(pageUrl, headers)
+                        // 超时/命中后销毁，避免 WebView 泄漏。
+                        Thread({
+                            try {
+                                latch.await(21, TimeUnit.SECONDS)
+                            } catch (_: InterruptedException) {
+                            }
+                            AndroidHandler(Looper.getMainLooper()).post {
+                                try {
+                                    webView.stopLoading()
+                                    webView.destroy()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }, "jar-sniff-cleanup").apply { isDaemon = true }.start()
+                    } catch (_: Throwable) {
+                        latch.countDown()
+                    }
+                }
+                if (!latch.await(20, TimeUnit.SECONDS) ||
+                    found.get() == null
+                ) {
+                    throw IllegalStateException(
+                        "解析页未嗅探到直链（可能需验证或点击）",
+                    )
+                }
+                val outHeader = JSONObject()
+                outHeader.put("referer", pageUrl)
+                try {
+                    val cookie = CookieManager.getInstance()
+                        .getCookie(pageUrl)
+                    if (!cookie.isNullOrBlank()) {
+                        outHeader.put("cookie", cookie)
+                    }
+                } catch (_: Throwable) {
+                }
+                val ua = header.optString("User-Agent")
+                    .ifBlank { header.optString("user-agent") }
+                if (ua.isNotBlank()) outHeader.put("user-agent", ua)
+                return JSONObject()
+                    .put("url", found.get())
+                    .put("header", outHeader)
+                    .toString()
+            } finally {
+                sniffGate.release()
+            }
+        }
+
         private fun execute(request: JSONObject): String {
+            if (request.optString("method") == "sniff") {
+                return sniff(request)
+            }
+            val classKey = request.optString("jar") + "|" +
+                request.optString("md5") + "|" +
+                request.optString("className")
+            return synchronized(lockFor(classLocks, classKey)) {
+                executeLocked(request, classKey)
+            }
+        }
+
+        private fun executeLocked(
+            request: JSONObject,
+            classKey: String,
+        ): String {
             // 清掉池线程可能残留的中断标志（上一个超时任务
             // cancel(true) 的余波），避免误伤本次爬虫调用。
             Thread.interrupted()
@@ -675,6 +836,23 @@ object JarSpiderBridge {
                     JarSpiderBridge.withTccl(
                         holder.spider.javaClass.classLoader,
                     ) {
+                        if (lastInitInstance[classKey] !=
+                            instanceKey(request)
+                        ) {
+                            val fallback = extend.takeIf { value ->
+                                value.length in 1..64 &&
+                                    value.matches(
+                                        Regex("[A-Za-z0-9_.-]+"),
+                                    )
+                            } ?: ""
+                            writeSiteKey(
+                                holder.spider,
+                                siteKey.ifBlank { fallback },
+                            )
+                            initSpider(holder.spider, extend)
+                            lastInitInstance[classKey] =
+                                instanceKey(request)
+                        }
                         invoke(holder.spider, method, args)
                     }
                 } finally {
@@ -740,7 +918,11 @@ object JarSpiderBridge {
                         // 旧模块没带 siteKey 时退用 extend（aowu 等
                         // 配置 ext 多与 key 同名），避免爬虫查不到
                         // 站点配置在 detail 里数组越界。
-                        writeSiteKey(it, siteKey.ifBlank { extend })
+                        val fallback = extend.takeIf { value ->
+                            value.length in 1..64 &&
+                                value.matches(Regex("[A-Za-z0-9_.-]+"))
+                        } ?: ""
+                        writeSiteKey(it, siteKey.ifBlank { fallback })
                         initSpider(it, extend)
                     }
                 }

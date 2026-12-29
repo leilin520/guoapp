@@ -289,6 +289,7 @@ abstract class AppRepository {
     required int durationMs,
   }) async => throw AppFailure(tr('当前环境不支持弹幕'));
   Future<void> cancelCatalog() async {}
+  Future<void> cancelCategories() async {}
   Future<void> cancelSuggestions() async {}
   Future<void> cancelRecommendations() async {}
   Future<Drama?> supplementMetadata(Drama drama) async => null;
@@ -354,10 +355,10 @@ abstract class AppRepository {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     try {
-      final before = await cacheBytes().catchError((Object _) => -1);
+      // 不测大小：全树遍历在电视慢存储上可卡数十秒，
+      // 纯为日记不值得拖住退出/冷启动。
       await clearCache().timeout(timeout);
-      final after = await cacheBytes().catchError((Object _) => -1);
-      DiaryService.add('[Cache] 强制清除缓存：$before -> $after 字节');
+      DiaryService.add('[Cache] 强制清除缓存完成');
     } catch (error) {
       // 清缓存失败不阻止退出，但记日记可查（崩溃日志导出含日记）。
       DiaryService.add('[Cache] 强制清除缓存失败：$error');
@@ -645,6 +646,9 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<void> cancelCatalog() => _cancelReads('catalog-');
+
+  @override
+  Future<void> cancelCategories() => _cancelReads('categories-');
   @override
   Future<void> cancelSuggestions() => _cancelReads('suggestions');
   @override
@@ -1205,7 +1209,17 @@ class NativeRepository extends AppRepository {
         input['incognito'] = access!.locked ? 'off' : access!.incognitoBrowse;
       }
       final body = jsonEncode(input);
-      final response = await (nativeRequest ?? _NativeWorkers.request)(body).timeout(
+      // cancelRead 是纯内存操作：主 isolate 直达 FFI，不排
+      // worker 队。慢 JAR 占满 12 个 worker 时取消若也排队，
+      // 旧请求占额不放、连切源就报「请求较多」。
+      final response = await (action == 'cancelRead' &&
+                  nativeRequest == null
+              ? Future.value(
+                  jsonDecode(_nativeRequest(body))
+                      as Map<String, dynamic>,
+                )
+              : (nativeRequest ?? _NativeWorkers.request)(body))
+          .timeout(
         Duration(
           seconds: action == 'moveDownloads' || action == 'deleteAllData'
               ? 620

@@ -14,6 +14,7 @@ import '../../android_exo_player.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import 'audio_artwork.dart';
+import '../widgets/cover_image.dart';
 import 'playback_handle.dart';
 
 class PlayerVideo extends StatelessWidget {
@@ -69,8 +70,11 @@ class PlayerVideo extends StatelessWidget {
         builder: (context, snapshot) => LayoutBuilder(
           builder: (context, constraints) {
             final box = constraints.biggest;
-            final source = videoDisplaySize(snapshot.requireData);
-            final size = source == null || !box.isFinite || box.isEmpty
+            // params 未到时按已知宽高比（未知 9/16）定尺寸，
+            // 不全屏拉伸一帧再收缩跳变。
+            final source = videoDisplaySize(snapshot.requireData) ??
+                Size(session.aspectRatio * 100, 100);
+            final size = !box.isFinite || box.isEmpty
                 ? box
                 : fit.size(box, source, ratio);
             final fits =
@@ -94,16 +98,27 @@ class PlayerVideo extends StatelessWidget {
                     ),
                   );
             final output = size * ratio;
+            final Widget surface;
             if (!Platform.isWindows ||
                 controller == null ||
                 !output.isFinite ||
                 output.isEmpty) {
-              return sized;
+              surface = sized;
+            } else {
+              surface = _OutputSize(
+                controller: controller,
+                box: output,
+                child: sized,
+              );
             }
-            return _OutputSize(
-              controller: controller,
-              box: output,
-              child: sized,
+            // 首帧前封面垫底：亮封面→纯黑→首帧的硬切闪
+            // 由封面淡出盖住（换型/旋转也在封面下完成）。
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                surface,
+                _CoverVeil(session: session, player: player),
+              ],
             );
           },
         ),
@@ -400,4 +415,64 @@ class _VideoOutput {
           .catchError((Object _) {}),
     );
   }
+}
+
+
+/// 首帧封面幕：播放真正开始（playing 且不缓冲、宽高比
+/// 已知）后淡出一次，之后不再盖（暂停不回盖）。
+class _CoverVeil extends StatefulWidget {
+  const _CoverVeil({required this.session, required this.player});
+  final PlaybackSession session;
+  final Player player;
+
+  @override
+  State<_CoverVeil> createState() => _CoverVeilState();
+}
+
+class _CoverVeilState extends State<_CoverVeil> {
+  bool _revealed = false;
+  final _subscriptions = <StreamSubscription<dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_check);
+    _subscriptions.add(widget.player.stream.playing.listen((_) => _check()));
+    _subscriptions.add(
+      widget.player.stream.buffering.listen((_) => _check()),
+    );
+    _check();
+  }
+
+  void _check() {
+    if (_revealed || !mounted) return;
+    final state = widget.player.state;
+    if (widget.session.aspectKnown && state.playing && !state.buffering) {
+      setState(() => _revealed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_check);
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: AnimatedOpacity(
+      opacity: _revealed ? 0 : 1,
+      duration: const Duration(milliseconds: 180),
+      child: DramaCover(
+        drama: widget.session.detail.drama,
+        radius: 0,
+        details: false,
+        placeholderColor: Colors.black,
+        placeholderIcon: false,
+      ),
+    ),
+  );
 }

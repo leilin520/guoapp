@@ -34,8 +34,24 @@ func (engine *nativeEngine) beginRead(ctx context.Context, input nativeInput) (c
 	if previous.cancel != nil {
 		previous.cancel()
 	}
-	if engine.readCount >= 16 || len(engine.reads) >= 128 && previous.sequence == 0 {
-		return nil, nil, errors.New("正在处理的请求较多，请稍后重试")
+	if engine.readCount >= 24 || len(engine.reads) >= 128 && previous.sequence == 0 {
+		// 满额先取消最旧的其他 session（多为连切源留下的
+		// 慢 JAR 旧请求），而不是直接拒掉用户当前请求；
+		// 被取消者 ctx 结束后自行释放计数。
+		oldestKey := ""
+		var oldest time.Time
+		for key, request := range engine.reads {
+			if key == input.Session || request.cancel == nil {
+				continue
+			}
+			if oldestKey == "" || request.updated.Before(oldest) {
+				oldestKey, oldest = key, request.updated
+			}
+		}
+		if oldestKey == "" {
+			return nil, nil, errors.New("正在处理的请求较多，请稍后重试")
+		}
+		engine.reads[oldestKey].cancel()
 	}
 	work, cancel := context.WithCancel(ctx)
 	engine.reads[input.Session] = nativeReadRequest{sequence: input.Sequence, cancel: cancel, updated: time.Now()}

@@ -90,6 +90,20 @@ const livePlaybackRouteName = 'live-playback';
 /// 漫画阅读器路由名：左边缘右滑归翻上一页，不做返回。
 const comicReaderRouteName = 'comic-reader';
 
+/// 边缘返回与系统手势返回去重：Flyme 等系统手势返回未必
+/// 发 PointerCancel，pointer-up 与系统 back 可能都送达，
+/// 一次手势被数两次（弹详情+武装/执行退出回桌面）。
+/// 边缘返回后 600ms 内 shell 忽略系统 back。
+abstract final class EdgeBackGuard {
+  static DateTime? _lastEdgeBackAt;
+  static void mark() => _lastEdgeBackAt = DateTime.now();
+  static bool get justReturned {
+    final at = _lastEdgeBackAt;
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(milliseconds: 600);
+  }
+}
+
 /// 左边缘 28px 内起滑、右移过 64px 且纵移不过半、松手时返回。
 /// 松手判定（非移动中触发）：拖一半可往回拖取消；Android
 /// 系统手势返回先取消指针时也不会与系统 back 叠加连退。
@@ -148,6 +162,7 @@ class _EdgeBackGestureState extends State<_EdgeBackGesture> {
     if (delta.dx < 64 || delta.dy.abs() > delta.dx / 2) return;
     final navigator = Navigator.maybeOf(context);
     if (navigator != null && navigator.canPop()) {
+      EdgeBackGuard.mark();
       navigator.maybePop();
     }
   }
