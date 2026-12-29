@@ -44,12 +44,17 @@ class PortraitPlayerPage extends StatefulWidget {
     this.onFullscreen,
     this.onShortcutFullscreen,
     this.onMiniWindow,
+    this.adaptiveFullscreen = false,
   });
   final LocalStore store;
   final PlaybackHandle handle;
   final VoidCallback? onFullscreen;
   final VoidCallback? onShortcutFullscreen;
   final VoidCallback? onMiniWindow;
+
+  /// 手机/平板自适应全屏：系统栏恢复由 PlaybackPage 退出时
+  /// 统一做，本页 dispose 不恢复，防切横屏页时栏回弹 resize。
+  final bool adaptiveFullscreen;
 
   @override
   State<PortraitPlayerPage> createState() => _PortraitPlayerPageState();
@@ -134,7 +139,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _hintTimer?.cancel();
     _seekTimer?.cancel();
     _idleTimer?.cancel();
-    if (_immersive) {
+    if (_immersive && !widget.adaptiveFullscreen) {
       unawaited(
         SystemChrome.setEnabledSystemUIMode(
           SystemUiMode.edgeToEdge,

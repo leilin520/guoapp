@@ -182,11 +182,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _panel = null;
     _visible = true;
     _scheduleHide();
-    unawaited(
-      SystemChrome.setEnabledSystemUIMode(
-        full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
-      ).catchError((Object _) {}),
-    );
+    // 延到下一帧再隐/显栏：与入场旋转 resize 同帧叠加会
+    // 放大窗口表面同步 ANR 窗口。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _full != full) return;
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
+      );
+    });
   }
 
   @override
@@ -214,11 +219,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       if (!widget.adaptiveFullscreen) {
         unawaited(AppDevice.releaseOrientation());
       }
-      unawaited(
-        SystemChrome.setEnabledSystemUIMode(
-          SystemUiMode.edgeToEdge,
-        ).catchError((Object _) {}),
-      );
+      if (!widget.adaptiveFullscreen) {
+        unawaited(
+          SystemChrome.setEnabledSystemUIMode(
+            SystemUiMode.edgeToEdge,
+          ).catchError((Object _) {}),
+        );
+      }
     }
     super.dispose();
   }

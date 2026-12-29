@@ -1,7 +1,6 @@
 package com.guoapp
 
 import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.android.FlutterSurfaceView
 import android.Manifest
 import android.app.UiModeManager
 import android.app.ActivityManager
@@ -39,7 +38,6 @@ import android.util.Rational
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.OrientationEventListener
-import android.view.SurfaceHolder
 import android.view.WindowManager
 import android.provider.Settings
 import androidx.annotation.ChecksSdkIntAtLeast
@@ -51,7 +49,6 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 
-private const val SURFACE_RESIZE_REDRAW_WAIT_MS = 100L
 private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
@@ -363,38 +360,6 @@ class MainActivity : FlutterActivity() {
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
         pictureInPictureReceiver = null
         super.onDestroy()
-    }
-
-    override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
-        super.onFlutterSurfaceViewCreated(flutterSurfaceView)
-        flutterSurfaceView.holder.addCallback(SurfaceResizeRedrawWait())
-    }
-
-    private class SurfaceResizeRedrawWait : SurfaceHolder.Callback2 {
-        private val handler = Handler(Looper.getMainLooper())
-        private var size: Pair<Int, Int>? = null
-        private var resized = false
-
-        override fun surfaceCreated(holder: SurfaceHolder) {}
-
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            val next = width to height
-            resized = size != null && size != next
-            size = next
-        }
-
-        override fun surfaceDestroyed(holder: SurfaceHolder) {
-            size = null
-            resized = false
-        }
-
-        override fun surfaceRedrawNeeded(holder: SurfaceHolder) {}
-
-        override fun surfaceRedrawNeededAsync(holder: SurfaceHolder, drawingFinished: Runnable) {
-            if (!resized) return drawingFinished.run()
-            resized = false
-            handler.postDelayed(drawingFinished, SURFACE_RESIZE_REDRAW_WAIT_MS)
-        }
     }
 
     override fun onPause() {

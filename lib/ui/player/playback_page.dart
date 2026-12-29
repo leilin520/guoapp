@@ -198,6 +198,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
       // 手机模式锁竖屏、平板自由旋转（releaseOrientation）。
       _adaptiveOrientation = null;
       unawaited(AppDevice.releaseOrientation());
+      // 子页 dispose 对 adaptive 豁免恢复系统栏（防横竖页
+      // 切换时旧页把栏顶回来多一次 resize），退出播放时
+      // 由这里统一恢复。
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
+      );
     }
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -251,7 +259,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
   /// 各自释放会覆盖刚申的新方向。
   void _syncAdaptiveOrientation() {
     if (!_depsReady || desktopPlatform || widget.liveSwitch != null) return;
-    final desired = _televisionCached || _audio
+    // 尺寸未知时不申方向：先锁竖、尺寸到达再翻横会双旋转
+    // 双 resize，与入场隐栏/换页叠加易触发窗口表面同步
+    // ANR。等 aspectKnown 后一次申对。
+    final desired = _televisionCached || _audio || !_session.aspectKnown
         ? null
         : _wideVideo
         ? PlayerOrientation.lockedLandscape
@@ -827,6 +838,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         PortraitPlayerPage(
           store: widget.store,
           handle: widget.handle,
+          adaptiveFullscreen: true,
           onMiniWindow: mini,
         ),
       FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
