@@ -20,7 +20,10 @@ import '../widgets/status_view.dart';
 /// 数据与封面同源，见 discover_feed.dart）的横幅轮播 +
 /// 横滑分区（今日剧集/热门电影/剧集/综艺/正在热映等），
 /// 评分角标。
-/// 背景与其它界面一致（全局自定义背景/毛玻璃透出）。
+/// 背景不要图片（lei 2026-12-30，参考视频）：上方推荐封面
+/// 铺满整个屏幕，下方渐隐到按封面色调提取的纯色背景，
+/// 剧名放大、简介等信息在下边，分区都排在这个色调背景上；
+/// 轮播切换时背景色随当前推荐色调平滑更换。
 /// 右上角搜索按钮进全局搜索、旁边刷新按钮；点条目按片名全局搜索播放。
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({super.key, required this.store});
@@ -40,6 +43,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
   // 后台 animateToPage 的构建/栅格，回来也不跳页。build 里
   // 订阅这两个信号，变化时自动重建刷新此标记。
   var _bannerVisible = true;
+  // 当前推荐封面提取的背景色调（null=还没提取到，用主题底色）。
+  Color? _tone;
+  final _tones = <String, Color>{};
 
   @override
   void initState() {
@@ -61,11 +67,19 @@ class _DiscoverPageState extends State<DiscoverPage> {
     try {
       final feed = await loadDiscoverFeed(force: force);
       if (!mounted) return;
+      // 首图色调先提取再上屏，背景不先闪主题底色再变色。
+      if (feed.banner.isNotEmpty && _tone == null) {
+        final tone = await _toneOf(feed.banner.first)
+            .timeout(const Duration(milliseconds: 900), onTimeout: () => null);
+        if (!mounted) return;
+        if (tone != null) _tone = tone;
+      }
       setState(() {
         _feed = feed;
         _loading = false;
       });
       _armBanner();
+      _prefetchTones(feed.banner);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -91,6 +105,66 @@ class _DiscoverPageState extends State<DiscoverPage> {
     });
   }
 
+  /// 从封面提取背景色调：取图主色后压到深色区间，
+  /// 保证白字可读、又保留封面的色相（红海报红底、紫海报紫底）。
+  Future<Color?> _toneOf(DiscoverItem item) async {
+    final cached = _tones[item.id];
+    if (cached != null) return cached;
+    if (item.cover.isEmpty) return null;
+    try {
+      final scheme = await ColorScheme.fromImageProvider(
+        provider: ResizeImage(
+          NetworkImage(
+            item.cover,
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+                  'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
+                  'Mobile/15E148 Safari/604.1',
+              if (item.referer.isNotEmpty) 'Referer': item.referer,
+            },
+          ),
+          width: 72,
+          height: 72,
+        ),
+        brightness: Brightness.dark,
+      );
+      final hsl = HSLColor.fromColor(scheme.primary);
+      final tone = hsl
+          .withLightness(hsl.lightness.clamp(0.20, 0.30))
+          .withSaturation(hsl.saturation.clamp(0.38, 0.72))
+          .toColor();
+      _tones[item.id] = tone;
+      return tone;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _prefetchTones(List<DiscoverItem> items) async {
+    for (final item in items) {
+      if (!mounted) return;
+      await _toneOf(item);
+    }
+  }
+
+  void _applyTone(DiscoverItem item) {
+    final cached = _tones[item.id];
+    if (cached != null) {
+      if (cached != _tone) setState(() => _tone = cached);
+      return;
+    }
+    _toneOf(item).then((tone) {
+      if (!mounted || tone == null) return;
+      final feed = _feed;
+      if (feed == null || feed.banner.isEmpty) return;
+      if (feed.banner[_bannerIndex.clamp(0, feed.banner.length - 1)].id ==
+          item.id) {
+        setState(() => _tone = tone);
+      }
+    });
+  }
+
   void _openSearch([String query = '']) {
     openPage<void>(
       context,
@@ -110,33 +184,64 @@ class _DiscoverPageState extends State<DiscoverPage> {
         (ModalRoute.isCurrentOf(context) ?? true);
     final form = AppScope.formFactorOf(context);
     final inset = form == FormFactor.phone ? 16.0 : 32.0;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            PageHeader(
-              height: form == FormFactor.phone ? 52 : null,
-              title: tr('发现'),
-              actions: [
-                BarButton(
-                  icon: Icons.refresh_rounded,
-                  tooltip: tr('刷新'),
-                  onPressed: _loading ? null : () => _load(force: true),
-                ),
-                const SizedBox(width: 8),
-                BarButton(
-                  icon: Icons.search_rounded,
-                  tooltip: tr('搜索'),
-                  onPressed: () => _openSearch(),
-                ),
-              ],
+    final base = Theme.of(context);
+    final tone = _tone;
+    // 背景不要图片：不透明色调底盖住全局背景图；提取到
+    // 色调后整页切深色文字（白字排在色调底上）。
+    final theme = tone == null
+        ? base
+        : base.copyWith(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: tone,
+              brightness: Brightness.dark,
             ),
-            if (_loading && _feed != null)
-              const LinearProgressIndicator(minHeight: 2)
-            else
-              const SizedBox(height: 2),
-            Expanded(child: _body(inset)),
+            textTheme: base.textTheme.apply(
+              bodyColor: Colors.white,
+              displayColor: Colors.white,
+            ),
+          );
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOutCubic,
+                color: tone ?? base.colorScheme.surface,
+              ),
+            ),
+            _body(inset),
+            SafeArea(
+              bottom: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PageHeader(
+                    height: form == FormFactor.phone ? 52 : null,
+                    title: tr('发现'),
+                    actions: [
+                      BarButton(
+                        icon: Icons.refresh_rounded,
+                        tooltip: tr('刷新'),
+                        onPressed: _loading
+                            ? null
+                            : () => _load(force: true),
+                      ),
+                      const SizedBox(width: 8),
+                      BarButton(
+                        icon: Icons.search_rounded,
+                        tooltip: tr('搜索'),
+                        onPressed: () => _openSearch(),
+                      ),
+                    ],
+                  ),
+                  if (_loading && _feed != null)
+                    const LinearProgressIndicator(minHeight: 2),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -146,17 +251,21 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Widget _body(double inset) {
     final feed = _feed;
     if (feed == null) {
-      if (_loading) return StatusView.loading(title: tr('正在加载'));
-      return StatusView(
-        title: tr('发现内容加载失败'),
-        message: tr('检查网络后重试'),
-        icon: Icons.cloud_off_rounded,
-        action: tr('重试'),
-        onAction: () => _load(force: true),
+      if (_loading) {
+        return SafeArea(child: StatusView.loading(title: tr('正在加载')));
+      }
+      return SafeArea(
+        child: StatusView(
+          title: tr('发现内容加载失败'),
+          message: tr('检查网络后重试'),
+          icon: Icons.cloud_off_rounded,
+          action: tr('重试'),
+          onAction: () => _load(force: true),
+        ),
       );
     }
     return ListView(
-      padding: EdgeInsets.only(bottom: 110),
+      padding: const EdgeInsets.only(bottom: 110),
       children: [
         if (feed.banner.isNotEmpty) _banner(feed.banner, inset),
         for (final section in feed.sections) ...[
@@ -183,201 +292,154 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
-  /// 发现页上方大幅推荐：封面四周 alpha 渐隐溶于背景
-  /// （lei 2026-12-30），无圆角卡片/硬边框。横向+纵向
-  /// 两层 dstIn S 曲线渐变相乘，边缘斜率近 0 不出硬线；
-  /// 标题/评分文字层在遮罩之外，不被羽化吃掉。
+  /// 发现页上方大幅推荐（lei 2026-12-30 参考视频）：封面
+  /// 铺满整个屏幕，下方渐隐到背景色调相连（只留下方相连，
+  /// 上/左/右抵边），剧名放大居中、评分/简介/演员等信息
+  /// 放下边，指示点在其下；分区排在同一色调背景上。
   Widget _banner(List<DiscoverItem> items, double inset) {
-    final colors = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final form = AppScope.formFactorOf(context);
+    final tone = _tone ?? Theme.of(context).colorScheme.surface;
     final current = items[_bannerIndex.clamp(0, items.length - 1)];
-    return Column(
-      children: [
-        AspectRatio(
-          aspectRatio: 16 / 10,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (rect) => const LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  stops: [
-                    0, 0.025, 0.055, 0.09, 0.13,
-                    0.87, 0.91, 0.945, 0.975, 1,
-                  ],
-                  colors: [
-                    Colors.transparent,
-                    Color(0x1AFFFFFF),
-                    Color(0x6BFFFFFF),
-                    Color(0xC9FFFFFF),
-                    Colors.white,
-                    Colors.white,
-                    Color(0xC9FFFFFF),
-                    Color(0x6BFFFFFF),
-                    Color(0x1AFFFFFF),
-                    Colors.transparent,
-                  ],
-                ).createShader(rect),
-                child: ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (rect) => const LinearGradient(
+    final height = form == FormFactor.phone
+        ? (size.height * 0.84).clamp(540.0, 820.0)
+        : (size.height * 0.86).clamp(500.0, 780.0);
+    return SizedBox(
+      height: height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _bannerController,
+            itemCount: items.length,
+            onPageChanged: (i) {
+              setState(() => _bannerIndex = i);
+              _applyTone(items[i]);
+            },
+            itemBuilder: (_, i) {
+              final item = items[i];
+              return InkWell(
+                onTap: () => _openSearch(item.title),
+                child: _cover(
+                  item,
+                  decodeWidth: 1080,
+                  backdrop: size.width > size.height * 1.1,
+                ),
+              );
+            },
+          ),
+          // 下方渐隐到背景色：与 AnimatedContainer 同时长
+          // 同曲线，轮播换色时渐变与底色同步，不出接缝带。
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    stops: [
-                      0, 0.03, 0.07, 0.11, 0.15,
-                      0.80, 0.87, 0.92, 0.96, 1,
-                    ],
+                    stops: const [0, 0.38, 0.62, 0.82, 1],
                     colors: [
+                      Colors.black.withValues(alpha: 0.28),
                       Colors.transparent,
-                      Color(0x1AFFFFFF),
-                      Color(0x6BFFFFFF),
-                      Color(0xC9FFFFFF),
-                      Colors.white,
-                      Colors.white,
-                      Color(0xC9FFFFFF),
-                      Color(0x6BFFFFFF),
-                      Color(0x1AFFFFFF),
-                      Colors.transparent,
+                      tone.withValues(alpha: 0.45),
+                      tone.withValues(alpha: 0.88),
+                      tone,
                     ],
-                  ).createShader(rect),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: PageView.builder(
-                      controller: _bannerController,
-                      itemCount: items.length,
-                      onPageChanged: (i) =>
-                          setState(() => _bannerIndex = i),
-                      itemBuilder: (_, i) {
-                        final item = items[i];
-                        return InkWell(
-                          onTap: () => _openSearch(item.title),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              _cover(item, decodeWidth: 900, backdrop: true),
-                              const DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0x1A000000),
-                                      Color(0x00000000),
-                                      Color(0x99000000),
-                                    ],
-                                    stops: [0, 0.45, 1],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
                   ),
                 ),
               ),
-              Positioned(
-                left: inset + 8,
-                right: inset + 8,
-                bottom: 30,
-                child: IgnorePointer(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: Column(
-                      key: ValueKey(current.title),
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+            ),
+          ),
+          Positioned(
+            left: inset,
+            right: inset,
+            bottom: 20,
+            child: IgnorePointer(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                child: Column(
+                  key: ValueKey(current.title),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      current.title,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: form == FormFactor.phone ? 40 : 48,
+                        height: 1.15,
+                        fontWeight: FontWeight.w800,
+                        shadows: const [
+                          Shadow(color: Color(0x66000000), blurRadius: 12),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          current.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w800,
-                            shadows: [
-                              Shadow(
-                                color: Color(0x99000000),
-                                blurRadius: 10,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            if (current.rating > 0) ...[
-                              _ratingChip(current),
-                              const SizedBox(width: 8),
-                            ],
-                            Expanded(
-                              child: Text(
-                                current.subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Color(0xE6FFFFFF),
-                                  fontSize: 13,
-                                  shadows: [
-                                    Shadow(
-                                      color: Color(0x99000000),
-                                      blurRadius: 8,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (current.actors.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            current.actors.take(3).join(' / '),
+                        if (current.rating > 0) ...[
+                          _ratingChip(current),
+                          const SizedBox(width: 8),
+                        ],
+                        Flexible(
+                          child: Text(
+                            current.subtitle,
                             maxLines: 1,
+                            textAlign: TextAlign.center,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Color(0xB3FFFFFF),
-                              fontSize: 12,
-                              shadows: [
-                                Shadow(
-                                  color: Color(0x99000000),
-                                  blurRadius: 8,
-                                ),
-                              ],
+                              color: Color(0xE6FFFFFF),
+                              fontSize: 14,
                             ),
                           ),
-                        ],
+                        ),
                       ],
                     ),
-                  ),
+                    if (current.actors.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        current.actors.take(4).join(' / '),
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xB3FFFFFF),
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < items.length; i++)
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            width: i == _bannerIndex ? 18 : 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: i == _bannerIndex
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.35),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 2),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (var i = 0; i < items.length; i++)
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                width: i == _bannerIndex ? 18 : 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: i == _bannerIndex
-                      ? colors.primary
-                      : colors.onSurfaceVariant.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-          ],
-        ),
-      ],
+        ],
+      ),
     );
   }
 

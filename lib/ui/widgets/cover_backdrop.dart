@@ -8,6 +8,38 @@ import '../app_scope.dart';
 import 'cover_image.dart';
 import 'motion/motion_widgets.dart';
 
+/// 真 smoothstep alpha 渐变（dstIn 羽化用）：[from]→[to] 区间
+/// alpha 按 x²(3-2x) 平滑变化，两端斜率均为 0，区间外恒定。
+/// [invert] 时由不透明渐隐到透明。17 个停靠点逼近曲线，
+/// 相邻段斜率差极小，不会在停靠点/渐隐末端叠出马赫带竖线
+/// （lei 2026-12-30 桌面详情封面左边有线：旧手写 6 停靠点
+/// 在 0.36/0.64 等拐点斜率突变，与毛玻璃背景叠出硬线，
+/// 不是封面本身的问题）。
+LinearGradient smoothAlphaGradient({
+  required Alignment begin,
+  required Alignment end,
+  required double from,
+  required double to,
+  bool invert = false,
+}) {
+  const steps = 16;
+  final stops = <double>[];
+  final colors = <Color>[];
+  for (var i = 0; i <= steps; i++) {
+    final t = i / steps;
+    stops.add(t);
+    final x = ((t - from) / (to - from)).clamp(0.0, 1.0);
+    final s = x * x * (3 - 2 * x);
+    colors.add(Colors.white.withValues(alpha: invert ? 1 - s : s));
+  }
+  return LinearGradient(
+    begin: begin,
+    end: end,
+    stops: stops,
+    colors: colors,
+  );
+}
+
 class CoverBackdrop extends StatelessWidget {
   const CoverBackdrop({
     super.key,

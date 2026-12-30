@@ -974,9 +974,19 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  List<Widget> _followActions(Drama drama, _Metrics m) => [
-    // 收藏按钮全圆角胶囊（radius 不传即 height/2）。
-    FollowPill(store: widget.store, drama: drama, height: m.follow),
+  List<Widget> _followActions(
+    Drama drama,
+    _Metrics m, {
+    bool iconOnly = false,
+  }) => [
+    // 收藏按钮全圆角胶囊（radius 不传即 height/2）；桌面
+    // 详情只留图标（lei 2026-12-30）。
+    FollowPill(
+      store: widget.store,
+      drama: drama,
+      height: m.follow,
+      iconOnly: iconOnly,
+    ),
     if (widget.store.canManageOtherFollows)
       FocusRing(
         radius: m.follow / 2,
@@ -1182,8 +1192,8 @@ class _DetailPageState extends State<DetailPage> {
           runSpacing: 10,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ..._followActions(drama, m),
-            if (_canDownload) _downloadButton(m),
+            ..._followActions(drama, m, iconOnly: true),
+            if (_canDownload) _downloadButton(m, iconOnly: true),
           ],
         ),
         if (synopsis != null)
@@ -1348,36 +1358,22 @@ class _DetailPageState extends State<DetailPage> {
       height: width * 1.5,
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => const LinearGradient(
+        // 真 smoothstep 羽化（见 smoothAlphaGradient）：旧手写
+        // 停靠点在拐点斜率突变叠出马赫带竖线，现两端斜率 0。
+        shaderCallback: (rect) => smoothAlphaGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
-          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
-          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
-          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
-          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
-          colors: [
-            Colors.transparent,
-            Color(0x0DFFFFFF),
-            Color(0x2EFFFFFF),
-            Color(0x6BFFFFFF),
-            Color(0xB8FFFFFF),
-            Colors.white,
-          ],
+          from: 0,
+          to: 0.72,
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => const LinearGradient(
+          shaderCallback: (rect) => smoothAlphaGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.45, 0.62, 0.78, 0.90, 1],
-            colors: [
-              Colors.white,
-              Color(0xF0FFFFFF),
-              Color(0xB8FFFFFF),
-              Color(0x61FFFFFF),
-              Colors.transparent,
-            ],
+            from: 0.40,
+            to: 1,
+            invert: true,
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,
@@ -2191,23 +2187,43 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _downloadButton(_Metrics m) => FocusRing(
+  Widget _downloadButton(_Metrics m, {bool iconOnly = false}) => FocusRing(
     radius: m.button / 2,
-    child: FilledButton.tonalIcon(
-      onPressed: _ready ? _download : null,
-      style: FilledButton.styleFrom(
-        minimumSize: Size(0, m.button),
-        shape: const StadiumBorder(),
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        iconSize: m.buttonIcon - 2,
-        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-          fontSize: m.buttonText - 1,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      icon: const Icon(Icons.download_rounded),
-      label: Text(tr('下载选集')),
-    ),
+    // 桌面详情只留图标（lei 2026-12-30），tooltip/语义保留。
+    child: iconOnly
+        ? Tooltip(
+            message: tr('下载选集'),
+            child: Semantics(
+              label: tr('下载选集'),
+              button: true,
+              excludeSemantics: true,
+              child: FilledButton.tonal(
+                onPressed: _ready ? _download : null,
+                style: FilledButton.styleFrom(
+                  minimumSize: Size(m.button * 1.35, m.button),
+                  shape: const StadiumBorder(),
+                  padding: EdgeInsets.zero,
+                  iconSize: m.buttonIcon - 2,
+                ),
+                child: const Icon(Icons.download_rounded),
+              ),
+            ),
+          )
+        : FilledButton.tonalIcon(
+            onPressed: _ready ? _download : null,
+            style: FilledButton.styleFrom(
+              minimumSize: Size(0, m.button),
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              iconSize: m.buttonIcon - 2,
+              textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                fontSize: m.buttonText - 1,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            icon: const Icon(Icons.download_rounded),
+            label: Text(tr('下载选集')),
+          ),
   );
 
   Widget _episodeStatus(DramaDetails details, {bool autofocus = false}) =>

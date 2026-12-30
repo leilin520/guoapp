@@ -448,36 +448,22 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       height: _gallery ? width * .75 : width * 1.5,
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => const LinearGradient(
+        // 真 smoothstep 羽化（见 smoothAlphaGradient）：旧手写
+        // 停靠点在拐点斜率突变叠出马赫带竖线，现两端斜率 0。
+        shaderCallback: (rect) => smoothAlphaGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
-          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
-          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
-          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
-          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
-          colors: [
-            Colors.transparent,
-            Color(0x0DFFFFFF),
-            Color(0x2EFFFFFF),
-            Color(0x6BFFFFFF),
-            Color(0xB8FFFFFF),
-            Colors.white,
-          ],
+          from: 0,
+          to: 0.72,
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => const LinearGradient(
+          shaderCallback: (rect) => smoothAlphaGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.45, 0.62, 0.78, 0.90, 1],
-            colors: [
-              Colors.white,
-              Color(0xF0FFFFFF),
-              Color(0xB8FFFFFF),
-              Color(0x61FFFFFF),
-              Colors.transparent,
-            ],
+            from: 0.40,
+            to: 1,
+            invert: true,
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,

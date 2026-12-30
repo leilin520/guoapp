@@ -65,6 +65,7 @@ class FollowPill extends StatelessWidget {
     this.onToggled,
     this.focusNode,
     this.fillWidth = false,
+    this.iconOnly = false,
   });
   final LocalStore store;
   final Drama drama;
@@ -73,6 +74,10 @@ class FollowPill extends StatelessWidget {
   final VoidCallback? onToggled;
   final FocusNode? focusNode;
   final bool fillWidth;
+
+  /// 只留图标不显示文字（桌面/电视详情，lei 2026-12-30）；
+  /// 语义标签保留收藏/已收藏，读屏与 tooltip 不丢。
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -126,6 +131,33 @@ class FollowPill extends StatelessWidget {
         onToggled?.call();
       }
 
+      if (iconOnly) {
+        return FocusRing(
+          radius: corner,
+          child: Tooltip(
+            message: followed ? tr('已收藏') : tr('收藏'),
+            child: Semantics(
+              label: followed ? tr('已收藏，轻点取消') : tr('收藏'),
+              button: true,
+              excludeSemantics: true,
+              child: FilledButton.tonal(
+                key: const ValueKey('follow-toggle'),
+                focusNode: focusNode,
+                onPressed: toggle,
+                style: FilledButton.styleFrom(
+                  minimumSize: Size(height * 1.35, height),
+                  padding: EdgeInsets.zero,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(corner),
+                  ),
+                  iconSize: height * 0.45,
+                ),
+                child: icon,
+              ),
+            ),
+          ),
+        );
+      }
       return FocusRing(
         radius: corner,
         child: fillWidth

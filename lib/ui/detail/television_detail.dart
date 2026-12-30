@@ -10,6 +10,7 @@ import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
@@ -490,36 +491,22 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       height: width * 1.5,
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => const LinearGradient(
+        // 真 smoothstep 羽化（见 smoothAlphaGradient）：旧手写
+        // 停靠点在拐点斜率突变叠出马赫带竖线，现两端斜率 0。
+        shaderCallback: (rect) => smoothAlphaGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
-          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
-          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
-          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
-          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
-          colors: [
-            Colors.transparent,
-            Color(0x0DFFFFFF),
-            Color(0x2EFFFFFF),
-            Color(0x6BFFFFFF),
-            Color(0xB8FFFFFF),
-            Colors.white,
-          ],
+          from: 0,
+          to: 0.72,
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => const LinearGradient(
+          shaderCallback: (rect) => smoothAlphaGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.45, 0.62, 0.78, 0.90, 1],
-            colors: [
-              Colors.white,
-              Color(0xF0FFFFFF),
-              Color(0xB8FFFFFF),
-              Color(0x61FFFFFF),
-              Colors.transparent,
-            ],
+            from: 0.40,
+            to: 1,
+            invert: true,
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,
@@ -1141,6 +1128,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       final (icon, label, weight, padding, _) = buttons[index];
       // 电视播放按钮放大独占一行；其余保持原大小下一行。
       final big = !widget.touchMode && index == 0;
+      // 电视收藏按钮删文字只留图标（lei 2026-12-30，同桌面）；
+      // 简介等其余按钮文字保留。语义/tooltip 仍报收藏状态。
+      final iconOnly = !widget.touchMode && index == 1;
       return Builder(
         builder: (context) {
           final focused = _focused(_Row.actions) && _action == index;
@@ -1155,17 +1145,32 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             height: big ? 62 : 40,
             padding: big ? 72 : padding,
             onTap: () => _tap(_Row.actions, index),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: big ? 10 : 8,
-              children: [
-                Icon(icon, size: big ? 22 : 16, color: color),
-                Text(
-                  label,
-                  style: _text(big ? 18 : 15, big ? 24 : 20, color, weight),
-                ),
-              ],
-            ),
+            child: iconOnly
+                ? Tooltip(
+                    message: label,
+                    child: Semantics(
+                      label: label,
+                      button: true,
+                      excludeSemantics: true,
+                      child: Icon(icon, size: 18, color: color),
+                    ),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: big ? 10 : 8,
+                    children: [
+                      Icon(icon, size: big ? 22 : 16, color: color),
+                      Text(
+                        label,
+                        style: _text(
+                          big ? 18 : 15,
+                          big ? 24 : 20,
+                          color,
+                          weight,
+                        ),
+                      ),
+                    ],
+                  ),
           );
         },
       );
