@@ -427,7 +427,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: info),
-                    SizedBox(width: coverWidth * .78),
+                    SizedBox(width: coverWidth * .88),
                   ],
                 ),
               ],
@@ -448,21 +448,22 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       height: _gallery ? width * .75 : width * 1.5,
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
-        // 真 smoothstep 羽化（见 smoothAlphaGradient）：旧手写
-        // 停靠点在拐点斜率突变叠出马赫带竖线，现两端斜率 0。
+        // 只羽化边缘（lei 2026-12-30：宽羽化把人虚没了，
+        // 且渐变中段与毛玻璃叠出竖线）：左缘留 2% 全透明
+        // 边距消图层边界线，16% 处已完全清晰。
         shaderCallback: (rect) => smoothAlphaGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          from: 0,
-          to: 0.72,
+          from: 0.02,
+          to: 0.16,
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => smoothAlphaGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            from: 0.40,
-            to: 1,
+            from: 0.72,
+            to: 0.98,
             invert: true,
           ).createShader(rect),
           child: Stack(
