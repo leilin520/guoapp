@@ -1216,7 +1216,7 @@ class _DetailPageState extends State<DetailPage> {
             child: CoverBackdrop(
               drama: drama,
               sigma: 36,
-              opacity: dark ? 0.78 : 0.68,
+              opacity: 1, // 不透明：半透明时自定义背景花纹透过遮罩缝显形（lei 2026-12-30）
               overlay: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,

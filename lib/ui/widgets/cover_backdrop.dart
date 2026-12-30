@@ -64,6 +64,9 @@ class CoverBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
+        // 不透底：模糊层半透明时下层自定义背景花纹会透过
+        // 遮罩与清晰封面交界的缝显形（lei 2026-12-30 竖线）。
+        fallback,
         ClipRect(
           child: FittedBox(
             fit: BoxFit.cover,

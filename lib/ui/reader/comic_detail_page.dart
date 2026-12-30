@@ -177,10 +177,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   child: CoverBackdrop(
                     drama: drama,
                     sigma: 36,
-                    opacity: Theme.of(context).brightness ==
-                            Brightness.dark
-                        ? 0.78
-                        : 0.68,
+                    opacity: 1, // 不透明，防自定义背景透过遮罩缝（同桌面详情）
                     overlay: LinearGradient(
                       begin: Alignment.centerLeft,
                       end: Alignment.centerRight,
