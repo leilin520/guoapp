@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -21,6 +22,15 @@ type nativeProbeResult struct {
 }
 
 const nativeProbeLimit = 512 << 10
+
+// 慢线路早停门槛：已采到足够样本（128KB 且耗时 ≥600ms）后
+// 速度估计已稳定，继续读满 512KB 只费流量/电量并拖慢探活
+// 排序。快线路（600ms 内读满）与播放列表仍读满上限，
+// 估计口径不变。
+const (
+	nativeProbeEarlyStopBytes   = 128 << 10
+	nativeProbeEarlyStopElapsed = 600 * time.Millisecond
+)
 
 // nativeProbeSlots 全局限制同时探活的线路数：详情页与播放页
 // 可能同时探活，Dart 侧各自并发 3 条会叠加成 6 路
@@ -156,7 +166,7 @@ func (engine *nativeEngine) probeFetch(ctx context.Context, source string, media
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		return nil, "", "", 0, 0, errors.New("媒体返回 HTTP " + response.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, nativeProbeLimit))
+	body, err := readProbeBody(response.Body, response.Header.Get("Content-Type"), start)
 	elapsed := time.Since(start)
 	if err != nil && len(body) == 0 {
 		return nil, "", "", 0, 0, errors.New("读取媒体失败")
@@ -166,4 +176,42 @@ func (engine *nativeEngine) probeFetch(ctx context.Context, source string, media
 		finalURL = response.Request.URL.String()
 	}
 	return body, response.Header.Get("Content-Type"), finalURL, latency, elapsed, nil
+}
+
+// readProbeBody 读取探活响应体（上限 nativeProbeLimit）。
+// 媒体分片满足早停门槛即停读；播放列表（Content-Type 或
+// #EXTM3U 开头）必须读全才能解析分片地址，不早停。
+func readProbeBody(reader io.Reader, contentType string, start time.Time) ([]byte, error) {
+	playlist := strings.Contains(strings.ToLower(contentType), "mpegurl")
+	body := make([]byte, 0, 64<<10)
+	buffer := make([]byte, 32<<10)
+	for len(body) < nativeProbeLimit {
+		chunk := buffer
+		if remaining := nativeProbeLimit - len(body); remaining < len(chunk) {
+			chunk = chunk[:remaining]
+		}
+		count, err := reader.Read(chunk)
+		if count > 0 {
+			body = append(body, chunk[:count]...)
+		}
+		if err != nil {
+			if err == io.EOF {
+				return body, nil
+			}
+			return body, err
+		}
+		if playlist || len(body) < nativeProbeEarlyStopBytes {
+			continue
+		}
+		if time.Since(start) < nativeProbeEarlyStopElapsed {
+			continue
+		}
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\ufeff")))
+		if bytes.HasPrefix(trimmed, []byte("#EXTM3U")) {
+			playlist = true
+			continue
+		}
+		return body, nil
+	}
+	return body, nil
 }

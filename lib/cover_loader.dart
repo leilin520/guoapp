@@ -92,8 +92,9 @@ abstract final class CoverLoader {
 
   /// 同步取已完成资产（无则 null）。控件重建时先查这里，
   /// 命中直接出图，不经 FutureBuilder 的等待帧。
-  static CoverAsset? peek(Drama drama) {
-    final key = stableKey(drama);
+  static CoverAsset? peek(Drama drama) => _peekKey(stableKey(drama));
+
+  static CoverAsset? _peekKey(String key) {
     final asset = _assets.remove(key);
     if (asset != null) _assets[key] = asset;
     return asset;
@@ -132,17 +133,20 @@ abstract final class CoverLoader {
   }
 
   static Future<CoverAsset>? cached(AppRepository repository, Drama drama) {
-    final hit = peek(drama);
+    // stableKey 要 parse URL+正则，同一请求只算一次（网格
+    // 滚动重建时每张封面都会走这里）。
+    final key = stableKey(drama);
+    final hit = _peekKey(key);
     if (hit != null) return Future.value(hit);
     return repository.coverCached(drama)
-        ? _track(repository, drama, stableKey(drama))
+        ? _track(repository, drama, key)
         : null;
   }
 
   static CoverRequest request(AppRepository repository, Drama drama) {
-    final hit = peek(drama);
-    if (hit != null) return CoverRequest._completed(hit);
     final key = stableKey(drama);
+    final hit = _peekKey(key);
+    if (hit != null) return CoverRequest._completed(hit);
     final request = CoverRequest._(() => _track(repository, drama, key));
     // 首屏/切分类一屏约 12 张：整屏立即入队，不再人为
     // +150ms；只有滚动连刷超出整屏的才延迟防浪费。

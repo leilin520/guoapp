@@ -927,7 +927,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final padding = MediaQuery.viewPaddingOf(context);
     final left = math.max(padding.left, 20.0);
     final right = math.max(padding.right, 20.0);
-    final top = math.max(padding.top, 8.0);
+    // macOS 无标题栏，红绿灯叠在左上角：返回行下移到 36
+    // 让开（与侧栏顶部安全区同高），直播/全屏点播同路。
+    final top = math.max(padding.top, macOSPlatform ? 36.0 : 8.0);
     final bottom = math.max(padding.bottom, 8.0);
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
     final ready = session.ready;

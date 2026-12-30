@@ -27,22 +27,21 @@ class DownloadOverview extends ChangeNotifier {
   int _watchers = 0;
   bool _disposed = false;
   List<DownloadJob> _jobs = const [];
-  String _lastSignature = '';
+  // 聚合值随 _replace 一次算好：build/轮询里反复 where/fold
+  // 扫全表（任务多时每 2 秒多遍）纯属浪费。
+  int _active = 0;
+  int _completed = 0;
+  int _completedBytes = 0;
+  bool _hasActiveWork = false;
+  DownloadJob? _current;
 
   bool get available => store.canDownload && repository.supportsDownloads;
   bool get polling => _timer?.isActive ?? false;
   List<DownloadJob> get jobs => _jobs;
-  int get active => _jobs.where((job) => job.active || job.converting).length;
-  int get completed => _jobs.where((job) => job.completed).length;
-  int get completedBytes => _jobs
-      .where((job) => job.completed)
-      .fold(0, (total, job) => total + job.bytes);
-  DownloadJob? get current =>
-      _jobs.where((job) => job.state == 'downloading').firstOrNull ??
-      _jobs.where((job) => job.active).firstOrNull;
-
-  bool get _hasActiveWork =>
-      active > 0 || _jobs.any((job) => job.state == 'removing');
+  int get active => _active;
+  int get completed => _completed;
+  int get completedBytes => _completedBytes;
+  DownloadJob? get current => _current;
 
   bool get _shouldPoll =>
       !_disposed &&
@@ -121,19 +120,49 @@ class DownloadOverview extends ChangeNotifier {
     _replace(const []);
   }
 
-  static String _signature(List<DownloadJob> jobs) => [
-    for (final job in jobs)
-      '${job.id}|${job.state}|${job.progress}|${job.bytes}|${job.total}|'
-          '${job.actualQuality}|${job.error}|${job.drama.title}|'
-          '${job.revision}|${job.danmakuCached}|${job.danmakuCount}',
-  ].join('\n');
+  // 与旧签名字符串同口径的字段比较，但不拼大字符串：
+  // 轮询每 2 秒一次、任务多时旧写法每轮分配整表文本。
+  static bool _sameJobs(List<DownloadJob> a, List<DownloadJob> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i];
+      final y = b[i];
+      if (x.id != y.id ||
+          x.state != y.state ||
+          x.progress != y.progress ||
+          x.bytes != y.bytes ||
+          x.total != y.total ||
+          x.actualQuality != y.actualQuality ||
+          x.error != y.error ||
+          x.drama.title != y.drama.title ||
+          x.revision != y.revision ||
+          x.danmakuCached != y.danmakuCached ||
+          x.danmakuCount != y.danmakuCount) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   void _replace(List<DownloadJob> jobs) {
-    if (identical(jobs, _jobs)) return;
-    final nextSignature = _signature(jobs);
-    if (nextSignature == _lastSignature) return;
-    _lastSignature = nextSignature;
+    if (identical(jobs, _jobs) || _sameJobs(jobs, _jobs)) return;
     _jobs = jobs;
+    _active = _completed = _completedBytes = 0;
+    _hasActiveWork = false;
+    DownloadJob? downloading;
+    DownloadJob? firstActive;
+    for (final job in jobs) {
+      if (job.active || job.converting) _active++;
+      if (job.completed) {
+        _completed++;
+        _completedBytes += job.bytes;
+      }
+      if (job.state == 'downloading') downloading ??= job;
+      if (job.active) firstActive ??= job;
+      if (job.state == 'removing') _hasActiveWork = true;
+    }
+    _hasActiveWork = _hasActiveWork || _active > 0;
+    _current = downloading ?? firstActive;
     if (!_disposed) notifyListeners();
   }
 

@@ -277,7 +277,11 @@ class ExplorePageState extends State<ExplorePage> {
             final scaler = MediaQuery.textScalerOf(context);
             final base = scaler.scale(14) / 14;
             return ColoredBox(
-              color: Theme.of(context).scaffoldBackgroundColor,
+              // macOS 顶栏（源名行+分类行）透明，背景图透出，
+              // 不再整宽铺底色；源名背景只剩贴合胶囊（PageHeader）。
+              color: macOSPlatform
+                  ? Colors.transparent
+                  : Theme.of(context).scaffoldBackgroundColor,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

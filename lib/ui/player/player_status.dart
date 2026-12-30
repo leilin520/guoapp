@@ -118,11 +118,21 @@ class _ClockTextState extends State<ClockText> {
     _stop();
     if (!widget.active) return;
     _now = DateTime.now();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
-      final now = DateTime.now();
-      if (now.minute != _now.minute || now.hour != _now.hour) {
-        setState(() => _now = now);
-      }
+    _schedule();
+  }
+
+  // 只显示到分钟：对齐到下一分钟边界再醒（每分钟 1 次），
+  // 不再每 10 秒空醒 5 次。每次按当前时间重算延迟，不漂移。
+  void _schedule() {
+    final now = DateTime.now();
+    final delay = Duration(
+      milliseconds:
+          (60 - now.second) * 1000 - now.millisecond + 50,
+    );
+    _timer = Timer(delay, () {
+      if (!mounted || !widget.active) return;
+      setState(() => _now = DateTime.now());
+      _schedule();
     });
   }
 

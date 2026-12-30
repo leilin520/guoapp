@@ -23,6 +23,14 @@ final class CarPlaySceneDelegate: UIResponder,
     didConnect interfaceController: CPInterfaceController,
     to window: CPWindow
   ) {
+    // 重连未走 disconnect 时先销毁旧 engine，避免双 engine
+    // 同跑 main() 抢数据/泄漏。
+    if engine != nil {
+      carWindow?.rootViewController = nil
+      viewController = nil
+      engine?.destroyContext()
+      engine = nil
+    }
     self.interfaceController = interfaceController
     carWindow = window
     let template = CPMapTemplate()

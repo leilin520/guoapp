@@ -1446,9 +1446,17 @@ class _TelevisionClockState extends State<_TelevisionClock> {
   Timer? _timer;
   var _now = DateTime.now();
 
-  @override
-  void initState() {
-    super.initState();
+  void _syncTimer(bool current) {
+    if (!current) {
+      // 被详情/播放页盖住时停表：主页常驻栈底，整场播放期间
+      // 不再每秒醒来重建时钟。isCurrent 变化会触发 build，
+      // 回到主页时在这里重启并立即刷新时间。
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
+    _now = DateTime.now();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -1462,6 +1470,7 @@ class _TelevisionClockState extends State<_TelevisionClock> {
 
   @override
   Widget build(BuildContext context) {
+    _syncTimer(ModalRoute.isCurrentOf(context) ?? true);
     final colors = Theme.of(context).colorScheme;
     final (date, time) = formatTelevisionClock(_now);
     return Container(

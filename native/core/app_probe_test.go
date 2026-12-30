@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProbeMediaDirectAndHLS(t *testing.T) {
@@ -95,5 +96,33 @@ func TestSelectPlaybackRouteByIndex(t *testing.T) {
 	}
 	if _, err := engine.nativeSelectPlayback(context.Background(), next.Session, 5); err == nil {
 		t.Fatal("select out of range: want error")
+	}
+}
+
+func TestReadProbeBodyEarlyStop(t *testing.T) {
+	media := strings.Repeat("\x47", nativeProbeLimit)
+	// 已耗时超过早停门槛的慢线路：采到 128KB 即停。
+	body, err := readProbeBody(
+		strings.NewReader(media), "video/mp2t",
+		time.Now().Add(-time.Second),
+	)
+	if err != nil || len(body) != nativeProbeEarlyStopBytes {
+		t.Fatalf("media early stop: len=%d err=%v", len(body), err)
+	}
+	// 播放列表必须读全，不早停。
+	playlist := "#EXTM3U\n" + strings.Repeat("#EXTINF:4,\nseg.ts\n", 20000)
+	body, err = readProbeBody(
+		strings.NewReader(playlist), "application/vnd.apple.mpegurl",
+		time.Now().Add(-time.Second),
+	)
+	if err != nil || len(body) != min(len(playlist), nativeProbeLimit) {
+		t.Fatalf("playlist full read: len=%d err=%v", len(body), err)
+	}
+	// 快线路（未到耗时门槛）读满上限，口径不变。
+	body, err = readProbeBody(
+		strings.NewReader(media), "video/mp2t", time.Now(),
+	)
+	if err != nil || len(body) != nativeProbeLimit {
+		t.Fatalf("fast media full read: len=%d err=%v", len(body), err)
 	}
 }

@@ -831,6 +831,9 @@ class _DesktopIconSectionState extends State<_DesktopIconSection> {
                         icon.asset,
                         width: 52,
                         height: 52,
+                        // 52 逻辑像素的预览按 3x 解码即可，
+                        // 不整图（1024 级）解码占缓存。
+                        cacheWidth: 156,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Container(
                           width: 52,

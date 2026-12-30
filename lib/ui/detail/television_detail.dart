@@ -97,6 +97,7 @@ class TelevisionDetail extends StatefulWidget {
     required this.onDescription,
     this.onOtherFollows,
     this.touchMode = false,
+    this.topInset = 0,
     this.bottomInset = 0,
     this.onDownload,
     this.onRefresh,
@@ -114,6 +115,10 @@ class TelevisionDetail extends StatefulWidget {
   /// 内容可滚动、选集可翻行），并补下载/刷新入口。
   /// 真电视为 false，遥控焦点逻辑不变。
   final bool touchMode;
+
+  /// 内容额外顶部下移（macOS 让开红绿灯，背景仍铺满）；
+  /// 电视/平板为 0 不变。
+  final double topInset;
 
   /// 底部胶囊底栏占高，内容滚动到底时留白不被遮住。
   final double bottomInset;
@@ -488,7 +493,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         ? const ClampingScrollPhysics()
                         : const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.only(
-                      top: 36,
+                      top: 36 + widget.topInset,
                       bottom: 24 + widget.bottomInset,
                     ),
                     child: _content(),

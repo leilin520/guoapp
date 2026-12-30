@@ -183,7 +183,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                     ),
                   ),
                 ),
-                if (_overflows)
+                // macOS 分类行透明压在背景图上，右端 surface
+                // 渐变会成白光蒙版，去掉；其余形态保留。
+                if (_overflows && !macOSPlatform)
                   Positioned(
                     top: 0,
                     right: 0,

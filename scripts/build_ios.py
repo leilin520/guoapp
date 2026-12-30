@@ -37,6 +37,13 @@ def validate_unsigned_application(application):
         capture_output=True, text=True)
     if 'com.apple.developer.carplay-maps' not in (
             entitlements.stdout + entitlements.stderr):
+        # 新版 codesign 的 :- 可能输出 DER 二进制，换 --xml 再查，
+        # 避免 entitlement 明明在却误报 CI 失败。
+        entitlements = subprocess.run(
+            ['codesign', '-d', '--entitlements', '-', '--xml',
+             str(application)], capture_output=True, text=True)
+    if 'com.apple.developer.carplay-maps' not in (
+            entitlements.stdout + entitlements.stderr):
         raise SystemExit('Runner.app 缺少 CarPlay entitlement 签名。')
 
 

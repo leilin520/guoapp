@@ -1405,6 +1405,9 @@ class _DetailPageState extends State<DetailPage> {
         details: details,
         store: widget.store,
         touchMode: touch,
+        // macOS 返回键与内容一起下移 22 让开红绿灯
+        // （返回 top 14→36，内容顶距 36→58），相对位置不变。
+        topInset: macOSPlatform ? 22 : 0,
         bottomInset: _padDockExtent,
         onDownload: touch && _canDownload && _ready ? _download : null,
         onRefresh: touch && !details.loading ? _refresh : null,
@@ -1424,7 +1427,7 @@ class _DetailPageState extends State<DetailPage> {
           ),
           if (macOSPlatform)
             Positioned(
-              top: 14,
+              top: 36,
               left: 14,
               child: IconButton.filledTonal(
                 key: const ValueKey('mac-detail-back'),

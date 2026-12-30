@@ -11,7 +11,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../search/global_search_page.dart';
-import '../shell/app_shell.dart' show openPage;
+import '../shell/app_shell.dart' show ShellForeground, openPage;
 import '../widgets/bar_button.dart';
 import '../widgets/page_header.dart';
 import '../widgets/status_view.dart';
@@ -36,6 +36,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
   var _bannerIndex = 0;
   final _bannerController = PageController();
   Timer? _bannerTimer;
+  // 标签页切走（TickerMode 关）或被子页盖住时不轮播：省掉
+  // 后台 animateToPage 的构建/栅格，回来也不跳页。build 里
+  // 订阅这两个信号，变化时自动重建刷新此标记。
+  var _bannerVisible = true;
 
   @override
   void initState() {
@@ -75,7 +79,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final count = _feed?.banner.length ?? 0;
     if (count < 2) return;
     _bannerTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted || !_bannerController.hasClients) return;
+      if (!mounted || !_bannerVisible || !_bannerController.hasClients) {
+        return;
+      }
       final next = (_bannerIndex + 1) % count;
       _bannerController.animateToPage(
         next,
@@ -98,6 +104,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   @override
   Widget build(BuildContext context) {
+    _bannerVisible =
+        TickerMode.valuesOf(context).enabled &&
+        ShellForeground.of(context) &&
+        (ModalRoute.isCurrentOf(context) ?? true);
     final form = AppScope.formFactorOf(context);
     final inset = form == FormFactor.phone ? 16.0 : 32.0;
     return Scaffold(

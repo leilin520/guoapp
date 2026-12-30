@@ -692,7 +692,7 @@ object JarSpiderBridge {
          * parse=1 解析页 WebView 嗅探（花卷等）：隐藏 WebView
          * 加载解析页，拦截请求里首个 m3u8/mp4/flv/mpd 直链
          * 返回 {url, header}。主线程建 WebView，invoke 线程
-         * 等待结果；20 秒超时/失败抛错回落明确提示。
+         * 等待结果；8 秒超时/失败抛错回落明确提示。
          */
         private fun sniff(request: JSONObject): String {
             val args = request.optJSONArray("args") ?: JSONArray()
@@ -704,6 +704,7 @@ object JarSpiderBridge {
             if (!sniffGate.tryAcquire()) {
                 throw IllegalStateException("解析页嗅探并发已满，请稍后重试")
             }
+            val done = CountDownLatch(1)
             try {
                 val latch = CountDownLatch(1)
                 val found = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -772,7 +773,11 @@ object JarSpiderBridge {
                         // 超时/命中后销毁，避免 WebView 泄漏。
                         Thread({
                             try {
-                                latch.await(21, TimeUnit.SECONDS)
+                                // sniff 返回（命中/8 秒超时）即销毁，
+                                // 不能等满 21 秒：解析页视频已自动
+                                // 播放，声音会与正片重叠，超时后
+                                // WebView 还会堆积。21 秒只是兜底。
+                                done.await(21, TimeUnit.SECONDS)
                             } catch (_: InterruptedException) {
                             }
                             AndroidHandler(Looper.getMainLooper()).post {
@@ -812,6 +817,7 @@ object JarSpiderBridge {
                     .put("header", outHeader)
                     .toString()
             } finally {
+                done.countDown()
                 sniffGate.release()
             }
         }

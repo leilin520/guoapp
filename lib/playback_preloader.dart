@@ -153,6 +153,9 @@ class PlaybackPreloader extends ChangeNotifier {
   }
 
   void pause() {
+    // 播放位置流每帧都会走到这里（不合预载条件时反复 pause/
+    // clear）：无在途任务时直接返回，不再空转 generation 与通知。
+    if (!loading && _delay == null) return;
     final changed = loading || _delay != null;
     _generation++;
     _delay?.cancel();
@@ -165,6 +168,14 @@ class PlaybackPreloader extends ChangeNotifier {
   }
 
   void clear() {
+    if (_ready == null &&
+        _identity == null &&
+        error.isEmpty &&
+        !loading &&
+        _delay == null) {
+      _retryAt = DateTime(2000);
+      return;
+    }
     pause();
     final old = _ready;
     _ready = null;
