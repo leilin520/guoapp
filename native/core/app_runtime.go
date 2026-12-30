@@ -494,7 +494,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "exportModulePackages":
 		return engine.exportModulePackages()
 	case "installModulePackage":
-		return engine.installModulePackage(input.Package)
+		return engine.installModulePackage(input.Package, input.Source)
 	case "updateBundledModules":
 		return engine.updateBundledModules(ctx)
 	case "sourceDevices":

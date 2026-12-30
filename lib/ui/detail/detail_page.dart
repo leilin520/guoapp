@@ -1405,9 +1405,16 @@ class _DetailPageState extends State<DetailPage> {
         details: details,
         store: widget.store,
         touchMode: touch,
-        // 平板/Mac 返回键占左上角，内容下移 22 让开
-        // （Mac 同时让开红绿灯）；真电视无返回键不移。
-        topInset: touch ? 22 : 0,
+        // 平板/Mac 返回键占左上角（高 40，Mac 顶 36、
+        // 平板顶 safeTop+14），内容下移须让到按钮底边
+        // 之下再留 8：内容顶 = 36 + topInset。固定下移
+        // 22 时平板/Mac 按钮会压住封面左上圆角。
+        // 真电视无返回键不移。
+        topInset: !touch
+            ? 0.0
+            : macOSPlatform
+            ? 48.0
+            : MediaQuery.paddingOf(context).top + 26,
         bottomInset: _padDockExtent,
         onDownload: touch && _canDownload && _ready ? _download : null,
         onRefresh: touch && !details.loading ? _refresh : null,

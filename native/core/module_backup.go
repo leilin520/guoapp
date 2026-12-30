@@ -18,10 +18,11 @@ import (
 // 只保留在备份的模块 id 清单中，恢复后按原流程提示启用。
 
 const (
-	// 备份里最多打包的模块数，与 Dart 侧 modules 清单上限一致。
-	backupModuleMaxCount = 100
+	// 备份里最多打包的模块数，与 Dart 侧 modulePackages
+	// 上限一致（站源可达数百，不要卡在 100）。
+	backupModuleMaxCount = 1000
 	// 全部模块 zip 的总字节上限：base64 后约 32 MiB，加上
-	// 记录与背景图仍在 Dart 侧全量备份 40 MiB 文件上限内。
+	// 记录与背景图仍在 Dart 侧全量备份 48 MiB 文件上限内。
 	backupModulesTotalBytes = 24 << 20
 )
 
@@ -134,7 +135,7 @@ func readInstalledModulePackage(directory string) ([]byte, ModuleManifest, error
 // 全部复用 installModuleBytes，与手动安装完全一致；zip 内
 // 路径不落盘（只取 manifest.json/main.js 两项），不存在
 // 路径穿越。失败由调用方逐项收集，不中断其余模块。
-func (engine *nativeEngine) installModulePackage(encoded string) (map[string]any, error) {
+func (engine *nativeEngine) installModulePackage(encoded, expectedID string) (map[string]any, error) {
 	if len(encoded) > base64.StdEncoding.EncodedLen(modulePackageBytes) {
 		return nil, fmt.Errorf("模块包超过 %d MB", modulePackageBytes>>20)
 	}
@@ -145,5 +146,5 @@ func (engine *nativeEngine) installModulePackage(encoded string) (map[string]any
 	if len(raw) > modulePackageBytes {
 		return nil, fmt.Errorf("模块包超过 %d MB", modulePackageBytes>>20)
 	}
-	return engine.installModuleBytes(raw)
+	return engine.installModuleBytes(raw, expectedID)
 }

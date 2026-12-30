@@ -116,8 +116,8 @@ class TelevisionDetail extends StatefulWidget {
   /// 真电视为 false，遥控焦点逻辑不变。
   final bool touchMode;
 
-  /// 内容额外顶部下移（macOS 让开红绿灯，背景仍铺满）；
-  /// 电视/平板为 0 不变。
+  /// 内容额外顶部下移（平板/Mac 让开左上角返回键、
+  /// Mac 同时让开红绿灯，背景仍铺满）；真电视为 0。
   final double topInset;
 
   /// 底部胶囊底栏占高，内容滚动到底时留白不被遮住。
@@ -558,7 +558,18 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: _inset),
+        // 平板横版（含 CarPlay 平板横版）左上返回键在
+        // left 14、宽 40（右缘 54），封面原左缘 _inset=48
+        // 与按钮横向重叠、只靠纵向错开，观感上压着按钮。
+        // touchMode 时整个头部（封面+标题/动作行）右移 32，
+        // 封面左缘到 80、与按钮留 26 间隔；真电视无返回键，
+        // 保持 _inset 不变（选集网格等下方内容也不动）。
+        padding: EdgeInsets.fromLTRB(
+          _inset + (widget.touchMode ? 32 : 0),
+          0,
+          _inset,
+          0,
+        ),
         child: ValueListenableBuilder(
           valueListenable: contentTranslation.active,
           builder: (_, translating, _) =>

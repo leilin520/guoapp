@@ -77,10 +77,16 @@ const _backupModulePackageMaxBytes = 8 * 1024 * 1024;
 const _backupModulePackagesTotalBytes = 24 * 1024 * 1024;
 const _backupBackgroundMaxBytes = 8 * 1024 * 1024;
 
+/// 全量备份里直播源播放列表文本的总字节上限（全部用户
+/// 合计）。单条订阅列表本机上限 32 MiB，无 cap 塞进
+/// 48 MiB 包会挤掉模块本体；超限的源只带元数据并记
+/// warnings，远程源恢复后刷新即可，本地源需重新导入。
+const _backupLiveTextTotalBytes = 8 * 1024 * 1024;
+
 /// 备份内背景图文件名：只允许根目录下的安全图片名，
 /// 拒绝路径分隔与 `..`，恢复落盘时不会写出存储根目录。
 final _backupBackgroundName = RegExp(
-  r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png|webp|gif|bmp)$',
+  r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png|webp|gif|bmp|heic|heif|tif|tiff|avif)$',
   caseSensitive: false,
 );
 
@@ -320,9 +326,37 @@ class LocalStore extends ChangeNotifier {
     _appConfigKey = _appConfigSignature();
   }
 
+  /// 恢复备份时直播源暂存在存储根外（`<root>.live-<用户>`）；
+  /// 中途崩溃/断电会留下孤儿暂存，下次加载时挪回原位
+  /// （原位已有直播源说明恢复已完成，暂存是旧副本，删掉）。
+  Future<void> _recoverLiveStashes() async {
+    try {
+      final rootPath = files.root.path.replaceAll(RegExp(r'[/\\]+$'), '');
+      final base = rootPath.split(RegExp(r'[/\\]')).last;
+      final prefix = '$base.live-';
+      await for (final entity in files.root.parent.list()) {
+        if (entity is! Directory) continue;
+        final name = entity.path.split(RegExp(r'[/\\]')).last;
+        if (!name.startsWith(prefix)) continue;
+        final id = name.substring(prefix.length);
+        if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(id)) continue;
+        try {
+          final dir = _liveDirectory(id);
+          if (await dir.exists()) {
+            await entity.delete(recursive: true);
+          } else {
+            await dir.parent.create(recursive: true);
+            await entity.rename(dir.path);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   Future<void> _load() async {
     try {
       if (!await files.exists()) await _migrate();
+      await _recoverLiveStashes();
     } on FileSystemException {
       rethrow;
     } catch (_) {
@@ -746,7 +780,9 @@ class LocalStore extends ChangeNotifier {
     return _queue(() async {
       _requireAdmin();
       if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final merged = {...order, ...sourceOrder}.take(100).toList();
+      // 顺序表随站源数走（订阅可达数百），上限与备份
+      // 校验同档，不要卡在 100 把后面的源顺序丢掉。
+      final merged = {...order, ...sourceOrder}.take(5000).toList();
       await _saveSettings({..._settings, 'sourceOrder': merged});
     });
   }
@@ -2115,6 +2151,111 @@ class LocalStore extends ChangeNotifier {
     full: true,
   );
 
+  /// 全量备份带直播源本体（元数据 + 播放列表文本 +
+  /// 上次频道）：直播源与模块源同属「源」，换机恢复
+  /// 不能丢。文本总量受 [_backupLiveTextTotalBytes]
+  /// 约束，超限/读失败的源只带元数据并记 warnings，
+  /// 不中断导出。普通备份不带，恢复时保留本机现有
+  /// 直播源（见 [_installBackup]），不被存储根替换吞掉。
+  Future<({List<Object?> sources, Object? lastChannel, int usedBytes})>
+  _exportLiveSources(
+    String profileId,
+    int budget,
+    List<String> warnings,
+  ) async {
+    final sources = <Object?>[];
+    Object? lastChannel;
+    var used = 0;
+    final dir = Directory('${files.root.path}/users/$profileId/live_sources');
+    try {
+      final metaFile = File('${dir.path}/sources.json');
+      if (await metaFile.exists()) {
+        final rows = jsonDecode(await metaFile.readAsString());
+        if (rows is List) {
+          final seen = <String>{};
+          for (final row in rows) {
+            if (row is! Map) continue;
+            final id = row['id'];
+            // 重复 id 只带第一条：校验侧拒重复，不能让
+            // 本机元数据的小毛病毁掉整份全量备份。
+            if (id is! String || !validSourceId(id) || !seen.add(id)) {
+              continue;
+            }
+            if (sources.length >= 1000) {
+              warnings.add(tr('直播源未能打包，恢复后需重新导入'));
+              break;
+            }
+            int count(String key) => row[key] is num
+                ? (row[key] as num).toInt().clamp(0, 1 << 62)
+                : 0;
+            String clipped(Object? value, int maxRunes) => value is String
+                ? String.fromCharCodes(value.runes.take(maxRunes))
+                : '';
+            final name = clipped(row['name'], 200);
+            final rawUrl = row['url'] is String ? row['url'] as String : '';
+            // 地址不合校验口径（非 http(s)/超长）时只丢
+            // 地址带元数据+文本，不能整份导出失败。
+            final url =
+                rawUrl.length <= 4096 &&
+                    (rawUrl.isEmpty ||
+                        rawUrl.startsWith('http://') ||
+                        rawUrl.startsWith('https://'))
+                    ? rawUrl
+                    : '';
+            final entry = <String, Object?>{
+              'id': id,
+              'name': name,
+              'url': url,
+              'ua': clipped(row['ua'], 512),
+              'updatedAt': count('updatedAt'),
+              'channelCount': count('channelCount'),
+              'groupCount': count('groupCount'),
+            };
+            if (rawUrl.isNotEmpty && url.isEmpty) {
+              warnings.add(
+                tr('直播源 {0} 的订阅地址未能打包，恢复后需重新填写', [
+                  name.isEmpty ? id : name,
+                ]),
+              );
+            }
+            var packed = false;
+            try {
+              final textFile = File('${dir.path}/$id.txt');
+              if (await textFile.exists() &&
+                  await textFile.length() <= budget - used) {
+                final text = await textFile.readAsString();
+                final bytes = utf8.encode(text).length;
+                if (bytes <= budget - used) {
+                  entry['text'] = text;
+                  used += bytes;
+                  packed = true;
+                }
+              }
+            } catch (_) {}
+            if (!packed) {
+              warnings.add(
+                tr('直播源 {0} 的播放列表未能打包（过大或读取失败），恢复后需刷新或重新导入', [
+                  name.isEmpty ? id : name,
+                ]),
+              );
+            }
+            sources.add(entry);
+          }
+        }
+      }
+      final lastFile = File('${dir.path}/last_channel.json');
+      if (await lastFile.exists()) {
+        final decoded = jsonDecode(await lastFile.readAsString());
+        if (decoded is Map) {
+          lastChannel = Map<String, Object?>.from(decoded);
+        }
+      }
+    } catch (_) {
+      warnings.add(tr('直播源未能打包，恢复后需重新导入'));
+    }
+    return (sources: sources, lastChannel: lastChannel, usedBytes: used);
+  }
+
   Future<({String content, List<String> warnings})> _buildBackup({
     Iterable<String> modules = const [],
     List<Map<String, Object?>> modulePackages = const [],
@@ -2122,6 +2263,20 @@ class LocalStore extends ChangeNotifier {
   }) async {
     await _writes.catchError((Object _) {});
     _requireAdmin();
+    final warnings = <String>[];
+    // 直播文本预算还要给模块包 base64、背景图与记录
+    // 留位，避免加上直播源后整份全量备份顶过 48 MiB
+    // 上限导不出；不够时直播源只带元数据并记 warnings。
+    var liveBudget = _backupLiveTextTotalBytes;
+    if (full) {
+      final packageChars = modulePackages.fold<int>(
+        0,
+        (sum, row) =>
+            sum + (row['package'] is String ? (row['package'] as String).length : 0),
+      );
+      final room = fullBackupMaxBytes - packageChars - 16 * 1024 * 1024;
+      if (room < liveBudget) liveBudget = room < 0 ? 0 : room;
+    }
     final libraries = <String, Object?>{};
     for (final profile in _profiles) {
       Future<Object?> read(String name) =>
@@ -2133,6 +2288,18 @@ class LocalStore extends ChangeNotifier {
         for (final row in favorites)
           if (row is Map) row['id'],
       };
+      List<Object?>? liveSources;
+      Object? liveLastChannel;
+      if (full) {
+        final exported = await _exportLiveSources(
+          profile.id,
+          liveBudget,
+          warnings,
+        );
+        liveSources = exported.sources;
+        liveLastChannel = exported.lastChannel;
+        liveBudget -= exported.usedBytes;
+      }
       libraries[profile.id] = {
         'history': _list(await read('history')),
         'bookshelf': _list(await read('bookshelf')),
@@ -2147,9 +2314,11 @@ class LocalStore extends ChangeNotifier {
         'downloadPreferences': _map(settings['downloadPreferences']),
         'recentSearches': _list(settings['recentSearches']),
         'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
+        if (full) 'liveSources': liveSources,
+        if (full && liveLastChannel != null)
+          'liveLastChannel': liveLastChannel,
       };
     }
-    final warnings = <String>[];
     String? backgroundName;
     String? backgroundData;
     if (full) {
@@ -2191,9 +2360,15 @@ class LocalStore extends ChangeNotifier {
       'dock': dockPreferences.toJson(),
       'header': headerPreferences.toJson(),
       'forceLogin': forceLogin,
-      'sourceSwitches': _map(_settings['sourceSwitches']),
+      // 开关/顺序导出前清洗：历史脏键（非法 id、非 bool）
+      // 不能让 validateBackup 把整份备份拒掉导不出。
+      'sourceSwitches': {
+        for (final entry in _map(_settings['sourceSwitches']).entries)
+          if (validSourceId(entry.key) && entry.value is bool)
+            entry.key: entry.value,
+      },
       'restrictedOverrides': _restrictedOverrides,
-      'sourceOrder': sourceOrder,
+      'sourceOrder': sourceOrder.where(validSourceId).toSet().take(5000).toList(),
       'modules': modules.where(validSourceId).toSet().toList(),
       if (full) 'modulePackages': modulePackages,
       'libraries': libraries,
@@ -2257,8 +2432,11 @@ class LocalStore extends ChangeNotifier {
       throw FormatException(tr('备份设置无效'));
     }
     if (data['sourceSwitches'] case final Object switches) {
+      // 开关数随站源数走（CMS 订阅可达数百），上限与
+      // restrictedOverrides 同档，不要卡在 100 让整份
+      // 备份导不出。
       if (switches is! Map ||
-          switches.length > 100 ||
+          switches.length > 5000 ||
           switches.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -2270,7 +2448,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['restrictedOverrides'] case final Object overrides) {
       if (overrides is! Map ||
-          overrides.length > 1000 ||
+          overrides.length > 5000 ||
           overrides.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -2282,14 +2460,14 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceOrder'] case final Object order) {
       if (order is! List ||
-          order.length > 100 ||
+          order.length > 5000 ||
           order.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源顺序无效'));
       }
     }
     if (data['modules'] case final Object modules) {
       if (modules is! List ||
-          modules.length > 100 ||
+          modules.length > 5000 ||
           modules.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份模块列表无效'));
       }
@@ -2334,7 +2512,7 @@ class LocalStore extends ChangeNotifier {
     // 上限一致），重复 id 拒绝。包内容本身的 manifest/
     // 代码校验在 Go 侧安装时做，失败逐项报告不中断恢复。
     if (data['modulePackages'] case final Object packages) {
-      if (packages is! List || packages.length > 100) {
+      if (packages is! List || packages.length > 1000) {
         throw FormatException(tr('备份模块包无效'));
       }
       final seen = <String>{};
@@ -2374,12 +2552,22 @@ class LocalStore extends ChangeNotifier {
         }
       }
     }
-    final libraries = data['libraries'] as Map;
+    final libraries = data['libraries'];
+    if (libraries is! Map) {
+      throw FormatException(tr('不支持的备份格式'));
+    }
+    var liveTextTotal = 0;
     for (final profile in profiles) {
-      final library = libraries[profile.id] as Map;
-      final history = library['history'] as List,
-          favorites = library['favorites'] as List;
-      final bookshelf = library['bookshelf'] as List? ?? const [];
+      final library = libraries[profile.id];
+      if (library is! Map) {
+        throw FormatException(tr('不支持的备份格式'));
+      }
+      final history = library['history'];
+      final favorites = library['favorites'];
+      final bookshelf = library['bookshelf'] ?? const [];
+      if (history is! List || favorites is! List || bookshelf is! List) {
+        throw FormatException(tr('不支持的备份格式'));
+      }
       if (history.length > 300 ||
           favorites.length > 20000 ||
           bookshelf.length > 20000) {
@@ -2448,8 +2636,121 @@ class LocalStore extends ChangeNotifier {
           }
         }
       }
+      // 全量备份的直播源：id 必须是安全文件名（恢复时
+      // 拼 <id>.txt 落盘，防 ../ 穿越），订阅地址只收
+      // http(s)，列表文本总量与导出上限一致。恢复只
+      // 落盘、绝不自动抓取订阅地址。
+      if (library.containsKey('liveSources')) {
+        final rows = library['liveSources'];
+        if (rows is! List || rows.length > 1000) {
+          throw FormatException(tr('备份直播源无效'));
+        }
+        final seenLive = <String>{};
+        for (final row in rows) {
+          if (row is! Map) {
+            throw FormatException(tr('备份直播源无效'));
+          }
+          final id = row['id'];
+          final name = row['name'];
+          final url = row['url'];
+          final ua = row['ua'];
+          final text = row['text'];
+          if (id is! String ||
+              !validSourceId(id) ||
+              !seenLive.add(id) ||
+              (name != null &&
+                  (name is! String || name.runes.length > 200)) ||
+              (url != null &&
+                  (url is! String ||
+                      url.length > 4096 ||
+                      (url.isNotEmpty &&
+                          !url.startsWith('http://') &&
+                          !url.startsWith('https://')))) ||
+              (ua != null && (ua is! String || ua.runes.length > 512)) ||
+              (text != null && text is! String) ||
+              const ['updatedAt', 'channelCount', 'groupCount'].any(
+                (key) =>
+                    row[key] != null &&
+                    (row[key] is! num ||
+                        !(row[key] as num).isFinite ||
+                        (row[key] as num) < 0),
+              )) {
+            throw FormatException(tr('备份直播源无效'));
+          }
+          if (text is String) {
+            liveTextTotal += utf8.encode(text).length;
+            if (liveTextTotal > _backupLiveTextTotalBytes) {
+              throw FormatException(tr('备份直播源无效'));
+            }
+          }
+        }
+      }
+      if (library['liveLastChannel'] case final Object last) {
+        if (last is! Map ||
+            last.values.any(
+              (value) => value is! String || value.length > 4096,
+            )) {
+          throw FormatException(tr('备份直播源无效'));
+        }
+      }
     }
     return data;
+  }
+
+  Directory _liveDirectory(String profileId) =>
+      Directory('${files.root.path}/users/$profileId/live_sources');
+
+  /// 全量恢复写回备份里的直播源（元数据 + 列表文本 +
+  /// 上次频道；空清单表示备份时无直播源，写回空集）。
+  /// 只落盘不抓取订阅地址；写失败记日记，不回滚已
+  /// 恢复的记录。
+  Future<void> _writeRestoredLiveSources(
+    String profileId,
+    Map<dynamic, dynamic> library,
+  ) async {
+    final rows = library['liveSources'];
+    if (rows is! List) return;
+    try {
+      final dir = _liveDirectory(profileId);
+      await dir.create(recursive: true);
+      int count(Map<dynamic, dynamic> row, String key) =>
+          row[key] is num ? (row[key] as num).toInt() : 0;
+      final meta = <Object?>[];
+      for (final row in rows) {
+        if (row is! Map) continue;
+        final id = row['id'];
+        if (id is! String || !validSourceId(id)) continue;
+        final ua = row['ua'];
+        meta.add({
+          'id': id,
+          'name': row['name'] is String ? row['name'] : '',
+          'url': row['url'] is String ? row['url'] : '',
+          'updatedAt': count(row, 'updatedAt'),
+          'channelCount': count(row, 'channelCount'),
+          'groupCount': count(row, 'groupCount'),
+          if (ua is String && ua.isNotEmpty) 'ua': ua,
+        });
+        final text = row['text'];
+        if (text is String) {
+          await File('${dir.path}/$id.txt').writeAsString(text, flush: true);
+        }
+      }
+      await File(
+        '${dir.path}/sources.json',
+      ).writeAsString(jsonEncode(meta), flush: true);
+      final last = library['liveLastChannel'];
+      if (last is Map) {
+        await File('${dir.path}/last_channel.json').writeAsString(
+          jsonEncode({
+            for (final key in const ['sourceId', 'group', 'name', 'url'])
+              key: last[key] is String ? last[key] : '',
+          }),
+          flush: true,
+        );
+      }
+    } catch (error) {
+      DiaryService.add('[备份] 直播源写回失败：$error');
+    }
   }
 
   Future<void> _installBackup(
@@ -2529,10 +2830,72 @@ class LocalStore extends ChangeNotifier {
         },
       });
     }
+    // replaceAll 换整个存储根：备份没带直播源（普通/
+    // 旧备份）时，先把本机现有 live_sources 挪到根外
+    // 暂存，替换成功后挪回，避免恢复记录顺带删掉直播
+    // 源；备份带了直播源（全量）则以备份为准写回。
+    // 本机独有用户（不在备份 profiles 里）同样保留，
+    // 不能只遍历备份用户把他们的直播源吞掉。
+    final coveredLive = {
+      for (final profile in profiles)
+        if ((libraries[profile.id] as Map).containsKey('liveSources'))
+          profile.id,
+    };
+    final localProfileIds = <String>{
+      for (final profile in profiles) profile.id,
+    };
+    try {
+      await for (final entity in Directory(
+        '${files.root.path}/users',
+      ).list()) {
+        if (entity is! Directory) continue;
+        final id = entity.path.split(RegExp(r'[/\\]')).last;
+        if (RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(id)) {
+          localProfileIds.add(id);
+        }
+      }
+    } catch (_) {}
+    final preservedLive = <String, Directory>{};
+    for (final id in localProfileIds) {
+      if (coveredLive.contains(id)) continue;
+      final dir = _liveDirectory(id);
+      final stash = Directory('${files.root.path}.live-$id');
+      try {
+        if (await stash.exists()) await stash.delete(recursive: true);
+        if (await dir.exists()) {
+          await dir.rename(stash.path);
+          preservedLive[id] = stash;
+        }
+      } catch (_) {}
+    }
     try {
       await files.replaceAll(contents);
     } catch (_) {
+      // 替换失败旧根保留：暂存的直播源挪回原位。
+      for (final entry in preservedLive.entries) {
+        try {
+          final dir = _liveDirectory(entry.key);
+          await dir.parent.create(recursive: true);
+          await entry.value.rename(dir.path);
+        } catch (_) {}
+      }
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
+    }
+    for (final profile in profiles) {
+      final library = libraries[profile.id] as Map;
+      if (library.containsKey('liveSources')) {
+        await _writeRestoredLiveSources(profile.id, library);
+      }
+    }
+    for (final entry in preservedLive.entries) {
+      try {
+        final dir = _liveDirectory(entry.key);
+        await dir.parent.create(recursive: true);
+        if (await dir.exists()) await dir.delete(recursive: true);
+        await entry.value.rename(dir.path);
+      } catch (error) {
+        DiaryService.add('[备份] 直播源保留写回失败：$error');
+      }
     }
     // 背景图文件在根目录替换后写回（文件名已在校验时
     // 确认为安全图片名）；写失败只清背景设置，不回滚

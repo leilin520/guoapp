@@ -367,8 +367,12 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
 
   /// 全量恢复：安装备份里的一个模块包，返回模块 id。
-  Future<String> installModulePackage(String package) async =>
-      throw AppFailure(tr('当前环境不支持安装模块'));
+  /// [expectedId] 为备份清单里的 id，包内 manifest id
+  /// 不一致时拒绝安装，防构造包冒名覆盖别的模块。
+  Future<String> installModulePackage(
+    String package, {
+    String expectedId = '',
+  }) async => throw AppFailure(tr('当前环境不支持安装模块'));
   Future<bool> updateBundledModules() async => false;
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(String source, String query) async =>
@@ -1415,11 +1419,15 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<String> installModulePackage(String package) async {
+  Future<String> installModulePackage(
+    String package, {
+    String expectedId = '',
+  }) async {
     _adminPermission();
     final result = await _call({
       'action': 'installModulePackage',
       'package': package,
+      'source': expectedId,
     });
     _installSources(result['sources']);
     return result['source'] as String;

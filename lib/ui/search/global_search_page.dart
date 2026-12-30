@@ -211,13 +211,24 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               icon: Icons.search_off_rounded,
             );
     }
+    final television = AppScope.of(context).television;
     return CustomScrollView(
       slivers: [
         if (_pending > 0)
           const SliverToBoxAdapter(child: LinearProgressIndicator()),
         for (final (groupIndex, (source, items)) in groups.indexed) ...[
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(inset, 16, inset, 8),
+            // 电视焦点封面放大 1.06 并带焦点框描边，首行
+            // 顶部溢出约 12–18；源名行下原只留 8，焦点框
+            // 会盖住源名称。电视时源名行相对网格上移、
+            // 间隔加到 24 让焦点框完整落在源名之下（每组
+            // 首行同理，不只第一组）；非电视保持 8。
+            padding: EdgeInsets.fromLTRB(
+              inset,
+              16,
+              inset,
+              television ? 24 : 8,
+            ),
             sliver: SliverToBoxAdapter(
               child: Text(
                 '${source.name} · ${items.length}',

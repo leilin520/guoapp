@@ -773,6 +773,137 @@ void main() {
       expect(store.backgroundImage, '');
     });
 
+    test('a full backup carries live sources, a light restore keeps them',
+        () async {
+      final store = await _open();
+      final liveDir = Directory(
+        path.join(store.files.root.path, 'users', 'default', 'live_sources'),
+      );
+      await liveDir.create(recursive: true);
+      await File(path.join(liveDir.path, 'sources.json')).writeAsString(
+        jsonEncode([
+          {
+            'id': 'live1',
+            'name': '直播一',
+            'url': 'https://example.com/list.m3u',
+            'updatedAt': 123,
+            'channelCount': 2,
+            'groupCount': 1,
+          },
+        ]),
+      );
+      await File(
+        path.join(liveDir.path, 'live1.txt'),
+      ).writeAsString('#EXTM3U\n#EXTINF:-1,频道\nhttps://example.com/a.m3u8\n');
+      await File(path.join(liveDir.path, 'last_channel.json')).writeAsString(
+        jsonEncode({
+          'sourceId': 'live1',
+          'group': '',
+          'name': '频道',
+          'url': 'https://example.com/a.m3u8',
+        }),
+      );
+
+      final full = await store.exportFullBackup();
+      expect(full.warnings, isEmpty);
+      final data = jsonDecode(full.content) as Map;
+      final library = (data['libraries'] as Map)['default'] as Map;
+      final live = (library['liveSources'] as List).single as Map;
+      expect(live['id'], 'live1');
+      expect(live['text'], contains('#EXTM3U'));
+      expect(
+        (library['liveLastChannel'] as Map)['sourceId'],
+        'live1',
+      );
+
+      // 删掉本机直播源后全量恢复写回。
+      await liveDir.delete(recursive: true);
+      await store.importBackup(full.content);
+      expect(
+        await File(path.join(liveDir.path, 'live1.txt')).readAsString(),
+        contains('#EXTM3U'),
+      );
+      expect(
+        jsonDecode(
+          await File(path.join(liveDir.path, 'sources.json')).readAsString(),
+        ),
+        hasLength(1),
+      );
+
+      // 普通备份不带直播源，恢复时保留本机现有（不被
+      // 存储根替换吞掉）。
+      final light = await store.exportBackup();
+      final lightData = jsonDecode(light) as Map;
+      expect(
+        ((lightData['libraries'] as Map)['default'] as Map)
+            .containsKey('liveSources'),
+        isFalse,
+      );
+      await File(
+        path.join(liveDir.path, 'live1.txt'),
+      ).writeAsString('changed');
+      await store.importBackup(light);
+      expect(
+        await File(path.join(liveDir.path, 'live1.txt')).readAsString(),
+        'changed',
+      );
+    });
+
+    test('more than 100 modules still export and restore', () async {
+      final store = await _open();
+      final ids = [for (var i = 0; i < 150; i++) 'mod-$i'];
+      await store.setSourceOrder(ids);
+      expect(store.sourceOrder, hasLength(150));
+      final data = jsonDecode(await store.exportBackup(modules: ids)) as Map;
+      expect(data['modules'], hasLength(150));
+      expect(data['sourceOrder'], hasLength(150));
+      data['sourceSwitches'] = {for (final id in ids) id: false};
+      data['restrictedOverrides'] = {for (final id in ids) id: true};
+      await store.importBackup(jsonEncode(data));
+      final again = jsonDecode(await store.exportBackup(modules: ids)) as Map;
+      expect((again['sourceSwitches'] as Map), hasLength(150));
+      expect((again['restrictedOverrides'] as Map), hasLength(150));
+      expect(again['sourceOrder'], hasLength(150));
+    });
+
+    test('a light restore keeps live sources of local-only profiles', () async {
+      final store = await _open();
+      final guestLive = Directory(
+        path.join(store.files.root.path, 'users', 'guest1', 'live_sources'),
+      );
+      await guestLive.create(recursive: true);
+      await File(
+        path.join(guestLive.path, 'sources.json'),
+      ).writeAsString('[]');
+      final light = await store.exportBackup();
+      await store.importBackup(light);
+      expect(
+        await File(path.join(guestLive.path, 'sources.json')).exists(),
+        isTrue,
+      );
+    });
+
+    test('an orphaned live stash is recovered on load', () async {
+      final store = await _open();
+      final stash = Directory('${store.files.root.path}.live-default');
+      await stash.create(recursive: true);
+      await File(path.join(stash.path, 'sources.json')).writeAsString('[]');
+      await restartStore(store);
+      expect(await stash.exists(), isFalse);
+      expect(
+        await File(
+          path.join(
+            store.files.root.path,
+            'users',
+            'default',
+            'live_sources',
+            'sources.json',
+          ),
+        ).exists(),
+        isTrue,
+      );
+    });
+
     for (final (name, change) in <(String, void Function(Map))>[
       (
         'a module package with a path id',

@@ -1008,7 +1008,7 @@ class _BackupCardState extends State<_BackupCard> {
         ),
         SettingsTile(
           title: tr('全量备份'),
-          subtitle: admin ? tr('含模块本体、历史、收藏与系统设置') : adminOnly,
+          subtitle: admin ? tr('含模块本体、直播源、历史、收藏与系统设置') : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => exportFullBackupFile(context, widget.store)),
         ),

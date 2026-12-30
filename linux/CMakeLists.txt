@@ -4,14 +4,16 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "guoapp")
-set(APP_DISPLAY_NAME "小果影视")
+# 二进制名须与 scripts/app_build.py 的 slug 一致，
+# package_release.py 按 slug 在 bundle 里找可执行文件打 AppImage。
+set(BINARY_NAME "yingguo")
+set(APP_DISPLAY_NAME "映果")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 set(APPLICATION_ID "$ENV{PACKAGE_NAME}")
 string(STRIP "${APPLICATION_ID}" APPLICATION_ID)
 if(APPLICATION_ID STREQUAL "")
-  set(APPLICATION_ID "com.guoapp.app")
+  set(APPLICATION_ID "com.yingguo.app")
 endif()
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent

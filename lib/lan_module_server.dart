@@ -298,11 +298,20 @@ class LanModuleServer {
     }
     _claimed = true;
     try {
+      // 弹窗已取消/服务已关闭时不再落盘，避免含敏感
+      // 内容的上传文件成孤儿留在缓存目录。
+      if (_closed) return;
       if (!await _directory.exists()) {
         await _directory.create(recursive: true);
       }
       final file = File(path.join(_directory.path, 'lan-$token-$name'));
       await file.writeAsBytes(bytes, flush: true);
+      if (_closed) {
+        try {
+          await file.delete();
+        } catch (_) {}
+        return;
+      }
       _received.complete(LanModuleFile(file.path, name: name));
     } catch (_) {
       _claimed = false;

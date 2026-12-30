@@ -65,7 +65,7 @@ func TestModuleBackupExportAndRestore(t *testing.T) {
 	if nativeSourceAvailable("jsexample") {
 		t.Fatal("uninstall left the module registered")
 	}
-	result, err := engine.installModulePackage(items[0].Package)
+	result, err := engine.installModulePackage(items[0].Package, "")
 	if err != nil || result["source"] != "jsexample" || !nativeSourceAvailable("jsexample") {
 		t.Fatalf("restore = %v, %v", result, err)
 	}
@@ -75,14 +75,14 @@ func TestModuleBackupExportAndRestore(t *testing.T) {
 	}
 
 	// 无效编码与非 zip 包被拒绝，不影响已装模块。
-	if _, err := engine.installModulePackage("!!!not-base64!!!"); err == nil {
+	if _, err := engine.installModulePackage("!!!not-base64!!!", ""); err == nil {
 		t.Fatal("invalid base64 was accepted")
 	}
-	if _, err := engine.installModulePackage(base64.StdEncoding.EncodeToString([]byte("not a zip"))); err == nil || !strings.Contains(err.Error(), "zip") {
+	if _, err := engine.installModulePackage(base64.StdEncoding.EncodeToString([]byte("not a zip")), ""); err == nil || !strings.Contains(err.Error(), "zip") {
 		t.Fatalf("non-zip package error = %v", err)
 	}
 	oversized := base64.StdEncoding.EncodeToString(make([]byte, modulePackageBytes+1))
-	if _, err := engine.installModulePackage(oversized); err == nil {
+	if _, err := engine.installModulePackage(oversized, ""); err == nil {
 		t.Fatal("oversized package was accepted")
 	}
 	if !nativeSourceAvailable("jsexample") {

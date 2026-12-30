@@ -159,20 +159,39 @@ def build_macos(arch):
     return build(MACOS_TARGETS[arch])
 
 
+LINUX_TARGETS = {
+    'x86_64': 'x86_64-unknown-linux-gnu',
+    'aarch64': 'aarch64-unknown-linux-gnu',
+}
+
+
+def build_linux(arch):
+    """Linux lvguo-core（AppImage 用，见 build_native.py 的
+    linux 分支）。在同架构 Linux 上原生编译，链接器用系统
+    gcc；reqwest 走 rustls，不依赖系统 OpenSSL。"""
+    if arch not in LINUX_TARGETS:
+        raise SystemExit('不支持的 Linux 架构：' + arch)
+    return build(LINUX_TARGETS[arch])
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='构建 lvguo-core 静态库')
-    parser.add_argument('--platform', choices=['android', 'ios', 'macos'],
+    parser.add_argument('--platform',
+                        choices=['android', 'ios', 'macos', 'linux'],
                         required=True)
     parser.add_argument('--abi', action='append', default=[])
     parser.add_argument('--arch', action='append', default=[],
-                        choices=list(MACOS_TARGETS))
+                        choices=list(MACOS_TARGETS) + list(LINUX_TARGETS))
     options = parser.parse_args()
     if options.platform == 'ios':
         build_ios()
     elif options.platform == 'macos':
         for arch in options.arch or list(MACOS_TARGETS):
             build_macos(arch)
+    elif options.platform == 'linux':
+        for arch in options.arch or ['x86_64']:
+            build_linux(arch)
     else:
         sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
         if not sdk:

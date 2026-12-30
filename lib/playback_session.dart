@@ -1359,7 +1359,16 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> _switchToLine(int index, {required double position}) async {
     final line = _lines[index];
+    // 空集线路不能换：换过去 detail 变空、后面取集号
+    // 直接越界，且进度已存也救不回当前播放状态。
+    if (line.episodes.isEmpty) return;
     final target = line.indexForEpisode(episode, _index);
+    // 先按旧线路分集表存进度再换 detail：换完后
+    // _openedIndex 还是旧下标，play 内的保存会把旧位置
+    // 存到新线路的错误集号下（集数更少时被越界守卫吞掉，
+    // 旧进度丢失）。存完置 -1，play 内二次保存直接跳过。
+    await saveProgress();
+    _openedIndex = -1;
     _lineIndex = index;
     if (_plan?.local == true) _online = true;
     detail = DramaDetail(

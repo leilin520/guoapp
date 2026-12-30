@@ -177,7 +177,9 @@ class LiveLastChannel {
 
 /// 直播源落盘：`<store>/users/<用户>/live_sources/sources.json` 存元数据，
 /// 每条源的原始播放列表文本存同目录 `<id>.txt`，打开直播页时再解析。
-/// 跟随用户目录，删除用户时一并清理；不进备份/WebDAV 同步。
+/// 跟随用户目录，删除用户时一并清理；全量备份带本体
+/// （见 local_store 的 _exportLiveSources），普通备份/
+/// WebDAV 不同步，恢复普通/旧备份时保留本机现有直播源。
 class LiveSourceStore {
   LiveSourceStore(this.root, this.profileId);
 

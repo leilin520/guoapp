@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app_build import app, prepare_bundled_modules
 from build_lvguo import build_android as build_lvguo_android
+from build_lvguo import build_linux as build_lvguo_linux
 from build_lvguo import build_macos as build_lvguo_macos
 
 root = Path(__file__).resolve().parents[1]
@@ -90,7 +91,16 @@ elif options.platform == 'linux':
     architecture = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(machine)
     if not architecture:
         raise SystemExit('不支持的 Linux 架构：' + machine)
-    build('linux', architecture, compiler, root / 'linux' / 'runner' / 'libduanju_core.so')
+    # 内置红果 lvguo-core 静态库（GPL-3.0，CI 拉取构建），
+    # 与 Android/macOS 同一套；不带 lvguo 标签时红果搜索/
+    # 取流走 stub 降级，AppImage 必须带上。
+    lvguo_arch = 'x86_64' if architecture == 'amd64' else 'aarch64'
+    lvguo_library = build_lvguo_linux(lvguo_arch)
+    extra = {
+        'CGO_LDFLAGS': str(lvguo_library) + ' -lm -ldl -lpthread',
+    }
+    build('linux', architecture, compiler,
+          root / 'linux' / 'runner' / 'libduanju_core.so', extra, tags='lvguo')
 else:
     if platform.system() != 'Darwin':
         raise SystemExit('macOS 核心需要在 macOS 上构建。')

@@ -552,10 +552,12 @@ def package_linux(bundle):
         '[Desktop Entry]',
         'Type=Application',
         f'Name={app.display_name}',
+        f'Comment={app.display_name}影视',
         f'Exec={app.slug}',
         f'Icon={app.slug}',
         'Categories=AudioVideo;Video;Player;',
         'Terminal=false',
+        'StartupNotify=true',
         f'StartupWMClass={app.bundle_identifier}',
     ]) + '\n'
     applications_dir = app_dir / 'usr' / 'share' / 'applications'
@@ -566,6 +568,11 @@ def package_linux(bundle):
     apprun.write_text('\n'.join([
         '#!/bin/sh',
         'HERE="$(dirname "$(readlink -f "$0")")"',
+        # 包内 lib 优先：dlopen 按 soname 找的库（libmpv、
+        # ffmpegkit 的编解码库、libjson-glib 等）先命中包内
+        # 版本，不依赖系统装没装；DT_NEEDED 已有 patchelf
+        # 写的 $ORIGIN RUNPATH，这里兜底 dlopen 路径。
+        'export LD_LIBRARY_PATH="$HERE/usr/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
         'export LIBMPV_LIBRARY_PATH="$HERE/usr/bin/lib/libmpv.so"',
         f'exec "$HERE/usr/bin/{app.slug}" "$@"',
     ]) + '\n', encoding='utf-8')

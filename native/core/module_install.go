@@ -420,7 +420,7 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 	if err != nil {
 		return nil, errors.New("安装包已失效，请重新选择")
 	}
-	result, err := engine.installModuleBytes(raw)
+	result, err := engine.installModuleBytes(raw, "")
 	if err != nil {
 		return nil, err
 	}
@@ -431,8 +431,10 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 // installModuleBytes 校验并安装一个标准模块 zip：手动安装
 // （暂存文件）与全量备份恢复（base64 包）共用。只取包内
 // manifest.json/main.js 两项写入 moduleRoot/<id>/，zip 内
-// 其余路径一律不落盘。
-func (engine *nativeEngine) installModuleBytes(raw []byte) (map[string]any, error) {
+// 其余路径一律不落盘。expectedID 非空（全量恢复）时包内
+// manifest id 必须与备份清单一致，防构造包冒名覆盖别的
+// 模块、或两个包内层同 id 静默互相覆盖。
+func (engine *nativeEngine) installModuleBytes(raw []byte, expectedID string) (map[string]any, error) {
 	manifest, code, err := modulePackageFiles(raw)
 	if err != nil {
 		return nil, err
@@ -440,6 +442,9 @@ func (engine *nativeEngine) installModuleBytes(raw []byte) (map[string]any, erro
 	module, err := parseModule(manifest, code)
 	if err != nil {
 		return nil, err
+	}
+	if expectedID != "" && module.manifest.ID != expectedID {
+		return nil, fmt.Errorf("模块包标识与备份清单不一致（清单 %s，包内 %s），未安装", expectedID, module.manifest.ID)
 	}
 	d := engine.downloader
 	loadedModules.Lock()
@@ -496,10 +501,27 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 		return err
 	}
 	target := filepath.Join(root, id)
-	if err := os.RemoveAll(target); err != nil {
+	// 旧目录先挪到 .old 暂存再换新：rename 失败时把旧版
+	// 挪回，不出现「报告安装失败、旧版却已被删」。
+	retired := filepath.Join(root, "."+id+".old")
+	if err := os.RemoveAll(retired); err != nil {
 		return err
 	}
-	return os.Rename(temporary, target)
+	hadTarget := false
+	if _, err := os.Stat(target); err == nil {
+		hadTarget = true
+		if err := os.Rename(target, retired); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(temporary, target); err != nil {
+		if hadTarget {
+			_ = os.Rename(retired, target)
+		}
+		return err
+	}
+	_ = os.RemoveAll(retired)
+	return nil
 }
 
 func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address string) ([]byte, error) {

@@ -14,6 +14,21 @@ parser.add_argument('--from-source', action='store_true', help='从源码重新�
 options = parser.parse_args()
 if platform.system() != 'Linux':
     raise SystemExit('Linux 构建需要在 Linux 环境下执行。')
+# AppImage 只出 x86_64：预编译 libmpv 与 ffmpeg_kit 的
+# Linux 原生库都只有 x86_64，arm64 机器上直接说清，
+# 不编到一半才失败。
+if platform.machine().lower() not in ('x86_64', 'amd64'):
+    raise SystemExit('Linux AppImage 目前只支持 x86_64，当前架构：'
+                     + platform.machine())
+# 打包工具先查，免得 flutter 编完才发现缺 patchelf /
+# appimagetool 白等一轮（见 DEVELOPMENT.md 的 Linux 依赖）。
+if not shutil.which('patchelf'):
+    raise SystemExit('找不到 patchelf，请先安装（修正 AppImage 内动态库 RUNPATH 用）。')
+if not (shutil.which('appimagetool')
+        or shutil.which('appimagetool-x86_64.AppImage')
+        or os.environ.get('APPIMAGETOOL', '').strip()):
+    raise SystemExit('找不到 appimagetool，请先安装并加入 PATH，'
+                     '或设置 APPIMAGETOOL 环境变量指向它。')
 env = os.environ.copy()
 env.setdefault('GOPROXY', 'https://goproxy.cn,direct')
 env.setdefault('GOSUMDB', 'off')

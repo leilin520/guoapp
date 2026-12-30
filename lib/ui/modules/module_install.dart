@@ -176,11 +176,28 @@ Future<void> offerRestoredModules(
     );
     return;
   }
-  if (entries.isEmpty ||
-      !context.mounted ||
+  if (!context.mounted ||
       !store.profile.admin ||
       store.locked ||
       store.profileEpoch != epoch) {
+    return;
+  }
+  if (entries.isEmpty) {
+    // 缺失模块全不在仓库（自定义 JS/PY/CMS/TVBox/JAR
+    // 源是常态）时也不能静默：明说需手动安装。
+    if (unknown.isNotEmpty) {
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 10),
+          content: Text(
+            tr('备份里有 {0} 个模块不在仓库里，需要手动安装：{1}', [
+              unknown.length,
+              unknown.take(10).join(tr('、')),
+            ]),
+          ),
+        ),
+      );
+    }
     return;
   }
   final accepted = await showDialog<bool>(

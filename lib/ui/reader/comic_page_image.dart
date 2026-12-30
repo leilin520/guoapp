@@ -156,7 +156,13 @@ class _BandedImageCache {
           // 会绕过 ImageCache 上限把进程顶到被系统杀。
           var total = _bytes.values.fold(0, (a, b) => a + b);
           while (total > _budget && _cache.length > 1) {
-            final oldest = _cache.keys.first;
+            // 刚解码完的 key 可能已被摸到队首（慢解码期间
+            // 旧条目被 hit 摸到队尾）：跳过它淘汰其余条目，
+            // 不要整轮放弃、等下一次解码才自愈。
+            final oldest = _cache.keys.firstWhere(
+              (candidate) => candidate != key,
+              orElse: () => key,
+            );
             if (oldest == key) break;
             _cache.remove(oldest);
             total -= _bytes.remove(oldest) ?? 0;
@@ -200,6 +206,9 @@ class _BandedImageCache {
       final codec = await ui.instantiateImageCodec(
         builder.takeBytes(),
         targetWidth: 1600,
+        // 只限宽不放大：原图窄于 1600 时放大解码像素数
+        // 翻倍、无清晰度收益，还加速 48MB 预算淘汰。
+        allowUpscaling: false,
       );
       final frame = await codec.getNextFrame();
       final source = frame.image;

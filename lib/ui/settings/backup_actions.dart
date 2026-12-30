@@ -139,13 +139,23 @@ Future<String?> restoreLanBackupFile(
       hint: '上传备份文件（普通备份或全量备份的 .json），提交后请在目标设备确认恢复。',
       allowUrl: false,
     ),
-    guide: '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可上传备份文件到本机。',
+    guide: '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可上传备份文件到本机。传输为局域网明文，请只在可信网络使用；恢复前请核对确认弹窗里的文件名与模块名单。',
   );
-  if (payload == null || !context.mounted) return null;
+  if (payload == null) return null;
+  if (!context.mounted) {
+    // 页面已离开：删掉已上传的备份文件，不留含管理员
+    // 密码哈希的孤儿文件在缓存目录。
+    if (payload is LanModuleFile) {
+      try {
+        await File(payload.path).delete();
+      } catch (_) {}
+    }
+    return null;
+  }
   switch (payload) {
     case LanModuleUrl():
       throw StateError(tr('局域网恢复只接受上传的备份文件'));
-    case LanModuleFile(:final path):
+    case LanModuleFile(:final path, :final name):
       try {
         final file = File(path);
         if (await file.length() > fullBackupMaxBytes) {
@@ -153,13 +163,82 @@ Future<String?> restoreLanBackupFile(
         }
         final content = utf8.decode(await file.readAsBytes());
         if (!context.mounted) return null;
-        return await _restoreBackupContent(context, store, content);
+        return await _restoreBackupContent(
+          context,
+          store,
+          content,
+          sourceName: name,
+        );
       } finally {
         try {
           await File(path).delete();
         } catch (_) {}
       }
   }
+}
+
+List<BackupModulePackage> _backupPackages(Map<String, dynamic> data) => [
+  for (final row in data['modulePackages'] as List? ?? const [])
+    if (row is Map)
+      BackupModulePackage.fromJson(Map<String, dynamic>.from(row)),
+];
+
+bool _backupHasLive(Map<String, dynamic> data) {
+  final libraries = data['libraries'];
+  if (libraries is! Map) return false;
+  return libraries.values.any(
+    (library) => library is Map && library['liveSources'] is List,
+  );
+}
+
+/// 确认弹窗列清备份内容（用户/模块数、要装的模块名、
+/// 直播源数）：恢复等于安装代码，不能只报计数盲签
+/// （局域网恢复尤其要核对是不是自己传的那份）。
+/// [installPackages] 为假时（解锁页恢复入口不装模块）
+/// 只列名单核对，不承诺直接安装。
+List<String> _backupContentsLines(
+  Map<String, dynamic> data, {
+  required bool installPackages,
+}) {
+  final modules = (data['modules'] as List?)?.length ?? 0;
+  final packages = _backupPackages(data);
+  final packageNames = [
+    for (final package in packages.take(20))
+      package.name.isEmpty ? package.id : package.name,
+  ].join(tr('、'));
+  var liveCount = 0;
+  var hasLive = false;
+  final libraries = data['libraries'];
+  if (libraries is Map) {
+    for (final library in libraries.values) {
+      if (library is Map && library['liveSources'] is List) {
+        hasLive = true;
+        liveCount += (library['liveSources'] as List).length;
+      }
+    }
+  }
+  return [
+    modules > 0
+        ? tr('包含 {0} 个用户、{1} 个模块。', [
+            (data['profiles'] as List).length,
+            modules,
+          ])
+        : tr('包含 {0} 个用户。', [(data['profiles'] as List).length]),
+    if (packages.isNotEmpty && installPackages)
+      tr('其中 {0} 个模块带本体包，将直接安装（同名模块会被备份版本覆盖）。', [packages.length]),
+    if (packages.isNotEmpty && !installPackages)
+      tr('其中 {0} 个模块带本体包（此入口不安装模块，恢复后按提示安装）。', [packages.length]),
+    if (packages.isNotEmpty && installPackages)
+      packages.length > 20
+          ? tr('将安装的模块：{0} 等 {1} 个。', [packageNames, packages.length])
+          : tr('将安装的模块：{0}。', [packageNames]),
+    if (packages.isNotEmpty && !installPackages)
+      packages.length > 20
+          ? tr('备份内的模块：{0} 等 {1} 个。', [packageNames, packages.length])
+          : tr('备份内的模块：{0}。', [packageNames]),
+    if (hasLive)
+      tr('包含 {0} 个直播源，将替换本机现有直播源。', [liveCount]),
+  ];
 }
 
 /// 确认后恢复一份备份：先逐个安装全量备份里的模块本体
@@ -170,29 +249,21 @@ Future<String?> restoreLanBackupFile(
 Future<String?> _restoreBackupContent(
   BuildContext context,
   LocalStore store,
-  String content,
-) async {
+  String content, {
+  String sourceName = '',
+}) async {
   final data = store.validateBackup(content);
   if (!context.mounted) return null;
   final modules = (data['modules'] as List?)?.length ?? 0;
-  final packages = [
-    for (final row in data['modulePackages'] as List? ?? const [])
-      if (row is Map)
-        BackupModulePackage.fromJson(Map<String, dynamic>.from(row)),
-  ];
+  final packages = _backupPackages(data);
   final accepted = await _confirm(
     context,
     title: tr('恢复备份？'),
     message: [
-      modules > 0
-          ? tr('包含 {0} 个用户、{1} 个模块。', [
-              (data['profiles'] as List).length,
-              modules,
-            ])
-          : tr('包含 {0} 个用户。', [(data['profiles'] as List).length]),
-      if (packages.isNotEmpty)
-        tr('其中 {0} 个模块带本体包，将直接安装（同名模块会被备份版本覆盖）。', [packages.length]),
+      if (sourceName.isNotEmpty) tr('文件：{0}。', [sourceName]),
+      ..._backupContentsLines(data, installPackages: true),
       tr('将替换本机的用户、收藏、观看记录、偏好设置和站源开关；已下载视频保留。'),
+      if (!_backupHasLive(data)) tr('本机现有直播源保留。'),
       modules > packages.length
           ? tr('恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。')
           : tr('恢复后使用备份内的管理员密码登录。'),
@@ -205,9 +276,19 @@ Future<String?> _restoreBackupContent(
   final repository = AppScope.of(context).repository;
   final installed = <String>{};
   final failures = <String>[];
+  if (packages.isNotEmpty) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(tr('正在安装 {0} 个模块', [packages.length]))),
+    );
+  }
   for (final package in packages) {
     try {
-      installed.add(await repository.installModulePackage(package.package));
+      installed.add(
+        await repository.installModulePackage(
+          package.package,
+          expectedId: package.id,
+        ),
+      );
     } catch (failure) {
       failures.add(
         tr('{0}：{1}', [
@@ -216,6 +297,14 @@ Future<String?> _restoreBackupContent(
         ]),
       );
     }
+  }
+  // 记录导入前先禁用刚装好的模块：导入成功会被备份里
+  // 的站源开关覆盖；导入失败时新模块（可能含限制级）
+  // 不会按恢复前的开关/青少年设置先亮出来。
+  for (final id in installed) {
+    try {
+      await store.setSourceEnabled(id, false);
+    } catch (_) {}
   }
   try {
     await store.importBackup(content, installedModuleIds: installed);
@@ -227,6 +316,9 @@ Future<String?> _restoreBackupContent(
       tr('记录恢复失败（{0} 个模块已安装）：{1}', [installed.length, failure]),
     );
   }
+  // 背景图同名写回时 provider key 不变，清图片缓存
+  // 免得恢复后还显示旧背景、要重启才换。
+  PaintingBinding.instance.imageCache.clear();
   navigator.popUntil((route) => route.isFirst);
   if (packages.isNotEmpty) {
     messenger.showSnackBar(
@@ -253,11 +345,15 @@ Future<String?> recoverBackupFile(
 ) async {
   final content = await _pickBackup();
   if (content == null || !context.mounted) return null;
-  store.validateBackup(content);
+  final data = store.validateBackup(content);
   final accepted = await _confirm(
     context,
     title: tr('从备份恢复用户与记录？'),
-    message: tr('将使用这份备份替换损坏的用户配置、收藏、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。'),
+    message: [
+      ..._backupContentsLines(data, installPackages: false),
+      tr('将使用这份备份替换损坏的用户配置、收藏、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。'),
+      if (!_backupHasLive(data)) tr('本机现有直播源保留。'),
+    ].join(),
     action: tr('继续恢复'),
   );
   if (accepted != true || !context.mounted) return null;
@@ -267,6 +363,7 @@ Future<String?> recoverBackupFile(
     helper: tr('原配置或备份中的管理员密码'),
     onSubmit: (pin) => store.recoverBackup(content, pin: pin),
   );
+  PaintingBinding.instance.imageCache.clear();
   return null;
 }
 
@@ -291,7 +388,8 @@ Future<bool?> _confirm(
   context: context,
   builder: (context) => AlertDialog(
     title: Text(title),
-    content: Text(message),
+    // 模块名单可能很长，内容可滚动不溢出小屏。
+    content: SingleChildScrollView(child: Text(message)),
     actions: [
       FocusRing(
         radius: 20,
