@@ -6,7 +6,6 @@ import '../../cover_loader.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import 'cover_image.dart';
-import 'motion/motion_widgets.dart';
 
 /// 真 smoothstep alpha 渐变（dstIn 羽化用）：[from]→[to] 区间
 /// alpha 按五次 smootherstep 平滑变化，两端斜率/曲率均为 0，
@@ -130,6 +129,7 @@ class FadedEdgeCover extends StatelessWidget {
                       details: false,
                       placeholderColor: placeholderColor,
                       placeholderIcon: false,
+                      fadeIn: false,
                     ),
                     DramaCover(
                       drama: drama,
@@ -191,20 +191,24 @@ class CoverBackdrop extends StatelessWidget {
                       sigmaY: scaledSigma,
                       tileMode: TileMode.clamp,
                     ),
-                    child: FadeSwitcher(
-                      child: SizedBox.expand(
-                        key: ValueKey(drama.id),
-                        child: DramaCover.imagesDisabled || drama.id.isEmpty
-                            ? fallback
-                            : CoverImage(
-                                key: ValueKey(CoverLoader.stableKey(drama)),
-                                drama: drama,
-                                repository: AppScope.of(context).repository,
-                                placeholder: fallback,
-                                retryable: false,
-                                decodeWidth: 96,
-                              ),
-                      ),
+                    // 首帧同步出图、不淡入：旧版 decodeWidth 96
+                    // 与列表 380 不同解码缓存键，首帧只有纯底色
+                    // +遮罩，模糊封面异步到达再淡入，左侧遮罩
+                    // 进页瞬间闪一下（lei 2026-12-30）。改用列表
+                    // 同款 decodeWidth 命中缓存同步出图，去掉
+                    // FadeSwitcher 交叉淡入。
+                    child: SizedBox.expand(
+                      key: ValueKey(drama.id),
+                      child: DramaCover.imagesDisabled || drama.id.isEmpty
+                          ? fallback
+                          : CoverImage(
+                              key: ValueKey(CoverLoader.stableKey(drama)),
+                              drama: drama,
+                              repository: AppScope.of(context).repository,
+                              placeholder: fallback,
+                              retryable: false,
+                              fadeIn: false,
+                            ),
                     ),
                   ),
                 ),

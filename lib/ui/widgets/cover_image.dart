@@ -48,6 +48,7 @@ class DramaCover extends StatelessWidget {
     this.decodeWidth = CoverImage.defaultDecodeWidth,
     this.placeholderColor,
     this.placeholderIcon = true,
+    this.fadeIn = true,
   });
   final Drama drama;
   final double radius;
@@ -61,6 +62,10 @@ class DramaCover extends StatelessWidget {
   /// 首帧不闪浅灰块+图标。
   final Color? placeholderColor;
   final bool placeholderIcon;
+
+  /// false 时帧到即出图不淡入（详情毛玻璃背景/垫底低清层：
+  /// 淡入会让左侧遮罩在进页瞬间闪一下，lei 2026-12-30）。
+  final bool fadeIn;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
   @override
@@ -87,6 +92,7 @@ class DramaCover extends StatelessWidget {
             repository: AppScope.of(context).repository,
             placeholder: placeholder,
             decodeWidth: decodeWidth,
+            fadeIn: fadeIn,
           )
         : placeholder;
     final blurred =
@@ -216,6 +222,7 @@ class CoverImage extends StatefulWidget {
     required this.placeholder,
     this.retryable = true,
     this.decodeWidth = defaultDecodeWidth,
+    this.fadeIn = true,
   });
   static const defaultDecodeWidth = 380;
   final Drama drama;
@@ -223,6 +230,7 @@ class CoverImage extends StatefulWidget {
   final Widget placeholder;
   final bool retryable;
   final int decodeWidth;
+  final bool fadeIn;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -474,6 +482,10 @@ class _CoverImageState extends State<CoverImage>
     bool wasSynchronouslyLoaded,
   ) {
     if (wasSynchronouslyLoaded || _fadeComplete) return child;
+    if (!widget.fadeIn) {
+      // 不淡入：解码未就绪显占位，帧到即出图。
+      return frame == null ? widget.placeholder : child;
+    }
     // 高清层（decodeWidth>默认）与列表低清是不同解码缓存键，
     // 异步解码完成硬切会闪：帧到达后淡入盖住低清垫底。
     final hdLayer = widget.decodeWidth > CoverImage.defaultDecodeWidth;

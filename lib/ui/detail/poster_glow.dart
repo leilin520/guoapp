@@ -161,16 +161,18 @@ class _PosterGlowState extends State<PosterGlow> {
                   details: false,
                   placeholderColor: widget.background,
                   placeholderIcon: false,
+                  fadeIn: false,
                 ),
               ),
             ),
           ),
         ),
       ),
-      // 精修毛玻璃（色调/噪点/渐弱）就绪后淡入盖住垫底。
+      // 精修毛玻璃就绪后直接盖住垫底，不淡入：250ms 淡入
+      // 会让左侧遮罩在进页瞬间闪一下（lei 2026-12-30）。
       AnimatedOpacity(
         opacity: _image == null ? 0 : 1,
-        duration: const Duration(milliseconds: 250),
+        duration: Duration.zero,
         child: switch (_image) {
           final image? => RawImage(
             image: image,
