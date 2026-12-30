@@ -486,51 +486,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   /// alpha 渐隐融入毛玻璃背景（同桌面详情）。低清垫底防闪。
   Widget _tvCover() {
     final width = _tvCoverWidth;
-    return SizedBox(
+    return FadedEdgeCover(
+      drama: _details.drama,
       width: width,
       height: width * 1.5,
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        // 只羽化边缘（lei 2026-12-30：宽羽化把人虚没了，
-        // 且渐变中段与毛玻璃叠出竖线）：左缘留 2% 全透明
-        // 边距消图层边界线，16% 处已完全清晰。
-        shaderCallback: (rect) => smoothAlphaGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          from: 0.02,
-          to: 0.16,
-        ).createShader(rect),
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => smoothAlphaGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            from: 0.72,
-            to: 0.98,
-            invert: true,
-          ).createShader(rect),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DramaCover(
-                drama: _details.drama,
-                radius: 0,
-                details: false,
-                placeholderColor: _background,
-                placeholderIcon: false,
-              ),
-              DramaCover(
-                drama: _details.drama,
-                radius: 0,
-                details: false,
-                decodeWidth: 1080,
-                placeholderColor: Colors.transparent,
-                placeholderIcon: false,
-              ),
-            ],
-          ),
-        ),
-      ),
+      decodeWidth: 1080,
+      placeholderColor: _background,
     );
   }
 

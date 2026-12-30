@@ -40,6 +40,116 @@ LinearGradient smoothAlphaGradient({
   );
 }
 
+/// 表面色遮罩渐变（多停靠点 smootherstep）：旧三色渐变在
+/// 中点斜率突变，会在背景上叠出竖直拐点线；此版无拐点。
+LinearGradient smoothOverlayGradient({
+  required Color color,
+  required Alignment begin,
+  required Alignment end,
+  required double fromAlpha,
+  required double toAlpha,
+}) {
+  const steps = 32;
+  final stops = <double>[];
+  final colors = <Color>[];
+  for (var i = 0; i <= steps; i++) {
+    final t = i / steps;
+    stops.add(t);
+    final e = t * t * t * (t * (t * 6 - 15) + 10);
+    colors.add(
+      color.withValues(alpha: fromAlpha + (toAlpha - fromAlpha) * e),
+    );
+  }
+  return LinearGradient(begin: begin, end: end, stops: stops, colors: colors);
+}
+
+/// 右上大封面，左/下边缘羽化融入毛玻璃背景。
+///
+/// 竖线根因（lei 2026-12-30 三轮未消）：线恰在清晰封面
+/// 图层左边界。ShaderMask dstIn 的 saveLayer 边界在
+/// Windows 上留 1px 漏边——羽化再平滑、背景再不透，
+/// 边界列仍与相邻列差一阶，肉眼即细竖线。
+/// 换实现：遮罩层向左/向下各延伸一段**空边**（子图只占
+/// 右上原位），saveLayer 边界移到封面外 192/128 处，
+/// 边界下无任何像素可漏；羽化带位置与视觉不变，
+/// 只虚化封面左缘 14%。空边不挡点按（无子命中）。
+class FadedEdgeCover extends StatelessWidget {
+  const FadedEdgeCover({
+    super.key,
+    required this.drama,
+    required this.width,
+    required this.height,
+    required this.decodeWidth,
+    required this.placeholderColor,
+  });
+  static const _padX = 192.0;
+  static const _padY = 128.0;
+  final Drama drama;
+  final double width;
+  final double height;
+  final int decodeWidth;
+  final Color placeholderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final totalW = width + _padX;
+    final totalH = height + _padY;
+    return SizedBox(
+      width: totalW,
+      height: totalH,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => smoothAlphaGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          from: _padX / totalW,
+          to: (_padX + width * 0.14) / totalW,
+        ).createShader(rect),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => smoothAlphaGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            from: height * 0.72 / totalH,
+            to: height * 0.98 / totalH,
+            invert: true,
+          ).createShader(rect),
+          child: Stack(
+            children: [
+              Positioned(
+                top: 0,
+                right: 0,
+                width: width,
+                height: height,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    DramaCover(
+                      drama: drama,
+                      radius: 0,
+                      details: false,
+                      placeholderColor: placeholderColor,
+                      placeholderIcon: false,
+                    ),
+                    DramaCover(
+                      drama: drama,
+                      radius: 0,
+                      details: false,
+                      decodeWidth: decodeWidth,
+                      placeholderColor: Colors.transparent,
+                      placeholderIcon: false,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class CoverBackdrop extends StatelessWidget {
   const CoverBackdrop({
     super.key,

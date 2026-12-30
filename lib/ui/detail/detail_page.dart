@@ -1217,14 +1217,12 @@ class _DetailPageState extends State<DetailPage> {
               drama: drama,
               sigma: 36,
               opacity: 1, // 不透明：半透明时自定义背景花纹透过遮罩缝显形（lei 2026-12-30）
-              overlay: LinearGradient(
+              overlay: smoothOverlayGradient(
+                color: colors.surface,
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: [
-                  colors.surface.withValues(alpha: 0.62),
-                  colors.surface.withValues(alpha: 0.36),
-                  colors.surface.withValues(alpha: 0.10),
-                ],
+                fromAlpha: 0.62,
+                toAlpha: 0.10,
               ),
             ),
           ),
@@ -1351,58 +1349,15 @@ class _DetailPageState extends State<DetailPage> {
   /// 桌面详情右封面：清晰大图，左边与下边 alpha 渐隐融入
   /// 背景（两层 dstIn 渐变相乘，无硬边框/圆角）。低清层
   /// 垫底同步出图、高清层淡入，首帧不闪占位块。
-  Widget _fadedCover(Drama drama, double width) {
-    final surface = Theme.of(context).colorScheme.surface;
-    return SizedBox(
-      width: width,
-      height: width * 1.5,
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        // 只羽化边缘（lei 2026-12-30：宽羽化把人虚没了，
-        // 且渐变中段与毛玻璃叠出竖线）：左缘留 2% 全透明
-        // 边距消图层边界线，16% 处已完全清晰。
-        shaderCallback: (rect) => smoothAlphaGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          from: 0.02,
-          to: 0.16,
-        ).createShader(rect),
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (rect) => smoothAlphaGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            from: 0.72,
-            to: 0.98,
-            invert: true,
-          ).createShader(rect),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DramaCover(
-                drama: drama,
-                radius: 0,
-                details: false,
-                placeholderColor: surface,
-                placeholderIcon: false,
-              ),
-              DramaCover(
-                drama: drama,
-                radius: 0,
-                details: false,
-                decodeWidth: (width *
-                        MediaQuery.devicePixelRatioOf(context))
-                    .round()
-                    .clamp(380, 1200),
-                placeholderColor: Colors.transparent,
-                placeholderIcon: false,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _fadedCover(Drama drama, double width) => FadedEdgeCover(
+    drama: drama,
+    width: width,
+    height: width * 1.5,
+    decodeWidth: (width * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(380, 1200),
+    placeholderColor: Theme.of(context).colorScheme.surface,
+  );
 
   /// 选集毛玻璃气泡（桌面详情全宽排在下边）：季/线路/
   /// 选集头/分段/网格与窗口详情同一套，加载/错误状态齐全。
