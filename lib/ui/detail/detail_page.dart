@@ -1139,14 +1139,14 @@ class _DetailPageState extends State<DetailPage> {
     final synopsis = drama.description.isEmpty
         ? null
         : _frostedBubble(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
             radius: 20,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 8,
               children: [
                 Text(tr('简介'), style: theme.textTheme.titleMedium),
-                _description(drama, m),
+                _description(drama, m, lines: 5),
               ],
             ),
           );
@@ -1157,20 +1157,23 @@ class _DetailPageState extends State<DetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 14,
       children: [
-        _enter(0, _headline(details, m, spacing: 6, titleSize: 38)),
+        _enter(0, _headline(details, m, spacing: 8, titleSize: 46)),
         if (_stats(drama, m) case final stats?) _enter(1, stats),
         if (_tags(drama, m) case final tags?) _enter(2, tags),
         if (details.warning.isNotEmpty) _warning(details.warning, m),
         Padding(
           padding: const EdgeInsets.only(top: 10),
-          child: SizedBox(
-            width: 300,
-            child: _playButton(
-              details,
-              m,
-              buttonHeight: 62,
-              buttonTextSize: 18,
-              buttonIconSize: 27,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: SizedBox(
+              width: double.infinity,
+              child: _playButton(
+                details,
+                m,
+                buttonHeight: 64,
+                buttonTextSize: 19,
+                buttonIconSize: 28,
+              ),
             ),
           ),
         ),
@@ -1187,7 +1190,7 @@ class _DetailPageState extends State<DetailPage> {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints: const BoxConstraints(maxWidth: 480),
               child: synopsis,
             ),
           ),
@@ -1348,16 +1351,33 @@ class _DetailPageState extends State<DetailPage> {
         shaderCallback: (rect) => const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          stops: [0, 0.38],
-          colors: [Colors.transparent, Colors.white],
+          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
+          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
+          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
+          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
+          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
+          colors: [
+            Colors.transparent,
+            Color(0x0DFFFFFF),
+            Color(0x2EFFFFFF),
+            Color(0x6BFFFFFF),
+            Color(0xB8FFFFFF),
+            Colors.white,
+          ],
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.60, 1],
-            colors: [Colors.white, Colors.transparent],
+            stops: [0.45, 0.62, 0.78, 0.90, 1],
+            colors: [
+              Colors.white,
+              Color(0xF0FFFFFF),
+              Color(0xB8FFFFFF),
+              Color(0x61FFFFFF),
+              Colors.transparent,
+            ],
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,
@@ -2005,7 +2025,7 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _description(Drama drama, _Metrics m) {
+  Widget _description(Drama drama, _Metrics m, {int lines = 3}) {
     final colors = Theme.of(context).colorScheme;
     final style = TextStyle(
       fontSize: m.body,
@@ -2017,12 +2037,12 @@ class _DetailPageState extends State<DetailPage> {
       builder: (context, constraints) {
         Widget build(String? translation) {
           final overflows =
-              _exceeds(drama.description, style, 3, constraints.maxWidth) ||
+              _exceeds(drama.description, style, lines, constraints.maxWidth) ||
               (translation != null &&
                   _exceeds(
                     translation,
                     translationStyle,
-                    3,
+                    lines,
                     constraints.maxWidth,
                   ));
           final label = Text(_expanded ? tr('收起简介') : tr('展开简介'));
@@ -2039,14 +2059,14 @@ class _DetailPageState extends State<DetailPage> {
                   children: [
                     Text(
                       drama.description,
-                      maxLines: _expanded ? null : 3,
+                      maxLines: _expanded ? null : lines,
                       overflow: _expanded ? null : TextOverflow.ellipsis,
                       style: style,
                     ),
                     if (translation != null)
                       Text(
                         translation,
-                        maxLines: _expanded ? null : 3,
+                        maxLines: _expanded ? null : lines,
                         overflow: _expanded ? null : TextOverflow.ellipsis,
                         style: translationStyle,
                       ),

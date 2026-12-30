@@ -332,7 +332,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             Text(
               drama.title,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontSize: 36,
+                fontSize: 42,
                 fontWeight: FontWeight.w800,
                 height: 1.25,
               ),
@@ -362,7 +362,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             if (drama.description.trim().isNotEmpty) ...[
               const SizedBox(height: 20),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: const BoxConstraints(maxWidth: 480),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -451,16 +451,33 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
         shaderCallback: (rect) => const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          stops: [0, 0.38],
-          colors: [Colors.transparent, Colors.white],
+          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
+          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
+          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
+          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
+          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
+          colors: [
+            Colors.transparent,
+            Color(0x0DFFFFFF),
+            Color(0x2EFFFFFF),
+            Color(0x6BFFFFFF),
+            Color(0xB8FFFFFF),
+            Colors.white,
+          ],
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.60, 1],
-            colors: [Colors.white, Colors.transparent],
+            stops: [0.45, 0.62, 0.78, 0.90, 1],
+            colors: [
+              Colors.white,
+              Color(0xF0FFFFFF),
+              Color(0xB8FFFFFF),
+              Color(0x61FFFFFF),
+              Colors.transparent,
+            ],
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,

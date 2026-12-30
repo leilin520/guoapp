@@ -493,16 +493,33 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         shaderCallback: (rect) => const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          stops: [0, 0.38],
-          colors: [Colors.transparent, Colors.white],
+          // 平滑 S 曲线渐隐（lei 2026-12-30 封面左边有条线）：
+          // 旧两段线性在左缘与 0.38 拐点斜率突变，与毛玻璃
+          // 背景叠出一条竖直硬线；多停靠点 smoothstep 且
+          // 渐隐带放宽到 0.64，左缘斜率近 0、无拐点。
+          stops: [0, 0.10, 0.22, 0.36, 0.50, 0.64],
+          colors: [
+            Colors.transparent,
+            Color(0x0DFFFFFF),
+            Color(0x2EFFFFFF),
+            Color(0x6BFFFFFF),
+            Color(0xB8FFFFFF),
+            Colors.white,
+          ],
         ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.60, 1],
-            colors: [Colors.white, Colors.transparent],
+            stops: [0.45, 0.62, 0.78, 0.90, 1],
+            colors: [
+              Colors.white,
+              Color(0xF0FFFFFF),
+              Color(0xB8FFFFFF),
+              Color(0x61FFFFFF),
+              Colors.transparent,
+            ],
           ).createShader(rect),
           child: Stack(
             fit: StackFit.expand,
@@ -661,7 +678,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           builder: (_, translating, _) => SizedBox(
             height: widget.touchMode
                 ? (translating ? 264 : 225)
-                : (translating ? 408 : 376),
+                : (translating ? 444 : 412),
             child: _header(),
           ),
         ),
@@ -797,8 +814,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: _text(
-              44,
-              54,
+              52,
+              62,
               Colors.white,
               FontWeight.w800,
             ).copyWith(letterSpacing: 1),
@@ -865,7 +882,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           if (drama.description.isNotEmpty) ...[
             const SizedBox(height: 14),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: const BoxConstraints(maxWidth: 540),
               child: TranslatedText(
                 drama.description,
                 builder: (translation) => Column(
@@ -873,13 +890,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   children: [
                     Text(
                       drama.description,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _text(14, 22, const Color(0xFFB9B9C4)),
                     ),
                     Text(
                       translation,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _text(14, 22, const Color(0xFFB9B9C4)),
                     ),
@@ -887,7 +904,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 ),
                 placeholder: Text(
                   drama.description,
-                  maxLines: 2,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: _text(14, 22, const Color(0xFFB9B9C4)),
                 ),
@@ -1134,9 +1151,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             focused: focused,
             scale: 1.06,
             color: Colors.white.withValues(alpha: .12),
-            radius: big ? 28 : 20,
-            height: big ? 56 : 40,
-            padding: big ? 40 : padding,
+            radius: big ? 31 : 20,
+            height: big ? 62 : 40,
+            padding: big ? 72 : padding,
             onTap: () => _tap(_Row.actions, index),
             child: Row(
               mainAxisSize: MainAxisSize.min,
