@@ -318,11 +318,17 @@ jobs:
           # Flutter Linux 基础 + media_kit(epoxy) + ffmpeg_kit
           # (json-glib，及它在 Ubuntu 22.04 上链接的 x265/
           # vidstab/xvidcore，打包时收进 AppImage) + 打包工具。
+          # libva-*/libasound2/libpulse0 等是预编译 libmpv 的
+          # 系统依赖（打包时按系统库排除、不进 AppImage），但
+          # 构建期 verify.py 要 dlopen libmpv 校验，CI 机器上
+          # 必须装齐，否则秒挂（1.1.45 实测缺 libva-wayland）。
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev libepoxy-dev libjson-glib-dev \
             libx265-dev libvidstab-dev libxvidcore4 \
             liblzma-dev libstdc++-12-dev \
+            libva2 libva-drm2 libva-x11-2 libva-wayland2 \
+            libasound2 libpulse0 libdrm2 libfontconfig1 \
             patchelf file desktop-file-utils
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
@@ -341,5 +347,61 @@ jobs:
         with:
           name: linux-appimage
           path: dist/linux/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+  # Windows x64 安装包 + 便携 zip：windows-latest runner 自带
+  # Visual Studio（Flutter Windows 构建）、MinGW gcc（Go 核心
+  # cgo + lvguo-core gnu target）、Rust（rustup）和 Inno
+  # Setup 6（package_release.py 出 setup.exe）。UI 与 Mac 版
+  # 一致（平板模式 + 左侧竖栏，见 macLayoutPlatform）；PY 源
+  # 用系统 Python（py 启动器/python，>=3.8），JAR 源仅安卓、
+  # Windows 跳过。安装包未签名，首次运行 SmartScreen 会拦
+  # 一次（更多信息 -> 仍要运行）。
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yingguo
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: windows-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_windows.py', 'scripts/build_native.py', 'scripts/package_release.py') }}
+          restore-keys: windows-
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Check Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go version
+          flutter --version
+          flutter precache --windows
+          gcc --version
+          cargo --version
+          rustup target add x86_64-pc-windows-gnu
+          $iscc = @("$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw '找不到 Inno Setup 6 的 ISCC.exe' }
+          Write-Host "ISCC: $iscc"
+      - name: Apply Yingguo icon
+        run: |
+          python -m pip install Pillow
+          python scripts/apply_yingguo_icon.py
+      - name: Build Windows installer
+        run: python scripts/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/windows/*-setup.exe
+            dist/windows/*.zip
           if-no-files-found: error
           retention-days: 14
