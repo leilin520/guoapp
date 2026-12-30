@@ -21,11 +21,13 @@ bool get desktopPlatform => switch (defaultTargetPlatform) {
 // 导航形态按平台定：移动端（IPA/APK）底部胶囊气泡，macOS（DMG）左侧竖栏。
 bool get macOSPlatform => defaultTargetPlatform == TargetPlatform.macOS;
 
-// Linux 版 UI 布局与 Mac 版一致（lei 指定）：平板模式 + 左侧竖栏、
-// 详情电视布局、设置左栏等 Mac 专属布局 Linux 同样走。红绿灯让位、
-// Dock 图标说明等真 macOS 专属处仍用 macOSPlatform。
+// Linux / Windows 版 UI 布局与 Mac 版一致（lei 指定）：平板模式 +
+// 左侧竖栏、详情电视布局、设置左栏等 Mac 专属布局同样走。红绿灯
+// 让位、Dock 图标说明等真 macOS 专属处仍用 macOSPlatform。
 bool get macLayoutPlatform =>
-    macOSPlatform || defaultTargetPlatform == TargetPlatform.linux;
+    macOSPlatform ||
+    defaultTargetPlatform == TargetPlatform.linux ||
+    defaultTargetPlatform == TargetPlatform.windows;
 
 bool get mobilePlatform => switch (defaultTargetPlatform) {
   TargetPlatform.iOS || TargetPlatform.android => true,
@@ -35,9 +37,9 @@ bool get mobilePlatform => switch (defaultTargetPlatform) {
 enum _Breakpoint { formFactor, roomy, wideSearch, playerRoomy }
 
 FormFactor _autoFormFactor(Size size) {
-  // macOS（DMG）/Linux（AppImage）固定平板模式 UI，导航改左侧
-  // 竖排（见 AppShell）；窗口最小 960x640，平板布局在该宽度下
-  // 成立。Windows 保持原有窗口/手机模式，电视/手机/平板不变。
+  // macOS（DMG）/Linux（AppImage）/Windows（安装包）固定平板模式
+  // UI，导航改左侧竖排（见 AppShell）；窗口最小 960x640，平板布局
+  // 在该宽度下成立。电视/手机/平板不变。
   if (macLayoutPlatform) return FormFactor.pad;
   if (desktopPlatform) {
     return size.width >= 600 ? FormFactor.window : FormFactor.phone;

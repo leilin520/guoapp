@@ -64,10 +64,21 @@ def ensure_source():
             if member.name.startswith('..'):
                 raise SystemExit('lvguo-core 源码包包含越界路径：' + member.name)
             archive.extract(member, SOURCE)
+    patch_tool = shutil.which('patch')
+    if patch_tool is None and sys.platform.startswith('win'):
+        # GitHub Windows runner 的 PATH 里没有 patch，Git for
+        # Windows 自带一份在 usr\bin 下。
+        for candidate in (r'C:\Program Files\Git\usr\bin\patch.exe',
+                          r'C:\Program Files (x86)\Git\usr\bin\patch.exe'):
+            if Path(candidate).is_file():
+                patch_tool = candidate
+                break
+    if patch_tool is None:
+        raise SystemExit('找不到 patch 命令，无法应用 lvguo-core 补丁。')
     for patch in sorted(VENDOR.glob('0*.patch')):
         print('应用补丁', patch.name, flush=True)
         with patch.open('rb') as handle:
-            subprocess.run(['patch', '-p1', '--batch', '--forward'],
+            subprocess.run([patch_tool, '-p1', '--batch', '--forward'],
                            cwd=SOURCE, stdin=handle, check=True)
     cargo_toml = SOURCE / 'core' / 'Cargo.toml'
     text = cargo_toml.read_text(encoding='utf-8')
@@ -87,6 +98,9 @@ def ensure_rust(target):
     if shutil.which('cargo') is None and (cargo_home / 'cargo').exists():
         os.environ['PATH'] = str(cargo_home) + os.pathsep + env_path
     if shutil.which('cargo') is None:
+        if sys.platform.startswith('win'):
+            raise SystemExit('找不到 cargo：Windows 构建需要预装 Rust'
+                             '（GitHub windows runner 自带 rustup）。')
         print('安装 Rust', flush=True)
         subprocess.run(
             'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal',
@@ -174,11 +188,30 @@ def build_linux(arch):
     return build(LINUX_TARGETS[arch])
 
 
+def build_windows():
+    """Windows lvguo-core（安装包/便携 zip 用，见
+    build_native.py 的 windows 分支）。用 gnu target 与 Go
+    核心的 MinGW 链接器同套 ABI；msvc target 的静态库
+    MinGW 链不进去。链接器指向 MinGW gcc（runner 上叫
+    gcc.exe，本地装了 MinGW-w64 时叫 x86_64-w64-mingw32-gcc）。"""
+    compiler = (shutil.which('x86_64-w64-mingw32-gcc')
+                or shutil.which('gcc'))
+    if not compiler:
+        raise SystemExit('找不到 MinGW gcc，无法编译 Windows lvguo-core。')
+    target = 'x86_64-pc-windows-gnu'
+    key = target.upper().replace('-', '_')
+    env = {
+        f'CARGO_TARGET_{key}_LINKER': compiler,
+        f'CC_{target.replace("-", "_")}': compiler,
+    }
+    return build(target, env)
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='构建 lvguo-core 静态库')
     parser.add_argument('--platform',
-                        choices=['android', 'ios', 'macos', 'linux'],
+                        choices=['android', 'ios', 'macos', 'linux', 'windows'],
                         required=True)
     parser.add_argument('--abi', action='append', default=[])
     parser.add_argument('--arch', action='append', default=[],
@@ -189,6 +222,8 @@ if __name__ == '__main__':
     elif options.platform == 'macos':
         for arch in options.arch or list(MACOS_TARGETS):
             build_macos(arch)
+    elif options.platform == 'windows':
+        build_windows()
     elif options.platform == 'linux':
         for arch in options.arch or ['x86_64']:
             build_linux(arch)

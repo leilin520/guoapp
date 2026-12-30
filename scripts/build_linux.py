@@ -38,7 +38,14 @@ if not flutter:
 mpv_command = [sys.executable, str(root / 'native/linux_mpv/build.py'), '--arch', 'x86_64']
 if options.from_source:
     mpv_command.append('--from-source')
-mpv_result = subprocess.run(mpv_command, cwd=root, env=env, check=True, capture_output=True, text=True)
+mpv_result = subprocess.run(mpv_command, cwd=root, env=env, capture_output=True, text=True)
+if mpv_result.returncode != 0:
+    # 子进程输出不能吞：libmpv 预编译包校验失败（如 CI 缺
+    # libva-wayland 等系统库）时只剩 CalledProcessError，
+    # 日志里看不到根因（1.1.45 Linux job 实测）。
+    print(mpv_result.stdout, end='', flush=True)
+    print(mpv_result.stderr, end='', file=sys.stderr, flush=True)
+    raise SystemExit(f'libmpv 准备失败，退出码 {mpv_result.returncode}，见上方输出。')
 mpv_lines = [line.strip() for line in mpv_result.stdout.splitlines() if line.strip()]
 if mpv_result.stdout:
     print(mpv_result.stdout, end='', flush=True)

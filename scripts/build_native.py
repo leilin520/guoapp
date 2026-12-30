@@ -9,6 +9,7 @@ from app_build import app, prepare_bundled_modules
 from build_lvguo import build_android as build_lvguo_android
 from build_lvguo import build_linux as build_lvguo_linux
 from build_lvguo import build_macos as build_lvguo_macos
+from build_lvguo import build_windows as build_lvguo_windows
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -79,8 +80,30 @@ elif options.platform == 'windows':
     compiler = shutil.which('x86_64-w64-mingw32-gcc') or (shutil.which('gcc') if platform.system() == 'Windows' else None)
     if not compiler:
         raise SystemExit('请安装 MinGW-w64，并将其 bin 目录加入 PATH。')
-    build('windows', 'amd64', compiler, root / 'windows' / 'runner' / 'duanju_core.dll',
-          {'CGO_LDFLAGS': '-static-libgcc'})
+    # 内置红果 lvguo-core 静态库（GPL-3.0，CI 拉取构建），
+    # 与 Android/macOS/Linux 同一套。Windows 首次接入：
+    # Rust gnu target / MinGW 链接任一环节失败时降级为
+    # stub（红果搜索/取流受限，分类/详情走官方接口），
+    # 不能让整个安装包编不出来；CI 日志会打 warning。
+    try:
+        lvguo_library = build_lvguo_windows()
+    except Exception as error:  # noqa: BLE001 - 降级兜底
+        print(f'::warning::Windows lvguo-core 构建失败，红果降级为 stub：{error}',
+              flush=True)
+        lvguo_library = None
+    if lvguo_library is not None:
+        # Rust std（windows-gnu）与 reqwest/rustls 的系统库。
+        system_libs = ('-lws2_32 -lbcrypt -ladvapi32 -luserenv '
+                       '-lkernel32 -lntdll -lcrypt32 -lsecur32 '
+                       '-liphlpapi -lpowrprof')
+        build('windows', 'amd64', compiler,
+              root / 'windows' / 'runner' / 'duanju_core.dll',
+              {'CGO_LDFLAGS': f'-static-libgcc {lvguo_library} {system_libs}'},
+              tags='lvguo')
+    else:
+        build('windows', 'amd64', compiler,
+              root / 'windows' / 'runner' / 'duanju_core.dll',
+              {'CGO_LDFLAGS': '-static-libgcc'})
 elif options.platform == 'linux':
     if platform.system() != 'Linux':
         raise SystemExit('Linux 核心需要在 Linux 上构建。')

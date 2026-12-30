@@ -9,6 +9,8 @@
 - macOS：AppIcon（=1）；运行时切换 Dock 图标用 assets/icons 预览图
 - Linux：linux/runner/resources/app_icon.png（=1，512；窗口图标
   与 AppImage 的 .DirIcon/desktop 图标都取这份）
+- Windows：windows/runner/resources/app_icon.ico（=1，多尺寸；
+  exe 与 Inno Setup 安装包图标都取这份）
 - 设置页预览：assets/icons/icon-{1,2,4,5,6}.png
 旧 assets/yingguo-icon.png.b64 已弃用，不再读取。
 """
@@ -107,6 +109,15 @@ def main():
     # Linux：窗口图标 + AppImage 图标（package_release.py 取
     # bundle 里 data/app_icon.png，源头就是这份）。
     count += save(default, "linux/runner/resources/app_icon.png", 512)
+
+    # Windows：exe / 安装包图标（.ico 多尺寸，默认 1 号）。
+    ico = ROOT / "windows/runner/resources/app_icon.ico"
+    ico.parent.mkdir(parents=True, exist_ok=True)
+    default.resize((256, 256), Image.LANCZOS).save(
+        ico, format="ICO",
+        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64),
+               (128, 128), (256, 256)])
+    count += 1
 
     print(f"icons applied: {count}")
 
