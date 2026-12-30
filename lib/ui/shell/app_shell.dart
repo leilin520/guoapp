@@ -28,6 +28,7 @@ import '../live/live_page.dart';
 import '../mine/mine_page.dart';
 import '../discover/discover_page.dart';
 import '../player/docked_playback_bar.dart';
+import '../reader/bookshelf_page.dart';
 import '../update_prompt.dart';
 import '../widgets/page_header.dart';
 import '../modules/module_install.dart';
@@ -322,6 +323,21 @@ class AppShellState extends State<AppShell>
         _liveOpening = false;
       }
     }());
+  }
+
+  /// 桌面左侧竖栏书架入口（lei 指定，与点播同一列）：
+  /// 书架页开在右侧内容区当前标签的导航栈上，不盖侧栏；
+  /// 点播页右上原书架按钮桌面已去掉避免重复，手机平板保留。
+  void _openBookshelf() {
+    final navigator = _navigator;
+    if (navigator == null) return;
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => BookshelfPage(store: widget.store),
+        ),
+      ),
+    );
   }
 
   void _select(AppTab tab) {
@@ -847,6 +863,7 @@ class AppShellState extends State<AppShell>
                       progress: progress,
                       badged: _badged,
                       onSelect: _tap,
+                      onBookshelf: macLayoutPlatform ? _openBookshelf : null,
                       onToggle: roomy && !forceExpanded
                           ? () => widget.store.setSideBarExpanded(!expanded)
                           : null,
@@ -1206,6 +1223,7 @@ class _SideBar extends StatelessWidget {
     required this.expanded,
     required this.progress,
     this.onToggle,
+    this.onBookshelf,
   });
 
   final double progress;
@@ -1217,6 +1235,10 @@ class _SideBar extends StatelessWidget {
   final bool expanded;
 
   final VoidCallback? onToggle;
+
+  /// 桌面（Mac/Win/Linux）侧栏书架入口，与点播同一列
+  /// 排在标签下方；平板/窗口侧栏不传、不显示。
+  final VoidCallback? onBookshelf;
 
   @override
   Widget build(BuildContext context) {
@@ -1269,6 +1291,11 @@ class _SideBar extends StatelessWidget {
                                 badged: badged,
                                 selected: d == selected,
                                 onTap: () => onSelect(d),
+                              ),
+                            if (onBookshelf != null)
+                              _BookshelfRailItem(
+                                progress: progress,
+                                onTap: onBookshelf!,
                               ),
                           ],
                         ),
@@ -1456,6 +1483,107 @@ class _RailItem extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 桌面侧栏书架项：与标签项同尺寸/同展开动画，点开书架页
+/// （非标签，不参与选中指示条）。
+class _BookshelfRailItem extends StatelessWidget {
+  const _BookshelfRailItem({
+    super.key,
+    required this.progress,
+    required this.onTap,
+  });
+
+  final double progress;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Theme.of(context).colorScheme;
+    final shape = smoothShape(AppRadius.item);
+    final labelOpacity = const Interval(
+      .18,
+      .90,
+      curve: Curves.easeOut,
+    ).transform(progress);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: _RailMetrics.horizontalPadding,
+        vertical: _RailMetrics.itemGap,
+      ),
+      child: Semantics(
+        button: true,
+        label: tr('书架'),
+        onTap: onTap,
+        excludeSemantics: true,
+        child: FocusRing(
+          radius: AppRadius.item,
+          child: SizedBox(
+            height: _RailMetrics.itemHeight,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const ValueKey('nav-bookshelf'),
+                overlayColor: AppTheme.overlay(palette.onSurfaceVariant),
+                onTap: onTap,
+                customBorder: shape,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: _RailMetrics.iconWidth,
+                      child: TooltipVisibility(
+                        visible: progress == 0,
+                        child: Tooltip(
+                          message: tr('书架'),
+                          excludeFromSemantics: true,
+                          child: Center(
+                            child: Icon(
+                              Icons.menu_book_outlined,
+                              color: palette.onSurfaceVariant,
+                              size: 24,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: _RailMetrics.iconWidth,
+                      top: 0,
+                      bottom: 0,
+                      width: _RailMetrics.labelWidth - 12,
+                      child: Offstage(
+                        offstage: labelOpacity == 0,
+                        child: Opacity(
+                          opacity: labelOpacity,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              tr('书架'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(
+                                    color: palette.onSurface,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                             ),
                           ),
                         ),

@@ -1001,6 +1001,10 @@ const englishTexts = <String, String>{
   '全量备份已保存（含 {0} 个模块）': 'Full backup saved ({0} modules included)',
   '全量备份已保存（含 {0} 个模块）；{1}': 'Full backup saved ({0} modules included); {1}',
   '模块 {0} 未能打包：{1}': 'Module {0} could not be packaged: {1}',
+  '记录过多，备份只保留最近的一部分':
+      'Too many records; the backup keeps only the most recent part',
+  '未知模块': 'Unknown module',
+  '备份校验不通过': 'failed backup validation',
   '背景图未能打包（缺失或超过 8 MiB），恢复后需重新设置': 'The background image could not be packaged (missing or over 8 MiB); set it again after restoring',
   '全量备份超过 48 MiB 保存上限，请先卸载不用的模块或整理记录；尚未写出备份文件': 'The full backup exceeds the 48 MiB limit. Uninstall unused modules or trim your records first; no backup file was written',
   '备份背景设置无效': 'The backup background settings are invalid',

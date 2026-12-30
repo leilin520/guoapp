@@ -571,11 +571,12 @@ class _DetailPageState extends State<DetailPage> {
       if (_curtain) return _transition(widget.drama);
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
-      // macOS 视频详情按电视模式详情排版（lei 指定）：左上竖版
-      // 封面+标题/简介/动作行、下方选集网格，touchMode 鼠标点按
-      // +可滚动，另补返回键（电视靠遥控返回、Mac 没有）。
+      // Mac/Windows/Linux 桌面详情（lei 参考图布局）：大封面靠右、
+      // 左边与下边渐隐融入背景，剧名/按钮/信息在封面左边，
+      // 简介在封面下边，选集整宽排在界面下边。手机/平板/
+      // CarPlay/电视不走这里（平板横向仍借电视布局）。
       if (macLayoutPlatform && form == FormFactor.pad) {
-        return _televisionPage(details);
+        return _macDesktopPage(details);
       }
       // 平板横向用电视模式详情布局，竖向用当前平板布局。
       final size = MediaQuery.sizeOf(context);
@@ -1118,6 +1119,256 @@ class _DetailPageState extends State<DetailPage> {
       ),
     );
   }
+
+  /// Mac/Windows/Linux 桌面详情（lei 参考图）：封面大图靠右，
+  /// 左边和下边虚化渐变融入模糊封面背景；剧名、开始观看/
+  /// 继续播放等按钮和集数/源/评分等信息放封面左边；简介放
+  /// 封面下边（右侧封面下方区域）；选集放整个界面下边全宽。
+  /// 返回键左上保留且不被封面挡：Mac 下移 36 让红绿灯
+  /// （既有规则），Win/Linux 不套、贴顶 14。窄窗口改为
+  /// 上下堆叠并整页滚动，不溢出。选集/线路/下载选集/收藏/
+  /// 简介/刷新入口与其它形态共用同一套组件，不丢功能。
+  Widget _macDesktopPage(DramaDetails details) {
+    const m = _desktop;
+    final drama = details.drama;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final top = macOSPlatform ? 36.0 : 14.0;
+    final synopsis = drama.description.isEmpty
+        ? null
+        : _frostedBubble(
+            padding: const EdgeInsets.all(18),
+            radius: 20,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                Text(tr('简介'), style: theme.textTheme.titleMedium),
+                _description(drama, m),
+              ],
+            ),
+          );
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        _enter(0, _headline(details, m, spacing: 6)),
+        if (_stats(drama, m) case final stats?) _enter(1, stats),
+        if (_tags(drama, m) case final tags?) _enter(2, tags),
+        if (details.warning.isNotEmpty) _warning(details.warning, m),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(width: 220, child: _playButton(details, m)),
+              ..._followActions(drama, m),
+              if (_canDownload) _downloadButton(m),
+            ],
+          ),
+        ),
+      ],
+    );
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: CoverBackdrop(
+              drama: drama,
+              sigma: 36,
+              opacity: dark ? 0.55 : 0.45,
+              overlay: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  colors.surface.withValues(alpha: 0.86),
+                  colors.surface.withValues(alpha: 0.52),
+                  colors.surface.withValues(alpha: 0.20),
+                ],
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.42, 1],
+                    colors: [
+                      colors.surface.withValues(alpha: 0),
+                      colors.surface.withValues(alpha: 0.62),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, box) {
+              final gutter = (box.maxWidth * .035).clamp(20.0, 48.0);
+              final narrow = box.maxWidth < 620;
+              final coverWidth = narrow
+                  ? math.min(280.0, box.maxWidth * .62)
+                  : (box.maxWidth * .34).clamp(220.0, 380.0);
+              final coverColumn = SizedBox(
+                width: coverWidth,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _fadedCover(drama, coverWidth),
+                    if (synopsis != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: synopsis,
+                      ),
+                  ],
+                ),
+              );
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(gutter, top + 52, gutter, 40),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 24,
+                  children: [
+                    if (narrow) ...[
+                      info,
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: coverColumn,
+                      ),
+                    ] else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 28,
+                        children: [
+                          Expanded(child: info),
+                          coverColumn,
+                        ],
+                      ),
+                    _episodesBubble(details, m),
+                  ],
+                ),
+              );
+            },
+          ),
+          Positioned(
+            top: top,
+            left: 14,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                IconButton.filledTonal(
+                  key: const ValueKey('desktop-detail-back'),
+                  tooltip: tr('返回'),
+                  onPressed: () => Navigator.maybePop(context),
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.surfaceContainerHighest
+                        .withValues(alpha: .72),
+                    foregroundColor: colors.onSurface,
+                  ),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                IconButton.filledTonal(
+                  tooltip: tr('更新剧集信息'),
+                  onPressed: details.loading ? null : _refresh,
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.surfaceContainerHighest
+                        .withValues(alpha: .72),
+                    foregroundColor: colors.onSurface,
+                  ),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 桌面详情右封面：清晰大图，左边与下边 alpha 渐隐融入
+  /// 背景（两层 dstIn 渐变相乘，无硬边框/圆角）。低清层
+  /// 垫底同步出图、高清层淡入，首帧不闪占位块。
+  Widget _fadedCover(Drama drama, double width) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return SizedBox(
+      width: width,
+      height: width * 1.5,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          stops: [0, 0.38],
+          colors: [Colors.transparent, Colors.white],
+        ).createShader(rect),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0.60, 1],
+            colors: [Colors.white, Colors.transparent],
+          ).createShader(rect),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DramaCover(
+                drama: drama,
+                radius: 0,
+                details: false,
+                placeholderColor: surface,
+                placeholderIcon: false,
+              ),
+              DramaCover(
+                drama: drama,
+                radius: 0,
+                details: false,
+                decodeWidth: (width *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(380, 1200),
+                placeholderColor: Colors.transparent,
+                placeholderIcon: false,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 选集毛玻璃气泡（桌面详情全宽排在下边）：季/线路/
+  /// 选集头/分段/网格与窗口详情同一套，加载/错误状态齐全。
+  Widget _episodesBubble(DramaDetails details, _Metrics m) =>
+      _frostedBubble(
+        key: const ValueKey('desktop-episodes'),
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+        radius: 24,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            if (details.seasons.isNotEmpty) _seasonRow(details, m),
+            if (details.episodes.isNotEmpty) ...[
+              if (details.lines.length > 1) _lineRow(details, m),
+              _episodeHeader(details, m),
+              if (details.groupCount > 1) _wideGroupBar(details, m),
+              _grid(details, m),
+            ] else if (details.loading)
+              _loadingEpisodes(details.drama.episodes)
+            else
+              _episodeError(details, false),
+          ],
+        ),
+      );
 
   Widget _loadingEpisodes(int count) {
     final theme = Theme.of(context);

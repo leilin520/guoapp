@@ -2247,13 +2247,61 @@ class LocalStore extends ChangeNotifier {
       if (await lastFile.exists()) {
         final decoded = jsonDecode(await lastFile.readAsString());
         if (decoded is Map) {
-          lastChannel = Map<String, Object?>.from(decoded);
+          // 只带恢复侧认的四键并截断：原样透传时非字符串
+          // 值或 >4096 的签名直播地址会让 validateBackup
+          // 把整份全量备份拒掉导不出。
+          String clippedLast(Object? value) => value is String
+              ? (value.length > 4096 ? value.substring(0, 4096) : value)
+              : '';
+          lastChannel = {
+            for (final key in const ['sourceId', 'group', 'name', 'url'])
+              key: clippedLast(decoded[key]),
+          };
         }
       }
     } catch (_) {
       warnings.add(tr('直播源未能打包，恢复后需重新导入'));
     }
     return (sources: sources, lastChannel: lastChannel, usedBytes: used);
+  }
+
+  /// 全量备份模块包行清洗：name/version 按校验口径截断，
+  /// id 非法/重复、包体非字符串或超过 1000 个的行跳过
+  /// 单项并记 warnings，整份备份照常导出。
+  List<Map<String, Object?>> _cleanModulePackages(
+    List<Map<String, Object?>> modulePackages,
+    List<String> warnings,
+  ) {
+    final seen = <String>{};
+    final cleaned = <Map<String, Object?>>[];
+    for (final row in modulePackages) {
+      final id = row['id'];
+      if (id is! String ||
+          !validSourceId(id) ||
+          row['package'] is! String ||
+          !seen.add(id) ||
+          cleaned.length >= 1000) {
+        warnings.add(
+          tr('模块 {0} 未能打包：{1}', [
+            id is String && id.isNotEmpty ? id : tr('未知模块'),
+            tr('备份校验不通过'),
+          ]),
+        );
+        continue;
+      }
+      cleaned.add({
+        ...row,
+        if (row['name'] is String)
+          'name': String.fromCharCodes(
+            (row['name'] as String).runes.take(200),
+          ),
+        if (row['version'] is String)
+          'version': String.fromCharCodes(
+            (row['version'] as String).runes.take(64),
+          ),
+      });
+    }
+    return cleaned;
   }
 
   Future<({String content, List<String> warnings})> _buildBackup({
@@ -2300,19 +2348,36 @@ class LocalStore extends ChangeNotifier {
         liveLastChannel = exported.lastChannel;
         liveBudget -= exported.usedBytes;
       }
+      // 记录条数/搜索词按校验上限截断并提示：存量超限
+      // （如历史 >300、超长搜索词）不能让整份备份导不出。
+      List<Object?> capped(List<Object?> rows, int max) {
+        if (rows.length <= max) return rows;
+        final warning = tr('记录过多，备份只保留最近的一部分');
+        if (!warnings.contains(warning)) warnings.add(warning);
+        return rows.take(max).toList();
+      }
+
       libraries[profile.id] = {
-        'history': _list(await read('history')),
-        'bookshelf': _list(await read('bookshelf')),
-        'favorites': favorites,
-        'followStates': collection.states
-          ..removeWhere((id, _) => !ids.contains(id)),
+        'history': capped(_list(await read('history')), 300),
+        'bookshelf': capped(_list(await read('bookshelf')), 20000),
+        'favorites': capped(favorites, 20000),
+        'followStates': Map.fromEntries(
+          (collection.states
+                ..removeWhere((id, _) => !ids.contains(id)))
+              .entries
+              .take(20000),
+        ),
         'source': settings['source'] is String ? settings['source'] : '',
         if (settings['incognitoBrowse'] case final String mode
             when incognitoBrowseModes.containsKey(mode))
           'incognitoBrowse': mode,
         'playback': _map(settings['playback']),
         'downloadPreferences': _map(settings['downloadPreferences']),
-        'recentSearches': _list(settings['recentSearches']),
+        'recentSearches': [
+          for (final value in _list(settings['recentSearches']))
+            if (value is String)
+              String.fromCharCodes(value.runes.take(webDavMaxSearchRunes)),
+        ].take(webDavMaxRecentSearches).toList(),
         'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
         if (full) 'liveSources': liveSources,
         if (full && liveLastChannel != null)
@@ -2360,17 +2425,27 @@ class LocalStore extends ChangeNotifier {
       'dock': dockPreferences.toJson(),
       'header': headerPreferences.toJson(),
       'forceLogin': forceLogin,
-      // 开关/顺序导出前清洗：历史脏键（非法 id、非 bool）
-      // 不能让 validateBackup 把整份备份拒掉导不出。
-      'sourceSwitches': {
-        for (final entry in _map(_settings['sourceSwitches']).entries)
-          if (validSourceId(entry.key) && entry.value is bool)
-            entry.key: entry.value,
-      },
-      'restrictedOverrides': _restrictedOverrides,
+      // 开关/顺序导出前清洗并封顶：历史脏键（非法 id、
+      // 非 bool）或条数超校验上限，不能让 validateBackup
+      // 把整份备份拒掉导不出。
+      'sourceSwitches': Map.fromEntries(
+        _map(_settings['sourceSwitches'])
+            .entries
+            .where(
+              (entry) => validSourceId(entry.key) && entry.value is bool,
+            )
+            .take(5000),
+      ),
+      'restrictedOverrides': Map.fromEntries(
+        _restrictedOverrides.entries.take(5000),
+      ),
       'sourceOrder': sourceOrder.where(validSourceId).toSet().take(5000).toList(),
-      'modules': modules.where(validSourceId).toSet().toList(),
-      if (full) 'modulePackages': modulePackages,
+      'modules': modules.where(validSourceId).toSet().take(5000).toList(),
+      // manifest 的 name/version 无长度上限（Go 侧只限
+      // manifest 总大小），超长会让 validateBackup 拒掉
+      // 整份全量备份；导出前按校验口径截断（仅展示用）。
+      // id 非法/重复/包体缺失的行跳过单项并提示，不整份失败。
+      if (full) 'modulePackages': _cleanModulePackages(modulePackages, warnings),
       'libraries': libraries,
     });
     final limit = full ? fullBackupMaxBytes : backupMaxBytes;

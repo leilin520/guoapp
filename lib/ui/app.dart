@@ -498,7 +498,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     }
     _resetRoutes(store);
     // CarPlay 车机固定平板横版，不跟手机的界面模式设置走。
-    final formFactor = isCarPlay
+    // Mac/Linux/Windows 同样固定平板 + 左侧竖栏且不提供
+    // 界面模式选择：存量设置/备份里的 television/phone
+    // 若照走，用户会被困在该形态且无处改回，统一按平板。
+    final formFactor = isCarPlay || macLayoutPlatform
         ? FormFactor.pad
         : switch (store?.displayMode) {
       'television' => FormFactor.television,

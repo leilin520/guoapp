@@ -44,8 +44,15 @@ Map<String, String> get availableDisplayModes => {
     if ((desktopPlatform && !macLayoutPlatform) || key != 'window') key: value,
 };
 
-String platformDisplayMode(String mode) =>
-    mode == 'window' && (!desktopPlatform || macLayoutPlatform) ? 'pad' : mode;
+/// Mac/Windows/Linux 固定平板：存量设置/备份里的
+/// television/phone/window 一律按平板显示与运行
+/// （app.dart 同口径强制 pad），外观页不提供界面模式
+/// 选择也不会被困在改不回的形态；设置摘要同此口径。
+String platformDisplayMode(String mode) => macLayoutPlatform
+    ? 'pad'
+    : mode == 'window' && !desktopPlatform
+    ? 'pad'
+    : mode;
 
 String _languageLabel(String key) =>
     key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;

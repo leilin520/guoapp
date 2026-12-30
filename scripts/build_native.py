@@ -87,23 +87,43 @@ elif options.platform == 'windows':
     # 不能让整个安装包编不出来；CI 日志会打 warning。
     try:
         lvguo_library = build_lvguo_windows()
-    except Exception as error:  # noqa: BLE001 - 降级兜底
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - 降级兜底
+        # build_lvguo 多数失败是 raise SystemExit（不是
+        # Exception 子类），只接 Exception 降级不生效、
+        # 整个 Windows job 直接挂。
         print(f'::warning::Windows lvguo-core 构建失败，红果降级为 stub：{error}',
               flush=True)
+        lvguo_library = None
+    if lvguo_library is not None and not Path(lvguo_library).is_file():
+        print(f'::warning::Windows lvguo-core 静态库不存在（{lvguo_library}），'
+              '红果降级为 stub', flush=True)
         lvguo_library = None
     if lvguo_library is not None:
         # Rust std（windows-gnu）与 reqwest/rustls 的系统库。
         system_libs = ('-lws2_32 -lbcrypt -ladvapi32 -luserenv '
                        '-lkernel32 -lntdll -lcrypt32 -lsecur32 '
                        '-liphlpapi -lpowrprof')
-        build('windows', 'amd64', compiler,
-              root / 'windows' / 'runner' / 'duanju_core.dll',
-              {'CGO_LDFLAGS': f'-static-libgcc {lvguo_library} {system_libs}'},
-              tags='lvguo')
-    else:
-        build('windows', 'amd64', compiler,
-              root / 'windows' / 'runner' / 'duanju_core.dll',
+        try:
+            build('windows', 'amd64', compiler,
+                  root / 'windows' / 'runner' / 'duanju_core.dll',
+                  {'CGO_LDFLAGS': f'-static-libgcc {lvguo_library} {system_libs}'},
+                  tags='lvguo')
+        except (Exception, SystemExit) as error:  # noqa: BLE001
+            # 静态库编出来但 MinGW 链接失败同样降级 stub，
+            # 不能让整个安装包编不出来（见上方注释承诺）。
+            print(f'::warning::Windows lvguo-core 链接失败，红果降级为 stub：{error}',
+                  flush=True)
+            lvguo_library = None
+    if lvguo_library is None:
+        # 链接失败可能留下残缺 dll，先删再 stub 重编，
+        # 免得打包把坏 dll 装进 setup.exe；stub 产物
+        # 必须真实存在，否则明确失败而不是出空包。
+        dll = root / 'windows' / 'runner' / 'duanju_core.dll'
+        dll.unlink(missing_ok=True)
+        build('windows', 'amd64', compiler, dll,
               {'CGO_LDFLAGS': '-static-libgcc'})
+        if not dll.is_file():
+            raise SystemExit('Windows 核心 stub 构建未生成 duanju_core.dll。')
 elif options.platform == 'linux':
     if platform.system() != 'Linux':
         raise SystemExit('Linux 核心需要在 Linux 上构建。')

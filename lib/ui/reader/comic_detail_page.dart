@@ -157,6 +157,11 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             if (mounted) _openReader(resume);
           });
         }
+        // Mac/Windows/Linux 桌面漫画/图集详情与视频详情同款
+        // 参考图布局：封面靠右渐隐、信息与按钮在左、简介在
+        // 封面下、章节全宽在下边。其余形态保持原排版。
+        final desktop = macLayoutPlatform &&
+            AppScope.formFactorOf(context) == FormFactor.pad;
         return Scaffold(
           // 小平板（竖屏落本页/横屏同理）详情自带胶囊底栏，
           // 与视频详情一致；手机/电视/桌面不加。
@@ -166,7 +171,11 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
             bottom: false,
             child: CustomScrollView(
               slivers: [
-                SliverToBoxAdapter(child: _header(drama)),
+                SliverToBoxAdapter(
+                  child: desktop
+                      ? _desktopHeader(drama, episodes, resume, started)
+                      : _header(drama),
+                ),
                 if (details.loading && episodes.isEmpty)
                   const SliverFillRemaining(
                     hasScrollBody: false,
@@ -184,13 +193,27 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     ),
                   )
                 else ...[
-                  SliverToBoxAdapter(
-                    child: _actions(drama, episodes, resume, started),
-                  ),
+                  // 桌面按钮已排进头部左列，不再重复一行。
+                  if (!desktop)
+                    SliverToBoxAdapter(
+                      child: _actions(drama, episodes, resume, started),
+                    ),
                   if (!_gallery && episodes.isNotEmpty) ...[
-                    SliverToBoxAdapter(child: _chapterHeader(episodes)),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: desktop ? 16 : 0,
+                        ),
+                        child: _chapterHeader(episodes),
+                      ),
+                    ),
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                      padding: EdgeInsets.fromLTRB(
+                        desktop ? 32 : 16,
+                        4,
+                        desktop ? 32 : 16,
+                        110,
+                      ),
                       sliver: SliverGrid.builder(
                         gridDelegate:
                             const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -241,6 +264,176 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           ),
         );
       },
+    );
+  }
+
+  /// 桌面漫画/图集头部：返回+类型左上（Mac 下移 36 让
+  /// 红绿灯，Win/Linux 不套）；剧名/信息/开始阅读·加入
+  /// 书架·收藏按钮在封面左边，封面大图靠右、左边与下边
+  /// 渐隐融入背景，简介在封面下边。窄窗口上下堆叠滚动。
+  Widget _desktopHeader(
+    Drama drama,
+    List<Episode> episodes,
+    int resume,
+    bool started,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final source = SourceSite.byId(drama.source);
+    final top = macOSPlatform ? 36.0 : 8.0;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final gutter = (box.maxWidth * .035).clamp(20.0, 48.0);
+        final narrow = box.maxWidth < 620;
+        final coverWidth = narrow
+            ? (box.maxWidth * .62).clamp(180.0, 280.0)
+            : (box.maxWidth * .34).clamp(220.0, 380.0);
+        final info = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              drama.title,
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                height: 1.25,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              [
+                source.name,
+                if (drama.category.isNotEmpty) drama.category,
+                if (!_gallery && drama.episodes > 0)
+                  tr('共 {0} 话', [drama.episodes]),
+              ].join(' · '),
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
+            ),
+            if (drama.tags.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _tags(drama),
+            ],
+            const SizedBox(height: 20),
+            _actions(
+              drama,
+              episodes,
+              resume,
+              started,
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        );
+        final coverColumn = SizedBox(
+          width: coverWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _fadedCover(drama, coverWidth),
+              if (drama.description.trim().isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  tr('简介'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  drama.description.trim(),
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 14,
+                    height: 1.55,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+        return Padding(
+          padding: EdgeInsets.fromLTRB(gutter, top, gutter, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  BarButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: tr('返回'),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _gallery ? tr('图集') : tr('漫画'),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (narrow) ...[
+                info,
+                const SizedBox(height: 20),
+                Align(alignment: Alignment.centerRight, child: coverColumn),
+              ] else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 28,
+                  children: [Expanded(child: info), coverColumn],
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 桌面右封面：左边与下边 alpha 渐隐（两层 dstIn 相乘），
+  /// 图集横版比例、漫画竖版比例，低清垫底防闪。
+  Widget _fadedCover(Drama drama, double width) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return SizedBox(
+      width: width,
+      height: _gallery ? width * .75 : width * 1.5,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          stops: [0, 0.38],
+          colors: [Colors.transparent, Colors.white],
+        ).createShader(rect),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0.60, 1],
+            colors: [Colors.white, Colors.transparent],
+          ).createShader(rect),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DramaCover(
+                drama: drama,
+                radius: 0,
+                details: false,
+                placeholderColor: surface,
+                placeholderIcon: false,
+              ),
+              DramaCover(
+                drama: drama,
+                radius: 0,
+                details: false,
+                decodeWidth:
+                    (width * MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(380, 1200),
+                placeholderColor: Colors.transparent,
+                placeholderIcon: false,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -439,12 +632,13 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
     Drama drama,
     List<Episode> episodes,
     int resume,
-    bool started,
-  ) {
+    bool started, {
+    EdgeInsets padding = const EdgeInsets.fromLTRB(16, 14, 16, 6),
+  }) {
     final television =
         AppScope.formFactorOf(context) == FormFactor.television;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      padding: padding,
       child: LayoutBuilder(
         builder: (context, box) {
           if (television) {

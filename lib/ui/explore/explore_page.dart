@@ -329,7 +329,12 @@ class ExplorePageState extends State<ExplorePage> {
             child: Column(
               children: [
                 if (!television)
-                  PageHeader(title: tr('点播'), actions: [_bookshelfButton]),
+                  PageHeader(
+                    title: tr('点播'),
+                    // 桌面书架已进左侧竖栏，右上不再重复；
+                    // 手机/平板保留右上书架按钮。
+                    actions: [if (!macLayoutPlatform) _bookshelfButton],
+                  ),
                 Expanded(
                   child: !television
                       ? SourceWelcome(store: widget.store)
@@ -437,7 +442,7 @@ class ExplorePageState extends State<ExplorePage> {
                 tooltip: tr('刷新'),
                 onPressed: explore.refresh,
               ),
-            _bookshelfButton,
+            if (!macLayoutPlatform) _bookshelfButton,
           ],
         ),
       );
