@@ -65,7 +65,7 @@ Future<T?> openPage<T>(
       // 不盖详情页，详情走根导航全屏打开（平板同理）。
       rootNavigator: switch (AppScope.formFactorOf(context)) {
         FormFactor.television => true,
-        _ when macOSPlatform => false,
+        _ when macLayoutPlatform => false,
         _ when mobilePlatform => true,
         FormFactor.phone => true,
         FormFactor.pad || FormFactor.window => false,
@@ -612,7 +612,7 @@ class AppShellState extends State<AppShell>
       // 导航形态先按平台定（电视模式除外）：macOS 左侧竖栏、移动端
       // 底部胶囊气泡；其余平台（Windows/Linux）保持原有界面模式逻辑。
       child: switch (form) {
-        _ when macOSPlatform && form != FormFactor.television =>
+        _ when macLayoutPlatform && form != FormFactor.television =>
           _wide(pages, forceExpanded: true),
         _ when mobilePlatform && form != FormFactor.television =>
           _phone(pages, foreground: foreground, covered: covered),
@@ -1323,10 +1323,10 @@ class _RailHeader extends StatelessWidget {
 abstract final class _RailMetrics {
   // macOS 左侧栏适当缩窄（232→184，图标列 80→64）更美观，
   // 平板/桌面窗口保持原宽。
-  static double get compactWidth => macOSPlatform ? 64 : 80;
-  static double get labelWidth => (macOSPlatform ? 184 : 232) - compactWidth;
+  static double get compactWidth => macLayoutPlatform ? 64 : 80;
+  static double get labelWidth => (macLayoutPlatform ? 184 : 232) - compactWidth;
   static double get iconWidth => compactWidth - 2 * horizontalPadding;
-  static double get itemHeight => macOSPlatform ? 48 : 52;
+  static double get itemHeight => macLayoutPlatform ? 48 : 52;
   static const double itemGap = 3;
   static const double horizontalPadding = 12;
   static const double indicatorHeight = 20;

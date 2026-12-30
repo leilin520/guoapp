@@ -512,7 +512,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
               // macOS 只留最右的下载选集，删收藏旁的下载当前集；
               // 收起选集/收藏在 Row 里自然右移贴齐下载选集。
-              if (_canDownload && !_playback.local && !macOSPlatform)
+              if (_canDownload && !_playback.local && !macLayoutPlatform)
                 Semantics(
                   label: tr('下载当前集'),
                   button: true,

@@ -73,7 +73,7 @@ class PageHeader extends StatelessWidget {
                             );
                             return Tooltip(
                               message: titleTooltip ?? title,
-                              child: macOSPlatform
+                              child: macLayoutPlatform
                                   // macOS 顶栏透明，源名后加贴合胶囊
                                   // 背景（背景图开启时半透明毛玻璃）；
                                   // 左内距 14 使源名与分类首字对齐。

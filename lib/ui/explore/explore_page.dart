@@ -279,7 +279,7 @@ class ExplorePageState extends State<ExplorePage> {
             return ColoredBox(
               // macOS 顶栏（源名行+分类行）透明，背景图透出，
               // 不再整宽铺底色；源名背景只剩贴合胶囊（PageHeader）。
-              color: macOSPlatform
+              color: macLayoutPlatform
                   ? Colors.transparent
                   : Theme.of(context).scaffoldBackgroundColor,
               child: Column(

@@ -804,7 +804,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         ),
         // macOS 平板模式 UI，但播放器保留桌面窗口全屏/宽屏
         // 行为（与窗口模式同一路径），不走触摸平板播放器。
-        FormFactor.pad when !macOSPlatform => _padPage(context, mini),
+        FormFactor.pad when !macLayoutPlatform => _padPage(context, mini),
         FormFactor.pad || FormFactor.window
             when !_windowFullscreen &&
                 (_padFullscreen.value || size.width <= size.height) =>

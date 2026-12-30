@@ -173,7 +173,7 @@ Future<void> openDramaDetail(
   // macOS 左侧竖栏常驻，详情开在右侧内容区，不走根导航盖住侧栏。
   if (AppScope.formFactorOf(context) == FormFactor.window &&
       !store.desktopSidebar &&
-      !macOSPlatform) {
+      !macLayoutPlatform) {
     return Navigator.of(
       context,
       rootNavigator: true,
@@ -574,13 +574,13 @@ class _DetailPageState extends State<DetailPage> {
       // macOS 视频详情按电视模式详情排版（lei 指定）：左上竖版
       // 封面+标题/简介/动作行、下方选集网格，touchMode 鼠标点按
       // +可滚动，另补返回键（电视靠遥控返回、Mac 没有）。
-      if (macOSPlatform && form == FormFactor.pad) {
+      if (macLayoutPlatform && form == FormFactor.pad) {
         return _televisionPage(details);
       }
       // 平板横向用电视模式详情布局，竖向用当前平板布局。
       final size = MediaQuery.sizeOf(context);
       if (form == FormFactor.pad &&
-          !macOSPlatform &&
+          !macLayoutPlatform &&
           size.width > size.height) {
         return _televisionPage(details);
       }

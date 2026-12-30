@@ -41,11 +41,11 @@ Map<String, String> get displayModes => {
 Map<String, String> get availableDisplayModes => {
   for (final MapEntry(:key, :value) in displayModes.entries)
     // macOS 固定平板模式 + 左侧竖排，不提供窗口模式。
-    if ((desktopPlatform && !macOSPlatform) || key != 'window') key: value,
+    if ((desktopPlatform && !macLayoutPlatform) || key != 'window') key: value,
 };
 
 String platformDisplayMode(String mode) =>
-    mode == 'window' && (!desktopPlatform || macOSPlatform) ? 'pad' : mode;
+    mode == 'window' && (!desktopPlatform || macLayoutPlatform) ? 'pad' : mode;
 
 String _languageLabel(String key) =>
     key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;
@@ -183,7 +183,7 @@ class AppearanceSettings extends StatelessWidget {
         if (englishActive && ContentTranslation.supported)
           TranslationTile(store: store),
         // macOS 固定平板模式，不提供界面模式选择；其余平台保留。
-        if (!macOSPlatform)
+        if (!macLayoutPlatform)
           ValueTile(
             title: tr('界面模式'),
             options: availableDisplayModes,
@@ -212,7 +212,7 @@ class AppearanceSettings extends StatelessWidget {
         ),
         // macOS 固定左侧竖栏，不再提供开关；其余桌面窗口保留选择。
         if (AppScope.formFactorOf(context) == FormFactor.window &&
-            !macOSPlatform)
+            !macLayoutPlatform)
           SwitchTile(
             title: tr('窗口使用侧栏导航'),
             value: store.desktopSidebar,
@@ -233,7 +233,7 @@ class AppearanceSettings extends StatelessWidget {
     // 移动端（含平板）底部胶囊气泡可调材质/不透明度；桌面窄窗口的
     // 手机模式同样有底栏。电视模式没有底栏。
     final dock =
-        (mobilePlatform || (form == FormFactor.phone && !macOSPlatform)) &&
+        (mobilePlatform || (form == FormFactor.phone && !macLayoutPlatform)) &&
             form != FormFactor.television
         ? _DockSection(store: store)
         : null;

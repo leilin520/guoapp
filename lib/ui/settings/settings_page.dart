@@ -496,7 +496,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _desktop() {
-    if (macOSPlatform) return _macDesktop();
+    if (macLayoutPlatform) return _macDesktop();
     final groups = SettingsGroup.values
         .where((g) => g.visibleFor(television: false))
         .toList();
