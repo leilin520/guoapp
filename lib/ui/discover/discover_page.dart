@@ -183,137 +183,201 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
+  /// 发现页上方大幅推荐：封面四周 alpha 渐隐溶于背景
+  /// （lei 2026-12-30），无圆角卡片/硬边框。横向+纵向
+  /// 两层 dstIn S 曲线渐变相乘，边缘斜率近 0 不出硬线；
+  /// 标题/评分文字层在遮罩之外，不被羽化吃掉。
   Widget _banner(List<DiscoverItem> items, double inset) {
     final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
-      child: Column(
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 10,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              clipBehavior: Clip.antiAlias,
-              // 内层 Material 承接 InkWell 的悬停/水波：此前墨迹
-              // 画在裁切外的祖先 Material 上，桌面悬停时四角露出
-              // 直角矩形；放进裁切内 + InkWell 圆角后与封面一致。
-              child: Material(
-                color: Colors.transparent,
-                child: PageView.builder(
-                controller: _bannerController,
-                itemCount: items.length,
-                onPageChanged: (i) => setState(() => _bannerIndex = i),
-                itemBuilder: (_, i) {
-                  final item = items[i];
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () => _openSearch(item.title),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _cover(item, decodeWidth: 900, backdrop: true),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Color(0x33000000),
-                                Color(0x00000000),
-                                Color(0xCC000000),
-                              ],
-                              stops: [0, 0.45, 1],
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 20,
-                          right: 20,
-                          bottom: 18,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+    final current = items[_bannerIndex.clamp(0, items.length - 1)];
+    return Column(
+      children: [
+        AspectRatio(
+          aspectRatio: 16 / 10,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  stops: [
+                    0, 0.025, 0.055, 0.09, 0.13,
+                    0.87, 0.91, 0.945, 0.975, 1,
+                  ],
+                  colors: [
+                    Colors.transparent,
+                    Color(0x1AFFFFFF),
+                    Color(0x6BFFFFFF),
+                    Color(0xC9FFFFFF),
+                    Colors.white,
+                    Colors.white,
+                    Color(0xC9FFFFFF),
+                    Color(0x6BFFFFFF),
+                    Color(0x1AFFFFFF),
+                    Colors.transparent,
+                  ],
+                ).createShader(rect),
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (rect) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [
+                      0, 0.03, 0.07, 0.11, 0.15,
+                      0.80, 0.87, 0.92, 0.96, 1,
+                    ],
+                    colors: [
+                      Colors.transparent,
+                      Color(0x1AFFFFFF),
+                      Color(0x6BFFFFFF),
+                      Color(0xC9FFFFFF),
+                      Colors.white,
+                      Colors.white,
+                      Color(0xC9FFFFFF),
+                      Color(0x6BFFFFFF),
+                      Color(0x1AFFFFFF),
+                      Colors.transparent,
+                    ],
+                  ).createShader(rect),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: PageView.builder(
+                      controller: _bannerController,
+                      itemCount: items.length,
+                      onPageChanged: (i) =>
+                          setState(() => _bannerIndex = i),
+                      itemBuilder: (_, i) {
+                        final item = items[i];
+                        return InkWell(
+                          onTap: () => _openSearch(item.title),
+                          child: Stack(
+                            fit: StackFit.expand,
                             children: [
-                              Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w800,
-                                  shadows: [
-                                    Shadow(
-                                      color: Color(0x99000000),
-                                      blurRadius: 10,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  if (item.rating > 0) ...[
-                                    _ratingChip(item),
-                                    const SizedBox(width: 8),
-                                  ],
-                                  Expanded(
-                                    child: Text(
-                                      item.subtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Color(0xE6FFFFFF),
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (item.actors.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  item.actors.take(3).join(' / '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xB3FFFFFF),
-                                    fontSize: 12,
+                              _cover(item, decodeWidth: 900, backdrop: true),
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0x1A000000),
+                                      Color(0x00000000),
+                                      Color(0x99000000),
+                                    ],
+                                    stops: [0, 0.45, 1],
                                   ),
                                 ),
-                              ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: inset + 8,
+                right: inset + 8,
+                bottom: 30,
+                child: IgnorePointer(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: Column(
+                      key: ValueKey(current.title),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          current.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            shadows: [
+                              Shadow(
+                                color: Color(0x99000000),
+                                blurRadius: 10,
+                              ),
                             ],
                           ),
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            if (current.rating > 0) ...[
+                              _ratingChip(current),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Text(
+                                current.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xE6FFFFFF),
+                                  fontSize: 13,
+                                  shadows: [
+                                    Shadow(
+                                      color: Color(0x99000000),
+                                      blurRadius: 8,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (current.actors.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            current.actors.take(3).join(' / '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xB3FFFFFF),
+                              fontSize: 12,
+                              shadows: [
+                                Shadow(
+                                  color: Color(0x99000000),
+                                  blurRadius: 8,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
-                  );
-                },
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < items.length; i++)
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: i == _bannerIndex ? 18 : 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: i == _bannerIndex
-                        ? colors.primary
-                        : colors.onSurfaceVariant.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(3),
                   ),
                 ),
+              ),
             ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 2),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (var i = 0; i < items.length; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: i == _bannerIndex ? 18 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: i == _bannerIndex
+                      ? colors.primary
+                      : colors.onSurfaceVariant.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
