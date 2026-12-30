@@ -12,6 +12,7 @@ import '../shell/app_shell.dart' show AppShellState, AppTab, openPage;
 import '../theme/motion.dart' show comicReaderRouteName;
 import '../shell/navigation_dock.dart';
 import '../widgets/bar_button.dart';
+import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
@@ -167,9 +168,42 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           // 与视频详情一致；手机/电视/桌面不加。
           extendBody: _padDock,
           bottomNavigationBar: _padDockBar(),
-          body: SafeArea(
-            bottom: false,
-            child: CustomScrollView(
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 桌面详情背景保留封面毛玻璃（同视频详情）。
+              if (desktop)
+                Positioned.fill(
+                  child: CoverBackdrop(
+                    drama: drama,
+                    sigma: 36,
+                    opacity: Theme.of(context).brightness ==
+                            Brightness.dark
+                        ? 0.78
+                        : 0.68,
+                    overlay: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        Theme.of(context)
+                            .colorScheme
+                            .surface
+                            .withValues(alpha: 0.62),
+                        Theme.of(context)
+                            .colorScheme
+                            .surface
+                            .withValues(alpha: 0.36),
+                        Theme.of(context)
+                            .colorScheme
+                            .surface
+                            .withValues(alpha: 0.10),
+                      ],
+                    ),
+                  ),
+                ),
+              SafeArea(
+                bottom: false,
+                child: CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(
                   child: desktop
@@ -259,8 +293,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   ] else
                     const SliverToBoxAdapter(child: SizedBox(height: 110)),
                 ],
-              ],
-            ),
+                ],
+                ),
+              ),
+            ],
           ),
         );
       },

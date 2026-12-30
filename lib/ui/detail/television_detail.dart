@@ -297,6 +297,21 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown) {
       final down = key == LogicalKeyboardKey.arrowDown;
+      // 电视新布局动作分两行（播放独占一行、收藏等下一行）：
+      // 下键先从播放落到第二行，上键从第二行回播放，再往下
+      // 才进季/线路/选集行。平板触摸单行不变。
+      if (!widget.touchMode && _row == _Row.actions) {
+        if (down && _action == 0 && _actionCount > 1) {
+          _action = 1;
+          _move(() {});
+          return true;
+        }
+        if (!down && _action > 0) {
+          _action = 0;
+          _move(() {});
+          return true;
+        }
+      }
       if (_row != _Row.grid || !_gridStep(down ? _columns : -_columns)) {
         final rows = _available;
         final next = rows.indexOf(_row) + (down ? 1 : -1);
@@ -310,6 +325,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           return true;
         }
         if (next < 0) return true;
+        // 从下方行上键回动作区，落在第二行（与视觉位置一致）。
+        if (!widget.touchMode && !down && rows[next] == _Row.actions) {
+          _action = _action.clamp(1, _actionCount - 1);
+        }
         _enter(rows[next]);
       }
     } else {
@@ -341,7 +360,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   void _sideStep(int delta) {
     switch (_row) {
       case _Row.actions:
-        _action = (_action + delta).clamp(0, _actionCount - 1);
+        // 电视两行动作：左右只在本行内移动，不串行。
+        _action = widget.touchMode
+            ? (_action + delta).clamp(0, _actionCount - 1)
+            : _action == 0
+            ? 0
+            : (_action + delta).clamp(1, _actionCount - 1);
       case _Row.seasons:
         _season = (_seasonIndex + delta).clamp(0, _details.seasons.length - 1);
       case _Row.lines:
@@ -449,6 +473,62 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   bool _focused(_Row row) => _focus.hasPrimaryFocus && _row == row;
 
+  /// 电视新布局大封面宽：放大但按屏高封顶，选集仍一屏可见。
+  double get _tvCoverWidth {
+    final size = MediaQuery.sizeOf(context);
+    return math
+        .min(size.width * .34, size.height * .74 / 1.5)
+        .clamp(260.0, 540.0);
+  }
+
+  /// 电视详情右上大封面：抵拢右边/上边边缘，左边与下边
+  /// alpha 渐隐融入毛玻璃背景（同桌面详情）。低清垫底防闪。
+  Widget _tvCover() {
+    final width = _tvCoverWidth;
+    return SizedBox(
+      width: width,
+      height: width * 1.5,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          stops: [0, 0.38],
+          colors: [Colors.transparent, Colors.white],
+        ).createShader(rect),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0.60, 1],
+            colors: [Colors.white, Colors.transparent],
+          ).createShader(rect),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DramaCover(
+                drama: _details.drama,
+                radius: 0,
+                details: false,
+                placeholderColor: _background,
+                placeholderIcon: false,
+              ),
+              DramaCover(
+                drama: _details.drama,
+                radius: 0,
+                details: false,
+                decodeWidth: 1080,
+                placeholderColor: Colors.transparent,
+                placeholderIcon: false,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     _locate();
@@ -485,6 +565,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             child: Stack(
               children: [
                 ..._backdrop(),
+                if (!widget.touchMode)
+                  Positioned(top: 0, right: 0, child: _tvCover()),
                 Positioned.fill(
                   child: SingleChildScrollView(
                     // 小平板横向高度不够时内容可滚动，不裁切；
@@ -493,7 +575,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         ? const ClampingScrollPhysics()
                         : const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.only(
-                      top: 36 + widget.topInset,
+                      // 电视新布局剧名/按钮在头部内下移，
+                      // 内容顶不再留 36（封面抵拢上边）。
+                      top: widget.touchMode ? 36 + widget.topInset : 0,
                       bottom: 24 + widget.bottomInset,
                     ),
                     child: _content(),
@@ -567,13 +651,19 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         padding: EdgeInsets.fromLTRB(
           _inset + (widget.touchMode ? 32 : 0),
           0,
-          _inset,
+          // 电视左列给右上大封面留位（可伸进渐隐区一点）；
+          // 选集等下方行左右位置不变。
+          widget.touchMode ? _inset : _tvCoverWidth * .70,
           0,
         ),
         child: ValueListenableBuilder(
           valueListenable: contentTranslation.active,
-          builder: (_, translating, _) =>
-              SizedBox(height: translating ? 264 : 225, child: _header()),
+          builder: (_, translating, _) => SizedBox(
+            height: widget.touchMode
+                ? (translating ? 264 : 225)
+                : (translating ? 408 : 376),
+            child: _header(),
+          ),
         ),
       ),
       if (_seasoned)
@@ -692,6 +782,121 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (status.isNotEmpty) TextSpan(text: status),
       TextSpan(text: SourceSite.byId(drama.source).name),
     ];
+    if (!widget.touchMode) {
+      // 电视新布局（同桌面，lei 2026-12-30）：大封面在右上
+      // 抵边（_tvCover），剧名放大并与按钮整体下移，立即
+      // 播放放大独占一行，收藏等原大小排下一行，简介在
+      // 按钮下方；选集左右不变、随头部增高下移到原简介
+      // 一带。遥控焦点两行适配见 _step/_sideStep。
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 72),
+          Text(
+            drama.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _text(
+              44,
+              54,
+              Colors.white,
+              FontWeight.w800,
+            ).copyWith(letterSpacing: 1),
+          ),
+          TranslatedText(
+            drama.title,
+            maxLines: 1,
+            style: _text(16, 24, const Color(0xFFC9C9D3)),
+          ),
+          const SizedBox(height: 6),
+          Text.rich(
+            TextSpan(
+              children: [
+                for (final (index, span) in meta.indexed) ...[
+                  if (index > 0)
+                    const WidgetSpan(child: SizedBox(width: 10)),
+                  span,
+                ],
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _text(15, 21, const Color(0xFFA9A9B6)),
+          ),
+          if (drama.tags.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 24,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  for (final tag in drama.tags.take(12))
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        child: TranslatedText(
+                          tag,
+                          builder: (translation) => Text(
+                            '$tag · $translation',
+                            style: _text(12, 20, const Color(0xFFC9C9D3)),
+                          ),
+                          placeholder: Text(
+                            tag,
+                            style: _text(12, 20, const Color(0xFFC9C9D3)),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          _actions(),
+          if (drama.description.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: TranslatedText(
+                drama.description,
+                builder: (translation) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      drama.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(14, 22, const Color(0xFFB9B9C4)),
+                    ),
+                    Text(
+                      translation,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(14, 22, const Color(0xFFB9B9C4)),
+                    ),
+                  ],
+                ),
+                placeholder: Text(
+                  drama.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: _text(14, 22, const Color(0xFFB9B9C4)),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 24,
@@ -915,34 +1120,60 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   Widget _actions() {
     final buttons = _actionItems;
+    Widget button(int index) {
+      final (icon, label, weight, padding, _) = buttons[index];
+      // 电视播放按钮放大独占一行；其余保持原大小下一行。
+      final big = !widget.touchMode && index == 0;
+      return Builder(
+        builder: (context) {
+          final focused = _focused(_Row.actions) && _action == index;
+          final color = focused
+              ? _focusInk(context)
+              : const Color(0xFFF2F2F5);
+          return _Surface(
+            focused: focused,
+            scale: 1.06,
+            color: Colors.white.withValues(alpha: .12),
+            radius: big ? 28 : 20,
+            height: big ? 56 : 40,
+            padding: big ? 40 : padding,
+            onTap: () => _tap(_Row.actions, index),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: big ? 10 : 8,
+              children: [
+                Icon(icon, size: big ? 22 : 16, color: color),
+                Text(
+                  label,
+                  style: _text(big ? 18 : 15, big ? 24 : 20, color, weight),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
+    if (!widget.touchMode) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          button(0),
+          Row(
+            spacing: 12,
+            children: [
+              for (var index = 1; index < buttons.length; index++)
+                button(index),
+            ],
+          ),
+        ],
+      );
+    }
     final row = Row(
       spacing: 12,
       children: [
-        for (final (index, (icon, label, weight, padding, _))
-            in buttons.indexed)
-          Builder(
-            builder: (context) {
-              final focused = _focused(_Row.actions) && _action == index;
-              final color = focused ? _focusInk(context) : const Color(0xFFF2F2F5);
-              return _Surface(
-                focused: focused,
-                scale: 1.06,
-                color: Colors.white.withValues(alpha: .12),
-                radius: 20,
-                height: 40,
-                padding: padding,
-                onTap: () => _tap(_Row.actions, index),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    Icon(icon, size: 16, color: color),
-                    Text(label, style: _text(15, 20, color, weight)),
-                  ],
-                ),
-              );
-            },
-          ),
+        for (var index = 0; index < buttons.length; index++) button(index),
       ],
     );
     // 小平板横向动作行可能超宽（补了下载/刷新后）：横滑不裁切。

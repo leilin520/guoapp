@@ -1198,17 +1198,19 @@ class _DetailPageState extends State<DetailPage> {
         fit: StackFit.expand,
         children: [
           Positioned.fill(
+            // 背景保留封面毛玻璃（lei 2026-12-30）：模糊封面
+            // 铺满，遮罩只保左列文字可读，不压成纯色。
             child: CoverBackdrop(
               drama: drama,
               sigma: 36,
-              opacity: dark ? 0.55 : 0.45,
+              opacity: dark ? 0.78 : 0.68,
               overlay: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [
-                  colors.surface.withValues(alpha: 0.86),
-                  colors.surface.withValues(alpha: 0.52),
-                  colors.surface.withValues(alpha: 0.20),
+                  colors.surface.withValues(alpha: 0.62),
+                  colors.surface.withValues(alpha: 0.36),
+                  colors.surface.withValues(alpha: 0.10),
                 ],
               ),
             ),
@@ -1223,7 +1225,7 @@ class _DetailPageState extends State<DetailPage> {
                     stops: const [0.42, 1],
                     colors: [
                       colors.surface.withValues(alpha: 0),
-                      colors.surface.withValues(alpha: 0.62),
+                      colors.surface.withValues(alpha: 0.45),
                     ],
                   ),
                 ),
