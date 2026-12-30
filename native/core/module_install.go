@@ -420,6 +420,19 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 	if err != nil {
 		return nil, errors.New("安装包已失效，请重新选择")
 	}
+	result, err := engine.installModuleBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Remove(staged)
+	return result, nil
+}
+
+// installModuleBytes 校验并安装一个标准模块 zip：手动安装
+// （暂存文件）与全量备份恢复（base64 包）共用。只取包内
+// manifest.json/main.js 两项写入 moduleRoot/<id>/，zip 内
+// 其余路径一律不落盘。
+func (engine *nativeEngine) installModuleBytes(raw []byte) (map[string]any, error) {
 	manifest, code, err := modulePackageFiles(raw)
 	if err != nil {
 		return nil, err
@@ -441,7 +454,6 @@ func (engine *nativeEngine) installModule(token string) (map[string]any, error) 
 	if err := d.markBundledRemoved(id, false); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(staged)
 	d.replaceModuleLocked(module)
 	if !registeredProviderSource(id) {
 		return nil, errors.New("模块已写入但未能加载，详见诊断日志")

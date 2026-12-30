@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,8 +9,11 @@ import '../../app_build.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../crash_log.dart';
+import '../../lan_module_server.dart';
 import '../../local_store.dart';
+import '../../source_modules.dart';
 import '../app_scope.dart';
+import '../modules/lan_transfer_dialog.dart';
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
 
@@ -44,6 +48,48 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   return saved == null ? null : tr('备份已保存');
 }
 
+/// 全量备份：模块本体（Go 侧打包）+ 历史/收藏/书架 +
+/// 系统设置（含背景图）。未能打包的模块逐项提示，
+/// 不中断导出。
+Future<String?> exportFullBackupFile(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final repository = AppScope.of(context).repository;
+  final List<String> modules;
+  final ModulePackageExport exported;
+  try {
+    modules = [for (final module in await repository.modules()) module.id];
+    exported = await repository.exportModulePackages();
+  } catch (failure) {
+    throw StateError(tr('无法读取已安装模块，尚未写出备份文件：{0}', [failure]));
+  }
+  final backup = await store.exportFullBackup(
+    modules: modules,
+    modulePackages: [for (final item in exported.items) item.toJson()],
+  );
+  final saved = await _runFilePicker(
+    () => FilePicker.saveFile(
+      fileName:
+          '$appSlug-full-backup-${DateTime.now().toIso8601String().substring(0, 10)}.json',
+      bytes: Uint8List.fromList(utf8.encode(backup.content)),
+      mimeType: 'application/json',
+    ),
+  );
+  if (saved == null) return null;
+  final warnings = [
+    ...backup.warnings,
+    for (final skipped in exported.skipped)
+      tr('模块 {0} 未能打包：{1}', [skipped.id, skipped.error]),
+  ];
+  return warnings.isEmpty
+      ? tr('全量备份已保存（含 {0} 个模块）', [exported.items.length])
+      : tr('全量备份已保存（含 {0} 个模块）；{1}', [
+          exported.items.length,
+          warnings.join(tr('；')),
+        ]);
+}
+
 Future<String?> _pickBackup() async {
   final file = await _runFilePicker(
     () =>
@@ -51,7 +97,7 @@ Future<String?> _pickBackup() async {
   );
   if (file == null) return null;
   final size = await file.length();
-  if (size == null || size > 8 * 1024 * 1024) {
+  if (size == null || size > fullBackupMaxBytes) {
     throw FormatException(tr('备份文件过大或无法读取'));
   }
   return utf8.decode(await file.readAsBytes());
@@ -63,9 +109,77 @@ Future<String?> restoreBackupFile(
 ) async {
   final content = await _pickBackup();
   if (content == null || !context.mounted) return null;
+  return _restoreBackupContent(context, store, content);
+}
+
+/// 全量恢复：选择全量备份包（普通备份也可，缺的模块
+/// 恢复后按原流程提示从仓库安装）。
+Future<String?> restoreFullBackupFile(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final content = await _pickBackup();
+  if (content == null || !context.mounted) return null;
+  return _restoreBackupContent(context, store, content);
+}
+
+/// 局域网恢复：扫码/打开地址后上传备份文件到本机，
+/// 收到后走与文件恢复相同的确认与恢复流程。只收
+/// .json 文件（≤48 MiB），不接受下载地址。
+Future<String?> restoreLanBackupFile(
+  BuildContext context,
+  LocalStore store,
+) async {
+  final payload = await showLanTransferDialog(
+    context,
+    config: const LanTransferConfig(
+      extensions: ['json'],
+      maxBytes: fullBackupMaxBytes,
+      title: '局域网恢复',
+      hint: '上传备份文件（普通备份或全量备份的 .json），提交后请在目标设备确认恢复。',
+      allowUrl: false,
+    ),
+    guide: '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可上传备份文件到本机。',
+  );
+  if (payload == null || !context.mounted) return null;
+  switch (payload) {
+    case LanModuleUrl():
+      throw StateError(tr('局域网恢复只接受上传的备份文件'));
+    case LanModuleFile(:final path):
+      try {
+        final file = File(path);
+        if (await file.length() > fullBackupMaxBytes) {
+          throw FormatException(tr('备份文件过大或无法读取'));
+        }
+        final content = utf8.decode(await file.readAsBytes());
+        if (!context.mounted) return null;
+        return await _restoreBackupContent(context, store, content);
+      } finally {
+        try {
+          await File(path).delete();
+        } catch (_) {}
+      }
+  }
+}
+
+/// 确认后恢复一份备份：先逐个安装全量备份里的模块本体
+/// （此时当前管理员尚未被备份用户替换、未锁定；失败逐项
+/// 收集不中断），再导入用户/历史/收藏/系统设置。已装
+/// 好的模块不再走仓库安装提示；清单里其余模块（如内置
+/// 红果、安装失败的）恢复后仍按原流程提示。
+Future<String?> _restoreBackupContent(
+  BuildContext context,
+  LocalStore store,
+  String content,
+) async {
   final data = store.validateBackup(content);
   if (!context.mounted) return null;
   final modules = (data['modules'] as List?)?.length ?? 0;
+  final packages = [
+    for (final row in data['modulePackages'] as List? ?? const [])
+      if (row is Map)
+        BackupModulePackage.fromJson(Map<String, dynamic>.from(row)),
+  ];
   final accepted = await _confirm(
     context,
     title: tr('恢复备份？'),
@@ -76,8 +190,10 @@ Future<String?> restoreBackupFile(
               modules,
             ])
           : tr('包含 {0} 个用户。', [(data['profiles'] as List).length]),
+      if (packages.isNotEmpty)
+        tr('其中 {0} 个模块带本体包，将直接安装（同名模块会被备份版本覆盖）。', [packages.length]),
       tr('将替换本机的用户、收藏、观看记录、偏好设置和站源开关；已下载视频保留。'),
-      modules > 0
+      modules > packages.length
           ? tr('恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。')
           : tr('恢复后使用备份内的管理员密码登录。'),
     ].join(),
@@ -85,8 +201,49 @@ Future<String?> restoreBackupFile(
   );
   if (accepted != true || !context.mounted) return null;
   final navigator = Navigator.of(context);
-  await store.importBackup(content);
+  final messenger = ScaffoldMessenger.of(context);
+  final repository = AppScope.of(context).repository;
+  final installed = <String>{};
+  final failures = <String>[];
+  for (final package in packages) {
+    try {
+      installed.add(await repository.installModulePackage(package.package));
+    } catch (failure) {
+      failures.add(
+        tr('{0}：{1}', [
+          package.name.isEmpty ? package.id : package.name,
+          failure,
+        ]),
+      );
+    }
+  }
+  try {
+    await store.importBackup(content, installedModuleIds: installed);
+  } catch (failure) {
+    // 模块先装（恢复后管理员可能锁定，装不了）；记录
+    // 导入失败时模块已装好，提示里说清，修好后重导即可。
+    if (installed.isEmpty) rethrow;
+    throw StateError(
+      tr('记录恢复失败（{0} 个模块已安装）：{1}', [installed.length, failure]),
+    );
+  }
   navigator.popUntil((route) => route.isFirst);
+  if (packages.isNotEmpty) {
+    messenger.showSnackBar(
+      SnackBar(
+        duration: Duration(seconds: failures.isEmpty ? 4 : 10),
+        content: Text(
+          failures.isEmpty
+              ? tr('已恢复，并安装 {0} 个模块', [installed.length])
+              : tr('已恢复，安装 {0} 个模块，{1} 个失败：{2}', [
+                  installed.length,
+                  failures.length,
+                  failures.join(tr('；')),
+                ]),
+        ),
+      ),
+    );
+  }
   return null;
 }
 

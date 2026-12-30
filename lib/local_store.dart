@@ -66,6 +66,30 @@ const _backupFlagDefaults = {
   // 时导入保留本机当前值，新备份导入旧版时未知键被忽略）。
   'forceClearCacheOnExit': false,
 };
+/// 普通备份（记录+设置+模块清单）大小上限。
+const backupMaxBytes = 8 * 1024 * 1024;
+
+/// 全量备份（含模块本体 base64 包与背景图）大小上限：
+/// 模块包解码后总计 ≤24 MiB、背景图 ≤8 MiB，base64 膨胀
+/// 后加记录仍在此限内。局域网恢复与文件选择共用此上限。
+const fullBackupMaxBytes = 48 * 1024 * 1024;
+const _backupModulePackageMaxBytes = 8 * 1024 * 1024;
+const _backupModulePackagesTotalBytes = 24 * 1024 * 1024;
+const _backupBackgroundMaxBytes = 8 * 1024 * 1024;
+
+/// 备份内背景图文件名：只允许根目录下的安全图片名，
+/// 拒绝路径分隔与 `..`，恢复落盘时不会写出存储根目录。
+final _backupBackgroundName = RegExp(
+  r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png|webp|gif|bmp)$',
+  caseSensitive: false,
+);
+
+bool _validBackupBackgroundName(Object? name) =>
+    name is String &&
+    name.length <= 120 &&
+    !name.contains('..') &&
+    _backupBackgroundName.hasMatch(name);
+
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
     tr('读写本地记录时系统报错，已锁定访问，原有记录已保留。请稍后重新读取；反复出现时请查看日记里的报错内容。');
@@ -2073,7 +2097,29 @@ class LocalStore extends ChangeNotifier {
     _notify();
   });
 
-  Future<String> exportBackup({Iterable<String> modules = const []}) async {
+  Future<String> exportBackup({Iterable<String> modules = const []}) async =>
+      (await _buildBackup(modules: modules)).content;
+
+  /// 全量备份：在普通备份基础上带上模块本体包
+  /// （[modulePackages] 为 Go 侧打包结果的 JSON 行）与
+  /// 背景图文件。背景图缺失/过大时跳过并记入 warnings，
+  /// 其余内容照常导出。格式仍是 schema 1 的同一 JSON：
+  /// 旧版恢复时忽略新键、只恢复记录并提示从仓库装模块；
+  /// 新版恢复旧备份时无模块包、走原有提示流程。
+  Future<({String content, List<String> warnings})> exportFullBackup({
+    Iterable<String> modules = const [],
+    List<Map<String, Object?>> modulePackages = const [],
+  }) => _buildBackup(
+    modules: modules,
+    modulePackages: modulePackages,
+    full: true,
+  );
+
+  Future<({String content, List<String> warnings})> _buildBackup({
+    Iterable<String> modules = const [],
+    List<Map<String, Object?>> modulePackages = const [],
+    bool full = false,
+  }) async {
     await _writes.catchError((Object _) {});
     _requireAdmin();
     final libraries = <String, Object?>{};
@@ -2103,6 +2149,32 @@ class LocalStore extends ChangeNotifier {
         'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
       };
     }
+    final warnings = <String>[];
+    String? backgroundName;
+    String? backgroundData;
+    if (full) {
+      // 全量备份带背景图本体；普通备份只带不透明度，
+      // 恢复时背景文件随存储根目录一并被替换掉（见
+      // _installBackup 清除背景名），不留悬空引用。
+      backgroundName = '';
+      final name = backgroundImage;
+      if (name.isNotEmpty) {
+        try {
+          if (!_validBackupBackgroundName(name)) {
+            throw const FormatException('invalid background name');
+          }
+          final file = File(backgroundImagePath);
+          final size = await file.length();
+          if (size <= 0 || size > _backupBackgroundMaxBytes) {
+            throw const FormatException('background too large');
+          }
+          backgroundData = base64Encode(await file.readAsBytes());
+          backgroundName = name;
+        } catch (_) {
+          warnings.add(tr('背景图未能打包（缺失或超过 8 MiB），恢复后需重新设置'));
+        }
+      }
+    }
     final content = jsonEncode({
       'schema': 1,
       'app': 'zhenguojian',
@@ -2113,6 +2185,9 @@ class LocalStore extends ChangeNotifier {
       'language': language,
       'themeColor': themeColor.name,
       'blurCoversLaunch': blurCoversLaunch,
+      'backgroundOpacity': backgroundOpacity,
+      if (full) 'backgroundImage': backgroundName,
+      if (backgroundData != null) 'backgroundImageData': backgroundData,
       'dock': dockPreferences.toJson(),
       'header': headerPreferences.toJson(),
       'forceLogin': forceLogin,
@@ -2120,17 +2195,25 @@ class LocalStore extends ChangeNotifier {
       'restrictedOverrides': _restrictedOverrides,
       'sourceOrder': sourceOrder,
       'modules': modules.where(validSourceId).toSet().toList(),
+      if (full) 'modulePackages': modulePackages,
       'libraries': libraries,
     });
-    if (utf8.encode(content).length > 8 * 1024 * 1024) {
-      throw StateError(tr('备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件'));
+    final limit = full ? fullBackupMaxBytes : backupMaxBytes;
+    if (utf8.encode(content).length > limit) {
+      throw StateError(
+        full
+            ? tr('全量备份超过 48 MiB 保存上限，请先卸载不用的模块或整理记录；尚未写出备份文件')
+            : tr('备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件'),
+      );
     }
     validateBackup(content);
-    return content;
+    return (content: content, warnings: warnings);
   }
 
   Map<String, dynamic> validateBackup(String content) {
-    if (utf8.encode(content).length > 8 * 1024 * 1024) {
+    // 全量备份含模块本体与背景图，上限放宽到 48 MiB；
+    // 记录条数等结构上限不变，普通备份超大仍会被拒。
+    if (utf8.encode(content).length > fullBackupMaxBytes) {
       throw FormatException(tr('备份文件过大'));
     }
     final data = jsonDecode(content) as Map<String, dynamic>;
@@ -2211,6 +2294,86 @@ class LocalStore extends ChangeNotifier {
         throw FormatException(tr('备份模块列表无效'));
       }
     }
+    if (data.containsKey('backgroundOpacity')) {
+      final opacity = data['backgroundOpacity'];
+      if (opacity is! num || !opacity.isFinite || opacity < 0 || opacity > 1) {
+        throw FormatException(tr('备份背景设置无效'));
+      }
+    }
+    // 全量备份的背景图：文件名必须是根目录安全图片名
+    // （防路径穿越），数据为 ≤8 MiB 的 base64；两者同有
+    // 同无，空名表示备份时无背景图。
+    final backgroundName = data['backgroundImage'];
+    final backgroundData = data['backgroundImageData'];
+    if (backgroundName != null || backgroundData != null) {
+      if (backgroundName is! String ||
+          (backgroundName.isEmpty) != (backgroundData == null) ||
+          (backgroundName.isNotEmpty &&
+              !_validBackupBackgroundName(backgroundName))) {
+        throw FormatException(tr('备份背景设置无效'));
+      }
+      if (backgroundData != null) {
+        if (backgroundData is! String ||
+            backgroundData.length >
+                ((_backupBackgroundMaxBytes + 2) ~/ 3) * 4) {
+          throw FormatException(tr('备份背景设置无效'));
+        }
+        final List<int> bytes;
+        try {
+          bytes = base64Decode(backgroundData);
+        } on FormatException {
+          throw FormatException(tr('备份背景设置无效'));
+        }
+        if (bytes.isEmpty || bytes.length > _backupBackgroundMaxBytes) {
+          throw FormatException(tr('备份背景设置无效'));
+        }
+      }
+    }
+    // 全量备份的模块本体包：逐个校验 id、base64、zip 魔数
+    // 与大小（单个 ≤8 MiB、总计 ≤24 MiB，与 Go 侧导出
+    // 上限一致），重复 id 拒绝。包内容本身的 manifest/
+    // 代码校验在 Go 侧安装时做，失败逐项报告不中断恢复。
+    if (data['modulePackages'] case final Object packages) {
+      if (packages is! List || packages.length > 100) {
+        throw FormatException(tr('备份模块包无效'));
+      }
+      final seen = <String>{};
+      var total = 0;
+      for (final row in packages) {
+        if (row is! Map) throw FormatException(tr('备份模块包无效'));
+        final id = row['id'];
+        final name = row['name'];
+        final version = row['version'];
+        final package = row['package'];
+        if (id is! String ||
+            !validSourceId(id) ||
+            !seen.add(id) ||
+            (name != null && (name is! String || name.runes.length > 200)) ||
+            (version != null &&
+                (version is! String || version.runes.length > 64)) ||
+            package is! String ||
+            package.length >
+                ((_backupModulePackageMaxBytes + 2) ~/ 3) * 4) {
+          throw FormatException(tr('备份模块包无效'));
+        }
+        final List<int> bytes;
+        try {
+          bytes = base64Decode(package);
+        } on FormatException {
+          throw FormatException(tr('备份模块包无效'));
+        }
+        total += bytes.length;
+        if (bytes.length < 4 ||
+            bytes.length > _backupModulePackageMaxBytes ||
+            total > _backupModulePackagesTotalBytes ||
+            bytes[0] != 0x50 ||
+            bytes[1] != 0x4B ||
+            bytes[2] != 0x03 ||
+            bytes[3] != 0x04) {
+          throw FormatException(tr('备份模块包无效'));
+        }
+      }
+    }
     final libraries = data['libraries'] as Map;
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
@@ -2289,7 +2452,10 @@ class LocalStore extends ChangeNotifier {
     return data;
   }
 
-  Future<void> _installBackup(Map<String, dynamic> data) async {
+  Future<void> _installBackup(
+    Map<String, dynamic> data, {
+    Set<String> installedModuleIds = const {},
+  }) async {
     final profiles = _readProfiles(data['profiles']);
     final libraries = data['libraries'] as Map;
     final contents = <String, Object?>{
@@ -2316,6 +2482,16 @@ class LocalStore extends ChangeNotifier {
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)
           'blurCoversLaunch': launch ? 'all' : 'off',
+        if (data['backgroundOpacity'] case final num opacity)
+          'backgroundOpacity': opacity.toDouble().clamp(0.0, 1.0),
+        // replaceAll 会换掉整个存储根目录，旧背景文件随之
+        // 消失：备份带了背景图才指向新文件，否则清掉背景
+        // 名，不留指向不存在文件的悬空引用。
+        'backgroundImage':
+            data['backgroundImageData'] is String &&
+                _validBackupBackgroundName(data['backgroundImage'])
+            ? data['backgroundImage']
+            : '',
         if (data['dock'] case final Map dock)
           'dock': DockPreferences.fromJson(
             Map<String, dynamic>.from(dock),
@@ -2358,18 +2534,47 @@ class LocalStore extends ChangeNotifier {
     } catch (_) {
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
+    // 背景图文件在根目录替换后写回（文件名已在校验时
+    // 确认为安全图片名）；写失败只清背景设置，不回滚
+    // 已恢复的记录。
+    var backgroundFailed = false;
+    if (data['backgroundImageData'] case final String encoded
+        when _validBackupBackgroundName(data['backgroundImage'])) {
+      try {
+        await File(
+          '${files.root.path}/${data['backgroundImage']}',
+        ).writeAsBytes(base64Decode(encoded), flush: true);
+      } catch (_) {
+        backgroundFailed = true;
+      }
+    }
     await _removeLegacy();
     await _initialize();
+    if (backgroundFailed) {
+      try {
+        await _saveSettings({..._settings, 'backgroundImage': ''});
+      } catch (_) {}
+    }
+    // 全量恢复已装好的模块不再走仓库安装提示；清单里
+    // 其余模块（如内置红果、安装失败的）仍按原流程提示。
     _restoredModules = [
-      if (data['modules'] case final List modules) ...modules.cast<String>(),
+      if (data['modules'] case final List modules)
+        for (final id in modules.cast<String>())
+          if (!installedModuleIds.contains(id)) id,
     ];
     _epoch++;
     _notify();
   }
 
-  Future<void> importBackup(String content) => _queue(() async {
+  Future<void> importBackup(
+    String content, {
+    Set<String> installedModuleIds = const {},
+  }) => _queue(() async {
     _requireAdmin();
-    await _installBackup(validateBackup(content));
+    await _installBackup(
+      validateBackup(content),
+      installedModuleIds: installedModuleIds,
+    );
   });
 
   Future<LocalProfile?> _originalAdmin() async {

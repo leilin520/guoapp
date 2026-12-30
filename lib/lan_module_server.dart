@@ -35,6 +35,7 @@ class LanTransferConfig {
     this.hint = '提交下载地址或本地文件，提交后请在目标设备确认。',
     this.urlPlaceholder = 'https://…',
     this.fileHint = '',
+    this.allowUrl = true,
   });
 
   /// 允许上传的扩展名（小写、不带点）。
@@ -46,6 +47,10 @@ class LanTransferConfig {
 
   /// 上传卡片下的补充说明（可空）。
   final String fileHint;
+
+  /// 是否接受「发送下载地址」。局域网恢复只收上传的
+  /// 备份文件，关掉后页面不显示地址卡片、接口也拒绝。
+  final bool allowUrl;
 
   String get accept =>
       [for (final extension in extensions) '.$extension'].join(',');
@@ -190,6 +195,10 @@ class LanModuleServer {
   }
 
   Future<void> _handleUrl(HttpRequest request) async {
+    if (!config.allowUrl) {
+      await _respond(request, HttpStatus.methodNotAllowed, tr('不支持的请求'));
+      return;
+    }
     if (_received.isCompleted) {
       await _respond(request, HttpStatus.conflict, tr('已收到文件，请在目标设备确认'));
       return;
@@ -341,8 +350,15 @@ String sanitizeLanFileName(String raw) {
   return name;
 }
 
-String _pageHtml(String token, LanTransferConfig config) =>
-    '''<!doctype html>
+String _pageHtml(String token, LanTransferConfig config) {
+  final urlCard = config.allowUrl
+      ? '<section class="card">\n'
+            '<h2>${tr('发送下载地址')}</h2>\n'
+            '<input id="url" type="url" placeholder="${config.urlPlaceholder}" autocomplete="off">\n'
+            '<button id="sendUrl" type="button">${tr('发送地址')}</button>\n'
+            '</section>'
+      : '';
+  return '''<!doctype html>
 <html lang="${englishActive ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8">
@@ -367,11 +383,7 @@ button:disabled{opacity:.5;cursor:default}
 <main>
 <h1>${tr(config.title)}</h1>
 <p class="hint">${tr(config.hint)}</p>
-<section class="card">
-<h2>${tr('发送下载地址')}</h2>
-<input id="url" type="url" placeholder="${config.urlPlaceholder}" autocomplete="off">
-<button id="sendUrl" type="button">${tr('发送地址')}</button>
-</section>
+$urlCard
 <section class="card">
 <h2>${tr('上传本地文件')}</h2>
 <input id="file" type="file" accept="${config.accept}">
@@ -390,10 +402,10 @@ function setMsg(text, err) {
   msg.className = err ? 'err' : '';
 }
 function lock(on) {
-  urlBtn.disabled = on;
+  if (urlBtn) urlBtn.disabled = on;
   fileBtn.disabled = on;
 }
-urlBtn.onclick = async () => {
+if (urlBtn) urlBtn.onclick = async () => {
   const value = document.getElementById('url').value.trim();
   if (!value) return setMsg(${jsonEncode(tr('请先输入下载地址'))}, true);
   lock(true);
@@ -428,3 +440,4 @@ fileBtn.onclick = async () => {
 </body>
 </html>
 ''';
+}

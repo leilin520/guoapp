@@ -191,6 +191,69 @@ void main() {
     expect(await File(file.path).readAsString(), playlist);
   });
 
+  test('backup restore config accepts json uploads and rejects urls',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('lan_backup_test_');
+    final server = await LanModuleServer.start(
+      cacheDirectory: temp,
+      resolveAddresses: () async => ['127.0.0.1'],
+      bindAddress: InternetAddress.loopbackIPv4,
+      config: const LanTransferConfig(
+        extensions: ['json'],
+        maxBytes: 48 * 1024 * 1024,
+        title: '局域网恢复',
+        allowUrl: false,
+      ),
+    );
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close();
+      if (await temp.exists()) await temp.delete(recursive: true);
+    });
+
+    final base = Uri.parse(server.urls.single);
+    final page = await _send(client, 'GET', base);
+    expect(page.body, contains('局域网恢复'));
+    expect(page.body, contains('accept=".json"'));
+    expect(page.body, isNot(contains('id="sendUrl"')));
+
+    final url = await _send(
+      client,
+      'POST',
+      base.resolve('url'),
+      contentType: 'text/plain; charset=utf-8',
+      bytes: utf8.encode('https://example.com/backup.json'),
+    );
+    expect(url.status, HttpStatus.methodNotAllowed);
+
+    final rejected = await _send(
+      client,
+      'POST',
+      base.resolve('upload'),
+      contentType: 'application/octet-stream',
+      bytes: utf8.encode('{}'),
+      fileName: 'backup.zip',
+    );
+    expect(rejected.status, HttpStatus.badRequest);
+
+    final uploaded = await _send(
+      client,
+      'POST',
+      base.resolve('upload'),
+      contentType: 'application/octet-stream',
+      bytes: utf8.encode('{"schema":1}'),
+      fileName: 'yingguo-full-backup.json',
+    );
+    expect(uploaded.status, HttpStatus.ok);
+    final payload = await server.received;
+    expect(payload, isA<LanModuleFile>());
+    expect(
+      await File((payload as LanModuleFile).path).readAsString(),
+      '{"schema":1}',
+    );
+  });
+
   test('sanitizeLanFileName strips paths and rejects extensionless names',
       () {
     expect(sanitizeLanFileName('../../etc/live.m3u'), 'live.m3u');

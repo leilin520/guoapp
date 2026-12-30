@@ -301,6 +301,42 @@ Map<String, String> get moduleCapabilityNames => {
   'library': tr('收藏同步'),
 };
 
+/// 全量备份里的一个模块本体：标准模块 zip 的 base64，
+/// 恢复时交 Go 侧 installModulePackage 校验安装。
+class BackupModulePackage {
+  const BackupModulePackage({
+    required this.id,
+    this.name = '',
+    this.version = '',
+    required this.package,
+  });
+  factory BackupModulePackage.fromJson(Map<String, dynamic> json) =>
+      BackupModulePackage(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        version: json['version'] as String? ?? '',
+        package: json['package'] as String? ?? '',
+      );
+  final String id;
+  final String name;
+  final String version;
+  final String package;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'version': version,
+    'package': package,
+  };
+}
+
+/// Go 侧导出已装模块包的结果：[skipped] 是未能打包的
+/// 模块（损坏/超大/总量超限），全量备份须提示用户。
+typedef ModulePackageExport = ({
+  List<BackupModulePackage> items,
+  List<({String id, String error})> skipped,
+});
+
 String? missingSourceHint(Map<String, int> counts, String unit) {
   final total = counts.values.fold(0, (sum, count) => sum + count);
   return total == 0

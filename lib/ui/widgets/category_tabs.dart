@@ -87,10 +87,10 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
     final colors = Theme.of(context).colorScheme;
-    final (height, fontSize, padding, fade) = switch (form) {
-      FormFactor.phone => (CategoryTabs.phoneHeight, 16.0, 12.0, 26.0),
-      FormFactor.pad || FormFactor.window => (48.0, 15.0, 14.0, 32.0),
-      FormFactor.television => (44.0, 16.0, 16.0, 48.0),
+    final (height, fontSize, padding) = switch (form) {
+      FormFactor.phone => (CategoryTabs.phoneHeight, 16.0, 12.0),
+      FormFactor.pad || FormFactor.window => (48.0, 15.0, 14.0),
+      FormFactor.television => (44.0, 16.0, 16.0),
     };
     _keys.removeWhere(
       (value, _) => !widget.options.any((option) => option.value == value),
@@ -131,9 +131,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
         children: [
           if (television) ?showAll,
           Expanded(
-            child: Stack(
-              children: [
-                NotificationListener<ScrollMetricsNotification>(
+            child: NotificationListener<ScrollMetricsNotification>(
                   onNotification: _metricsChanged,
                   child: SingleChildScrollView(
                     controller: _scroll,
@@ -183,38 +181,6 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                     ),
                   ),
                 ),
-                // macOS 分类行透明压在背景图上，右端 surface
-                // 渐变会成白光蒙版，去掉；其余形态保留。
-                if (_overflows && !macOSPlatform)
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: fade,
-                    child: IgnorePointer(
-                      child: ListenableBuilder(
-                        listenable: _scroll,
-                        builder: (context, child) =>
-                            _scroll.hasClients &&
-                                _scroll.position.hasContentDimensions &&
-                                _scroll.position.extentAfter <= 0
-                            ? const SizedBox.shrink()
-                            : child!,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                colors.surface.withValues(alpha: 0),
-                                colors.surface,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
           ),
           if (!television) ?showAll,
         ],

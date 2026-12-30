@@ -117,6 +117,7 @@ class _ComicPageImageState extends State<ComicPageImage> {
     return Image.network(
       page.url,
       key: ValueKey('page-${page.url}-$_revision'),
+      cacheWidth: 1600,
       headers: comicImageHeaders(page),
       fit: widget.fit ?? BoxFit.fitWidth,
       filterQuality: FilterQuality.medium,
@@ -132,6 +133,8 @@ class _ComicPageImageState extends State<ComicPageImage> {
 /// bands 还原后的图片缓存（按 URL+bands），上限 24 张。
 class _BandedImageCache {
   static final _cache = <String, Future<ui.Image>>{};
+  static final _bytes = <String, int>{};
+  static const _budget = 48 * 1024 * 1024;
 
   static String _key(ComicPage page) => '${page.url}\u0000${page.bands}';
 
@@ -146,19 +149,36 @@ class _BandedImageCache {
     _cache[key] = future;
     unawaited(
       future.then<void>(
-        (_) {},
+        (image) {
+          if (!identical(_cache[key], future)) return;
+          _bytes[key] = image.width * image.height * 4;
+          // 字节预算 LRU：长条漫单张可达数十 MB，只限张数
+          // 会绕过 ImageCache 上限把进程顶到被系统杀。
+          var total = _bytes.values.fold(0, (a, b) => a + b);
+          while (total > _budget && _cache.length > 1) {
+            final oldest = _cache.keys.first;
+            if (oldest == key) break;
+            _cache.remove(oldest);
+            total -= _bytes.remove(oldest) ?? 0;
+          }
+        },
         onError: (Object _) {
           if (identical(_cache[key], future)) _cache.remove(key);
         },
       ),
     );
     while (_cache.length > 24) {
-      _cache.remove(_cache.keys.first);
+      final oldest = _cache.keys.first;
+      _cache.remove(oldest);
+      _bytes.remove(oldest);
     }
     return future;
   }
 
-  static void forget(ComicPage page) => _cache.remove(_key(page));
+  static void forget(ComicPage page) {
+    _cache.remove(_key(page));
+    _bytes.remove(_key(page));
+  }
 
   static Future<ui.Image> _decode(ComicPage page) async {
     final client = HttpClient()

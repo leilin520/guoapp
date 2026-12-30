@@ -1006,6 +1006,25 @@ class _BackupCardState extends State<_BackupCard> {
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
         ),
+        SettingsTile(
+          title: tr('全量备份'),
+          subtitle: admin ? tr('含模块本体、历史、收藏与系统设置') : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () => _run(() => exportFullBackupFile(context, widget.store)),
+        ),
+        SettingsTile(
+          title: tr('全量恢复'),
+          subtitle: admin ? tr('恢复记录与设置并安装备份里的模块') : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () =>
+              _run(() => restoreFullBackupFile(context, widget.store)),
+        ),
+        SettingsTile(
+          title: tr('局域网恢复'),
+          subtitle: admin ? tr('扫码上传备份文件到本机后恢复') : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () => _run(() => restoreLanBackupFile(context, widget.store)),
+        ),
       ],
     );
   }

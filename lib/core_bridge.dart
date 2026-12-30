@@ -123,14 +123,7 @@ abstract final class _NativeWorkers {
       final entry = _pending.remove(id);
       if (entry == null) return;
       final (completer, worker) = entry;
-      if (_waiters.isNotEmpty) {
-        _waiters.removeAt(0).complete(worker);
-      } else if (_idle.length < _maxIdle) {
-        _idle.add(worker);
-      } else {
-        _workers--;
-        worker.send(null);
-      }
+      _release(worker);
       if (error != null) {
         completer.completeError(error, stack);
       } else {
@@ -140,7 +133,18 @@ abstract final class _NativeWorkers {
     return port.sendPort;
   }
 
-  static Future<SendPort> _acquire() async {
+  static void _release(SendPort worker) {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeAt(0).complete(worker);
+    } else if (_idle.length < _maxIdle) {
+      _idle.add(worker);
+    } else {
+      _workers--;
+      worker.send(null);
+    }
+  }
+
+  static Future<SendPort> _acquire(DateTime deadline) async {
     if (_idle.isNotEmpty) return _idle.removeLast();
     if (_workers < _maxWorkers) {
       _workers++;
@@ -151,14 +155,40 @@ abstract final class _NativeWorkers {
         rethrow;
       }
     }
+    // 排队也计入调用方超时：过期 waiter 自行摘除，
+    // 不再轮到时把没人在等的请求派发执行挤占新鲜请求。
     final waiter = Completer<SendPort>();
     _waiters.add(waiter);
-    return waiter.future;
+    final remain = deadline.difference(DateTime.now());
+    if (remain <= Duration.zero) {
+      _waiters.remove(waiter);
+      throw TimeoutException('native request queue timeout');
+    }
+    final timer = Timer(remain, () {
+      if (_waiters.remove(waiter) && !waiter.isCompleted) {
+        waiter.completeError(
+          TimeoutException('native request queue timeout'),
+        );
+      }
+    });
+    try {
+      return await waiter.future;
+    } finally {
+      timer.cancel();
+    }
   }
 
-  static Future<Map<String, dynamic>> request(String body) async {
+  static Future<Map<String, dynamic>> request(
+    String body, {
+    DateTime? deadline,
+  }) async {
     final inbox = _ensureInbox();
-    final worker = await _acquire();
+    final limit = deadline ?? DateTime.now().add(const Duration(seconds: 70));
+    final worker = await _acquire(limit);
+    if (DateTime.now().isAfter(limit)) {
+      _release(worker);
+      throw TimeoutException('native request queue timeout');
+    }
     final id = ++_nextId;
     final completer = Completer<Map<String, dynamic>>();
     _pending[id] = (completer, worker);
@@ -331,6 +361,14 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
+
+  /// 全量备份：导出全部已安装模块的本体包（Go 侧打包）。
+  Future<ModulePackageExport> exportModulePackages() async =>
+      throw AppFailure(tr('当前环境不支持安装模块'));
+
+  /// 全量恢复：安装备份里的一个模块包，返回模块 id。
+  Future<String> installModulePackage(String package) async =>
+      throw AppFailure(tr('当前环境不支持安装模块'));
   Future<bool> updateBundledModules() async => false;
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(String source, String query) async =>
@@ -1212,28 +1250,34 @@ class NativeRepository extends AppRepository {
       // cancelRead 是纯内存操作：主 isolate 直达 FFI，不排
       // worker 队。慢 JAR 占满 12 个 worker 时取消若也排队，
       // 旧请求占额不放、连切源就报「请求较多」。
+      final limit = Duration(
+        seconds: action == 'moveDownloads' || action == 'deleteAllData'
+            ? 620
+            : action == 'exportModulePackages'
+            ? 300
+            : action == 'cacheDownloadDanmaku'
+            ? 130
+            : action == 'danmaku'
+            ? 15
+            : action == 'preload'
+            ? 20
+            : action == 'probe'
+            ? 15
+            : 70,
+      );
       final response = await (action == 'cancelRead' &&
                   nativeRequest == null
               ? Future.value(
                   jsonDecode(_nativeRequest(body))
                       as Map<String, dynamic>,
                 )
-              : (nativeRequest ?? _NativeWorkers.request)(body))
-          .timeout(
-        Duration(
-          seconds: action == 'moveDownloads' || action == 'deleteAllData'
-              ? 620
-              : action == 'cacheDownloadDanmaku'
-              ? 130
-              : action == 'danmaku'
-              ? 15
-              : action == 'preload'
-              ? 20
-              : action == 'probe'
-              ? 15
-              : 70,
-        ),
-      );
+              : nativeRequest != null
+              ? nativeRequest!(body)
+              : _NativeWorkers.request(
+                  body,
+                  deadline: DateTime.now().add(limit),
+                ))
+          .timeout(limit);
       if (response['ok'] != true) {
         throw AppFailure.fromNative(response);
       }
@@ -1347,6 +1391,38 @@ class NativeRepository extends AppRepository {
     _adminPermission();
     final result = await _call({'action': 'uninstallModule', 'source': id});
     _installSources(result['sources']);
+  }
+
+  @override
+  Future<ModulePackageExport> exportModulePackages() async {
+    _adminPermission();
+    final result = await _call({'action': 'exportModulePackages'});
+    return (
+      items: [
+        for (final row in result['items'] as List? ?? const [])
+          if (row is Map)
+            BackupModulePackage.fromJson(Map<String, dynamic>.from(row)),
+      ],
+      skipped: [
+        for (final row in result['skipped'] as List? ?? const [])
+          if (row is Map)
+            (
+              id: row['id'] as String? ?? '',
+              error: row['error'] as String? ?? '',
+            ),
+      ],
+    );
+  }
+
+  @override
+  Future<String> installModulePackage(String package) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'installModulePackage',
+      'package': package,
+    });
+    _installSources(result['sources']);
+    return result['source'] as String;
   }
 
   @override

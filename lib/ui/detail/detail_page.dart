@@ -1405,9 +1405,9 @@ class _DetailPageState extends State<DetailPage> {
         details: details,
         store: widget.store,
         touchMode: touch,
-        // macOS 返回键与内容一起下移 22 让开红绿灯
-        // （返回 top 14→36，内容顶距 36→58），相对位置不变。
-        topInset: macOSPlatform ? 22 : 0,
+        // 平板/Mac 返回键占左上角，内容下移 22 让开
+        // （Mac 同时让开红绿灯）；真电视无返回键不移。
+        topInset: touch ? 22 : 0,
         bottomInset: _padDockExtent,
         onDownload: touch && _canDownload && _ready ? _download : null,
         onRefresh: touch && !details.loading ? _refresh : null,
@@ -1425,12 +1425,17 @@ class _DetailPageState extends State<DetailPage> {
                 ? () => _manageOtherFollows(details.drama)
                 : null,
           ),
-          if (macOSPlatform)
+          // 平板横版（含 CarPlay 平板横版）借电视布局没有
+          // AppBar，左上角补返回键；Mac 下移让开红绿灯。
+          // 真电视靠遥控返回，不加。
+          if (touch)
             Positioned(
-              top: 36,
+              top: macOSPlatform
+                  ? 36
+                  : MediaQuery.paddingOf(context).top + 14,
               left: 14,
               child: IconButton.filledTonal(
-                key: const ValueKey('mac-detail-back'),
+                key: const ValueKey('pad-detail-back'),
                 tooltip: tr('返回'),
                 onPressed: () => Navigator.maybePop(context),
                 style: IconButton.styleFrom(

@@ -246,6 +246,7 @@ class PlaybackSession extends ChangeNotifier {
       stream.videoParams.listen((parameters) {
         final size = videoDisplaySize(parameters);
         if (size == null || _closed) return;
+        if (size == _videoSize && !_audioDetected) return;
         _videoSize = size;
         _audioDetected = false;
         _notify();
@@ -3018,6 +3019,7 @@ class PlaybackSession extends ChangeNotifier {
     if (_live ||
         !_engaged ||
         _openedIndex < 0 ||
+        _openedIndex >= detail.episodes.length ||
         incognito ||
         store.profileEpoch != _epoch) {
       return;

@@ -717,6 +717,116 @@ void main() {
         expect(await store.exportBackup(), old);
       });
     }
+
+    test('a full backup carries module packages and the background',
+        () async {
+      final store = await _open();
+      await store.toggleFavorite(first);
+      await store.files.root.create(recursive: true);
+      await _file(store, 'background.jpg').writeAsBytes([1, 2, 3, 4]);
+      await store.setBackgroundImage('background.jpg');
+      await store.setBackgroundOpacity(0.6);
+      final package = base64Encode([0x50, 0x4B, 0x03, 0x04, 9, 9]);
+      final full = await store.exportFullBackup(
+        modules: ['hongguo', 'mod-a'],
+        modulePackages: [
+          {'id': 'mod-a', 'name': '模块A', 'version': '1.0', 'package': package},
+        ],
+      );
+      expect(full.warnings, isEmpty);
+      final data = jsonDecode(full.content) as Map;
+      expect((data['modulePackages'] as List).single['id'], 'mod-a');
+      expect(data['backgroundImage'], 'background.jpg');
+      expect(data['backgroundOpacity'], 0.6);
+
+      // 普通备份不带模块包与背景图本体。
+      final light = jsonDecode(await store.exportBackup()) as Map;
+      expect(light.containsKey('modulePackages'), isFalse);
+      expect(light.containsKey('backgroundImageData'), isFalse);
+
+      await store.toggleFavorite(second);
+      await store.setBackgroundImage('');
+      await store.setBackgroundOpacity(0.2);
+      await _file(store, 'background.jpg').delete();
+      await store.importBackup(
+        full.content,
+        installedModuleIds: {'mod-a'},
+      );
+      final restarted = await restartStore(store);
+      expect(restarted.favorites.single.id, first.id);
+      expect(restarted.backgroundImage, 'background.jpg');
+      expect(restarted.backgroundOpacity, 0.6);
+      expect(await _file(restarted, 'background.jpg').readAsBytes(),
+          [1, 2, 3, 4]);
+      // 已装好的模块不再提示仓库安装，只剩清单里的红果。
+      expect(store.takeRestoredModules(), ['hongguo']);
+    });
+
+    test('a light restore clears the background instead of dangling',
+        () async {
+      final store = await _open();
+      await store.files.root.create(recursive: true);
+      await _file(store, 'background.jpg').writeAsBytes([1, 2, 3]);
+      await store.setBackgroundImage('background.jpg');
+      final light = await store.exportBackup();
+      await store.importBackup(light);
+      expect(store.backgroundImage, '');
+    });
+
+    for (final (name, change) in <(String, void Function(Map))>[
+      (
+        'a module package with a path id',
+        (data) => data['modulePackages'] = [
+          {'id': '../x', 'package': base64Encode([0x50, 0x4B, 0x03, 0x04])},
+        ],
+      ),
+      (
+        'duplicate module packages',
+        (data) => data['modulePackages'] = [
+          {'id': 'mod-a', 'package': base64Encode([0x50, 0x4B, 0x03, 0x04])},
+          {'id': 'mod-a', 'package': base64Encode([0x50, 0x4B, 0x03, 0x04])},
+        ],
+      ),
+      (
+        'a module package that is not a zip',
+        (data) => data['modulePackages'] = [
+          {'id': 'mod-a', 'package': base64Encode(utf8.encode('not a zip!'))},
+        ],
+      ),
+      (
+        'a module package with broken base64',
+        (data) => data['modulePackages'] = [
+          {'id': 'mod-a', 'package': '!!!'},
+        ],
+      ),
+      (
+        'a background name with a path',
+        (data) => data
+          ..['backgroundImage'] = '../escape.jpg'
+          ..['backgroundImageData'] = base64Encode([1, 2, 3]),
+      ),
+      (
+        'background data without a name',
+        (data) => data['backgroundImageData'] = base64Encode([1, 2, 3]),
+      ),
+      (
+        'an out-of-range background opacity',
+        (data) => data['backgroundOpacity'] = 2,
+      ),
+    ]) {
+      test('a full backup with $name is rejected', () async {
+        final store = await _open();
+        await store.toggleFavorite(first);
+        final old = await store.exportBackup();
+        final data = jsonDecode(old) as Map;
+        change(data);
+        await expectLater(
+          store.importBackup(jsonEncode(data)),
+          throwsA(anything),
+        );
+        expect(await store.exportBackup(), old);
+      });
+    }
   });
 
   group('follows', () {
