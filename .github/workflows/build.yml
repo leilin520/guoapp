@@ -279,3 +279,67 @@ jobs:
           path: dist/macos/*-macos-x86_64.dmg
           if-no-files-found: error
           retention-days: 14
+  # Linux x86_64 AppImage（免依赖，双击运行）：ubuntu-22.04
+  # 构建保 glibc 2.35 基线（与预编译 libmpv / ffmpeg_kit
+  # Linux 库一致），产物能在 Ubuntu 22.04+ / Debian 12+ 等
+  # 桌面上直接跑；用 ubuntu-latest(24.04, glibc 2.39) 编
+  # 出来反而在旧系统上打不开。libmpv 用仓库预编译包
+  # （native/linux_mpv，sha256 校验），红果 lvguo-core 与
+  # Go 核心在 build_linux.py 里一并编进 libduanju_core.so，
+  # ffmpeg_kit 原生库构建时自动下载；package_release.py 把
+  # 非系统动态库（libmpv/ffmpeg 编解码/libjson-glib 等）
+  # 收进 AppDir 并 patchelf 修 RUNPATH。系统侧只假设桌面
+  # 基础库（GTK3/X11/Wayland/GL/ALSA/Pulse/fontconfig）；
+  # PY 源用系统 python3（>=3.8），JAR 源仅安卓、Linux 跳过。
+  linux-appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yingguo
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/build/linux-mpv
+          key: linux-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_linux.py', 'scripts/build_native.py', 'scripts/package_release.py', 'native/linux_mpv/build.py') }}
+          restore-keys: linux-
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          # Flutter Linux 基础 + media_kit(epoxy) + ffmpeg_kit
+          # (json-glib，及它在 Ubuntu 22.04 上链接的 x265/
+          # vidstab/xvidcore，打包时收进 AppImage) + 打包工具。
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev libepoxy-dev libjson-glib-dev \
+            libx265-dev libvidstab-dev libxvidcore4 \
+            liblzma-dev libstdc++-12-dev \
+            patchelf file desktop-file-utils
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          go version
+          flutter --version
+          flutter precache --linux
+      - name: Apply Yingguo icon
+        run: |
+          python -m pip install Pillow
+          python scripts/apply_yingguo_icon.py
+      - name: Build Linux AppImage
+        run: python scripts/build_linux.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/linux/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
