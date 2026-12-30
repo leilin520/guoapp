@@ -2,13 +2,19 @@ name: Build Yingguo packages
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: '只编哪部分（排队时选 ios/macos 少占机器）'
+        type: choice
+        default: all
+        options: [all, apple, ios, macos, android, linux, windows]
 
 permissions:
   contents: read
 
 concurrency:
   group: yingguo-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true  # 新 run 自动取消旧的排队/运行 run，不再互相堵
 
 env:
   GOPROXY: https://proxy.golang.org,direct
@@ -22,6 +28,7 @@ env:
 
 jobs:
   android:
+    if: inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -134,7 +141,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   ios:
-    runs-on: macos-26
+    if: inputs.target == 'all' || inputs.target == 'apple' || inputs.target == 'ios'
+    runs-on: macos-26-intel  # Intel 池基本不排队，Xcode 26 可交叉编 arm64
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -179,16 +187,15 @@ jobs:
           path: dist/ios/*
           if-no-files-found: error
           retention-days: 14
-  # DMG 分架构打包：arm64（Apple Silicon）与 x86_64（Intel）
-  # 各一个 job / artifact。两个 job 都跑在 Apple Silicon
-  # runner 上构建 universal 应用，再由 package_release.py
-  # lipo -thin 砍成单架构 DMG 并重签名——Intel 包不依赖
-  # Intel runner（macos-15-intel 虽可用到约 2027 年，但
-  # Xcode/Flutter 版本更旧且更慢），产物与原生编译的
-  # x86_64 切片一致。DMG 为 ad-hoc 签名、未公证，首次
-  # 打开需右键「打开」或 xattr -dr com.apple.quarantine。
-  macos-arm64:
-    runs-on: macos-26
+  # DMG 分架构打包：arm64 与 x86_64 各一个 artifact，
+  # 同一个 job 一次 universal 构建后 lipo -thin 出两个。
+  # iOS/Mac 都跑 macos-26-intel：Apple Silicon 池长期
+  # 排队（2026-12 实测多 run 排到取消），Intel 池基本
+  # 即到，Xcode 26 交叉编译 arm64 产物一致。DMG 为
+  # ad-hoc 签名、未公证，首次打开需右键「打开」。
+  macos:
+    if: inputs.target == 'all' || inputs.target == 'apple' || inputs.target == 'macos'
+    runs-on: macos-26-intel  # Intel 池基本不排队，Xcode 26 可交叉编 arm64
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -225,54 +232,19 @@ jobs:
         run: |
           python -m pip install Pillow dmgbuild
           python scripts/apply_yingguo_icon.py
-      - name: Build macOS arm64 DMG
-        run: python scripts/build_macos.py --arch arm64
+      # 一次 universal 构建出两个 DMG：先 arm64，再对同一
+      # .app 副本 thinning 出 x86_64（package_release 复制
+      # staging 后才砍，原包不动），少占一台 Mac、少编一遍。
+      - name: Build macOS DMGs (arm64 + x86_64)
+        run: |
+          python scripts/build_macos.py --arch arm64
+          python scripts/package_release.py --platform macos --arch x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64
           path: dist/macos/*-macos-arm64.dmg
           if-no-files-found: error
           retention-days: 14
-  macos-x86_64:
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/yingguo
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/Library/Caches/CocoaPods
-            native/build/darwin-mpv
-          key: macos-${{ hashFiles('pubspec.lock', 'scripts/build_lvguo.py', 'scripts/build_macos.py', 'scripts/build_native.py', 'scripts/package_release.py') }}
-          restore-keys: macos-
-      - *setup-python
-      - *setup-go
-      - *setup-flutter
-      - name: Check Xcode and CocoaPods
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcode-select -p
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-path
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-          pod --version
-          go version
-          flutter --version
-          flutter precache --macos
-      - name: Apply Yingguo icon
-        run: |
-          python -m pip install Pillow dmgbuild
-          python scripts/apply_yingguo_icon.py
-      - name: Build macOS x86_64 DMG
-        run: python scripts/build_macos.py --arch x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: macos-x86_64
@@ -292,6 +264,7 @@ jobs:
   # 基础库（GTK3/X11/Wayland/GL/ALSA/Pulse/fontconfig）；
   # PY 源用系统 python3（>=3.8），JAR 源仅安卓、Linux 跳过。
   linux-appimage:
+    if: inputs.target == 'all' || inputs.target == 'linux'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -359,6 +332,7 @@ jobs:
   # Windows 跳过。安装包未签名，首次运行 SmartScreen 会拦
   # 一次（更多信息 -> 仍要运行）。
   windows:
+    if: inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
