@@ -1120,10 +1120,11 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  /// Mac/Windows/Linux 桌面详情（lei 参考图）：封面大图靠右，
-  /// 左边和下边虚化渐变融入模糊封面背景；剧名、开始观看/
-  /// 继续播放等按钮和集数/源/评分等信息放封面左边；简介放
-  /// 封面下边（右侧封面下方区域）；选集放整个界面下边全宽。
+  /// Mac/Windows/Linux 桌面详情（lei 参考图）：封面大图放大
+  /// 并抵拢右边/上边边缘，左边和下边虚化渐变融入模糊封面
+  /// 背景；剧名放大、与按钮整体下移放封面左边，立即播放
+  /// 放大独占一行，收藏/下载原大小排下一行，简介在按钮
+  /// 下方；选集左右不变、上下移到原简介位置全宽排布。
   /// 返回键左上保留且不被封面挡：Mac 下移 36 让红绿灯
   /// （既有规则），Win/Linux 不套、贴顶 14。窄窗口改为
   /// 上下堆叠并整页滚动，不溢出。选集/线路/下载选集/收藏/
@@ -1149,27 +1150,47 @@ class _DetailPageState extends State<DetailPage> {
               ],
             ),
           );
+    // lei 2026-12-30：剧名放大；立即播放放大独占一行，
+    // 收藏/下载保持原大小排在播放按钮下一行；简介移到
+    // 按钮下方（不再压在封面下边）。
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 12,
+      spacing: 14,
       children: [
-        _enter(0, _headline(details, m, spacing: 6)),
+        _enter(0, _headline(details, m, spacing: 6, titleSize: 38)),
         if (_stats(drama, m) case final stats?) _enter(1, stats),
         if (_tags(drama, m) case final tags?) _enter(2, tags),
         if (details.warning.isNotEmpty) _warning(details.warning, m),
         Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(width: 220, child: _playButton(details, m)),
-              ..._followActions(drama, m),
-              if (_canDownload) _downloadButton(m),
-            ],
+          padding: const EdgeInsets.only(top: 10),
+          child: SizedBox(
+            width: 300,
+            child: _playButton(
+              details,
+              m,
+              buttonHeight: 62,
+              buttonTextSize: 18,
+              buttonIconSize: 27,
+            ),
           ),
         ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ..._followActions(drama, m),
+            if (_canDownload) _downloadButton(m),
+          ],
+        ),
+        if (synopsis != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: synopsis,
+            ),
+          ),
       ],
     );
     return Scaffold(
@@ -1213,45 +1234,64 @@ class _DetailPageState extends State<DetailPage> {
             builder: (context, box) {
               final gutter = (box.maxWidth * .035).clamp(20.0, 48.0);
               final narrow = box.maxWidth < 620;
+              // lei 2026-12-30：封面放大并抵拢右边/上边边缘
+              // （无 gutter 内缩）；剧名与按钮整体下移；选集
+              // 左右位置不变、上下移到原简介所在位置（封面
+              // 下边一带），简介已移到按钮下方左列。
               final coverWidth = narrow
-                  ? math.min(280.0, box.maxWidth * .62)
-                  : (box.maxWidth * .34).clamp(220.0, 380.0);
-              final coverColumn = SizedBox(
-                width: coverWidth,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _fadedCover(drama, coverWidth),
-                    if (synopsis != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: synopsis,
-                      ),
-                  ],
-                ),
-              );
+                  ? math.min(340.0, box.maxWidth * .72)
+                  : (box.maxWidth * .40).clamp(300.0, 480.0);
+              final coverHeight = coverWidth * 1.5;
+              final infoTop = narrow
+                  ? coverHeight + 20
+                  : (coverHeight * .34).clamp(130.0, 200.0);
               return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(gutter, top + 52, gutter, 40),
+                padding: const EdgeInsets.only(bottom: 40),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 24,
                   children: [
-                    if (narrow) ...[
-                      info,
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: coverColumn,
-                      ),
-                    ] else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 28,
-                        children: [
-                          Expanded(child: info),
-                          coverColumn,
-                        ],
-                      ),
-                    _episodesBubble(details, m),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: _fadedCover(drama, coverWidth),
+                        ),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: narrow
+                                ? coverHeight
+                                : coverHeight * .92,
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              gutter,
+                              infoTop,
+                              gutter,
+                              0,
+                            ),
+                            child: narrow
+                                ? info
+                                : Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(child: info),
+                                      // 给封面留位，允许左列伸进
+                                      // 封面左边渐隐区一点。
+                                      SizedBox(width: coverWidth * .78),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: gutter),
+                      child: _episodesBubble(details, m),
+                    ),
                   ],
                 ),
               );
@@ -1790,6 +1830,7 @@ class _DetailPageState extends State<DetailPage> {
     double spacing = 8,
     List<Widget> trailing = const [],
     bool onCover = false,
+    double? titleSize,
   }) {
     final drama = details.drama;
     // 标题压在清晰封面上时用白字+阴影保证可读；标题不截断，
@@ -1821,7 +1862,7 @@ class _DetailPageState extends State<DetailPage> {
             Text(
               drama.title,
               style: TextStyle(
-                fontSize: m.title,
+                fontSize: titleSize ?? m.title,
                 color: onCover ? Colors.white : null,
                 shadows: onCover ? coverShadow : null,
                 fontWeight: FontWeight.w800,
@@ -2082,19 +2123,25 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _playButton(DramaDetails details, _Metrics m) {
+  Widget _playButton(
+    DramaDetails details,
+    _Metrics m, {
+    double? buttonHeight,
+    double? buttonTextSize,
+    double? buttonIconSize,
+  }) {
     final label = details.watch != null && details.episodes.isNotEmpty
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
         : tr('立即播放');
     return FocusRing(
-      radius: m.button / 2,
+      radius: (buttonHeight ?? m.button) / 2,
       child: FilledButton.icon(
         key: const ValueKey('detail-play'),
         onPressed: _ready
             ? () => _play(details.resumeIndex, resume: true)
             : null,
         style: FilledButton.styleFrom(
-          minimumSize: Size(0, m.button),
+          minimumSize: Size(0, buttonHeight ?? m.button),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 20),
           backgroundColor: m == _desktop
@@ -2103,9 +2150,9 @@ class _DetailPageState extends State<DetailPage> {
           foregroundColor: m == _desktop
               ? Theme.of(context).colorScheme.onPrimary
               : null,
-          iconSize: m.buttonIcon,
+          iconSize: buttonIconSize ?? m.buttonIcon,
           textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-            fontSize: m.buttonText,
+            fontSize: buttonTextSize ?? m.buttonText,
             fontWeight: FontWeight.w700,
           ),
         ),

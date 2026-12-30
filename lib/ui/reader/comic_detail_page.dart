@@ -284,15 +284,19 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       builder: (context, box) {
         final gutter = (box.maxWidth * .035).clamp(20.0, 48.0);
         final narrow = box.maxWidth < 620;
+        // lei 2026-12-30 与视频详情同款：封面放大抵拢右/上
+        // 边缘，剧名放大下移，简介移到按钮下方，章节上移。
         final coverWidth = narrow
-            ? (box.maxWidth * .62).clamp(180.0, 280.0)
-            : (box.maxWidth * .34).clamp(220.0, 380.0);
+            ? (box.maxWidth * .72).clamp(200.0, 340.0)
+            : (box.maxWidth * .40).clamp(300.0, 480.0);
+        final coverHeight = _gallery ? coverWidth * .75 : coverWidth * 1.5;
         final info = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               drama.title,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                fontSize: 36,
                 fontWeight: FontWeight.w800,
                 height: 1.25,
               ),
@@ -319,36 +323,43 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               started,
               padding: EdgeInsets.zero,
             ),
+            if (drama.description.trim().isNotEmpty) ...[
+              const SizedBox(height: 20),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('简介'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      drama.description.trim(),
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 14,
+                        height: 1.55,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         );
-        final coverColumn = SizedBox(
-          width: coverWidth,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _fadedCover(drama, coverWidth),
-              if (drama.description.trim().isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text(
-                  tr('简介'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  drama.description.trim(),
-                  style: TextStyle(
-                    color: colors.onSurfaceVariant,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        );
-        return Padding(
-          padding: EdgeInsets.fromLTRB(gutter, top, gutter, 8),
-          child: Column(
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              top: 0,
+              right: 0,
+              child: _fadedCover(drama, coverWidth),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(gutter, top, gutter, 8),
+              child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -368,19 +379,25 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              if (narrow) ...[
-                info,
-                const SizedBox(height: 20),
-                Align(alignment: Alignment.centerRight, child: coverColumn),
-              ] else
+              SizedBox(
+                height: narrow
+                    ? coverHeight
+                    : (coverHeight * .30).clamp(90.0, 170.0),
+              ),
+              if (narrow)
+                info
+              else
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 28,
-                  children: [Expanded(child: info), coverColumn],
+                  children: [
+                    Expanded(child: info),
+                    SizedBox(width: coverWidth * .78),
+                  ],
                 ),
-            ],
-          ),
+              ],
+              ),
+            ),
+          ],
         );
       },
     );
