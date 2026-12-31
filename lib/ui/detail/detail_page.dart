@@ -1205,29 +1205,60 @@ class _DetailPageState extends State<DetailPage> {
     // lei 2026-12-30：剧名放大；立即播放放大独占一行，
     // 收藏/下载保持原大小排在播放按钮下一行；简介移到
     // 按钮下方（不再压在封面下边）。
+    // lei 2026-12-31：剧名只有四五个字（<=5 字）时，剧名
+    // 与播放按钮以简介（宽 480*s）中心线为界左右居中；
+    // 收藏/下载仍在播放按钮下一行左边，简介仍左排。
+    // 超过五字按原左排版。
+    final shortTitle =
+        drama.title.trim().isNotEmpty &&
+        drama.title.trim().runes.length <= 5;
+    Widget centered(Widget child, double s) => ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: 480 * s),
+      child: Align(alignment: Alignment.center, child: child),
+    );
     Widget info(_Metrics m, double s) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 14 * s,
       children: [
-        _enter(0, _headline(details, m, spacing: 8 * s, titleSize: 46 * s)),
-        if (_stats(drama, m) case final stats?) _enter(1, stats),
-        if (_tags(drama, m) case final tags?) _enter(2, tags),
+        if (shortTitle)
+          centered(
+            _enter(
+              0,
+              _headline(
+                details,
+                m,
+                spacing: 8 * s,
+                titleSize: 46 * s,
+                centered: true,
+              ),
+            ),
+            s,
+          )
+        else
+          _enter(0, _headline(details, m, spacing: 8 * s, titleSize: 46 * s)),
+        if (_stats(drama, m) case final stats?)
+          shortTitle ? centered(_enter(1, stats), s) : _enter(1, stats),
+        if (_tags(drama, m) case final tags?)
+          shortTitle ? centered(_enter(2, tags), s) : _enter(2, tags),
         if (details.warning.isNotEmpty) _warning(details.warning, m),
         Padding(
           padding: EdgeInsets.only(top: 10 * s),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 400 * s),
-            child: SizedBox(
-              width: double.infinity,
-              child: _playButton(
-                details,
-                m,
-                buttonHeight: 64 * s,
-                buttonTextSize: 19 * s,
-                buttonIconSize: 28 * s,
+          child: () {
+            final play = ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 400 * s),
+              child: SizedBox(
+                width: double.infinity,
+                child: _playButton(
+                  details,
+                  m,
+                  buttonHeight: 64 * s,
+                  buttonTextSize: 19 * s,
+                  buttonIconSize: 28 * s,
+                ),
               ),
-            ),
-          ),
+            );
+            return shortTitle ? centered(play, s) : play;
+          }(),
         ),
         Wrap(
           spacing: 10 * s,
@@ -1243,7 +1274,12 @@ class _DetailPageState extends State<DetailPage> {
             padding: EdgeInsets.only(top: 6 * s),
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: 480 * s),
-              child: synopsis,
+              // 短剧名居中以简介中心线为准：简介定宽 480*s，
+              // 不随短简介缩窄，中心线与剧名/播放按钮对齐。
+              child: SizedBox(
+                width: shortTitle ? 480 * s : null,
+                child: synopsis,
+              ),
             ),
           ),
       ],
@@ -1849,6 +1885,7 @@ class _DetailPageState extends State<DetailPage> {
     List<Widget> trailing = const [],
     bool onCover = false,
     double? titleSize,
+    bool centered = false,
   }) {
     final drama = details.drama;
     // 标题压在清晰封面上时用白字+阴影保证可读；标题不截断，
@@ -1870,15 +1907,20 @@ class _DetailPageState extends State<DetailPage> {
       if (m.desktop && drama.category.isNotEmpty) drama.category,
       if (m != _phone && hasStatus) drama.releaseLabel,
     ];
+    final align = centered
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start;
+    final textAlign = centered ? TextAlign.center : null;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: align,
       spacing: spacing,
       children: [
         Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: align,
           children: [
             Text(
               drama.title,
+              textAlign: textAlign,
               style: TextStyle(
                 fontSize: titleSize ?? m.title,
                 color: onCover ? Colors.white : null,
@@ -1891,13 +1933,18 @@ class _DetailPageState extends State<DetailPage> {
               drama.title,
               builder: (translation) => Padding(
                 padding: EdgeInsets.only(top: spacing),
-                child: Text(translation, style: sub(m.meta)),
+                child: Text(
+                  translation,
+                  textAlign: textAlign,
+                  style: sub(m.meta),
+                ),
               ),
             ),
           ],
         ),
         if (m != _pad) ...[
-          if (m == _phone) Text(meta.join(' · '), style: sub(m.meta)),
+          if (m == _phone)
+            Text(meta.join(' · '), textAlign: textAlign, style: sub(m.meta)),
           if (m.desktop ||
               hasStatus ||
               drama.score.isNotEmpty ||
@@ -1905,6 +1952,9 @@ class _DetailPageState extends State<DetailPage> {
             Wrap(
               spacing: m == _phone ? 10 : 14,
               runSpacing: 6,
+              alignment: centered
+                  ? WrapAlignment.center
+                  : WrapAlignment.start,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (drama.score.isNotEmpty)
@@ -1924,20 +1974,37 @@ class _DetailPageState extends State<DetailPage> {
                     ],
                   ),
                 if (m.desktop)
-                  Text(meta.join(' · '), style: sub(m.meta))
+                  Text(
+                    meta.join(' · '),
+                    textAlign: textAlign,
+                    style: sub(m.meta),
+                  )
                 else ...[
                   if (drama.category.isNotEmpty)
-                    Text(drama.category, style: sub(m.meta)),
-                  if (hasStatus) Text(drama.releaseLabel, style: sub(m.meta)),
+                    Text(
+                      drama.category,
+                      textAlign: textAlign,
+                      style: sub(m.meta),
+                    ),
+                  if (hasStatus)
+                    Text(
+                      drama.releaseLabel,
+                      textAlign: textAlign,
+                      style: sub(m.meta),
+                    ),
                 ],
               ],
             ),
         ] else ...[
-          Text(meta.join(' · '), style: sub(m.meta)),
+          Text(meta.join(' · '), textAlign: textAlign, style: sub(m.meta)),
           if (drama.score.isNotEmpty)
-            Text(tr('评分 {0}', [drama.score]), style: sub(m.meta)),
+            Text(
+              tr('评分 {0}', [drama.score]),
+              textAlign: textAlign,
+              style: sub(m.meta),
+            ),
           if (drama.category.isNotEmpty)
-            Text(drama.category, style: sub(m.meta)),
+            Text(drama.category, textAlign: textAlign, style: sub(m.meta)),
         ],
         if (drama.source == 'huangdou')
           Text(
@@ -1946,6 +2013,7 @@ class _DetailPageState extends State<DetailPage> {
                 : drama.vip
                 ? tr('VIP 内容')
                 : tr('免费内容'),
+            textAlign: textAlign,
             style: sub(m.tag),
           ),
         ...trailing,

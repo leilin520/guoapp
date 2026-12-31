@@ -796,108 +796,138 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       // 播放放大独占一行，收藏等原大小排下一行，简介在
       // 按钮下方；选集左右不变、随头部增高下移到原简介
       // 一带。遥控焦点两行适配见 _step/_sideStep。
+      // lei 2026-12-31：剧名 <=5 字时剧名与播放按钮以简介
+      // （宽 540）中心线左右居中，收藏等仍下一行左边；
+      // 超过五字按原左排版。
+      final shortTitle =
+          drama.title.trim().isNotEmpty &&
+          drama.title.trim().runes.length <= 5;
+      Widget centered(Widget child) => shortTitle
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: Align(alignment: Alignment.center, child: child),
+            )
+          : child;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 72),
-          Text(
-            drama.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _text(
-              52,
-              62,
-              Colors.white,
-              FontWeight.w800,
-            ).copyWith(letterSpacing: 1),
+          centered(
+            Text(
+              drama.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: shortTitle ? TextAlign.center : null,
+              style: _text(
+                52,
+                62,
+                Colors.white,
+                FontWeight.w800,
+              ).copyWith(letterSpacing: 1),
+            ),
           ),
-          TranslatedText(
-            drama.title,
-            maxLines: 1,
-            style: _text(16, 24, const Color(0xFFC9C9D3)),
+          centered(
+            TranslatedText(
+              drama.title,
+              maxLines: 1,
+              style: _text(16, 24, const Color(0xFFC9C9D3)),
+            ),
           ),
           const SizedBox(height: 6),
-          Text.rich(
-            TextSpan(
-              children: [
-                for (final (index, span) in meta.indexed) ...[
-                  if (index > 0)
-                    const WidgetSpan(child: SizedBox(width: 10)),
-                  span,
+          centered(
+            Text.rich(
+              TextSpan(
+                children: [
+                  for (final (index, span) in meta.indexed) ...[
+                    if (index > 0)
+                      const WidgetSpan(child: SizedBox(width: 10)),
+                    span,
+                  ],
                 ],
-              ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: shortTitle ? TextAlign.center : null,
+              style: _text(15, 21, const Color(0xFFA9A9B6)),
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _text(15, 21, const Color(0xFFA9A9B6)),
           ),
           if (drama.tags.isNotEmpty) ...[
             const SizedBox(height: 10),
-            SizedBox(
-              height: 24,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  for (final tag in drama.tags.take(12))
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: .08),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 2,
+            centered(
+              SizedBox(
+                height: 24,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: shortTitle
+                      ? WrapAlignment.center
+                      : WrapAlignment.start,
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    for (final tag in drama.tags.take(12))
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: .08),
+                          borderRadius: BorderRadius.circular(4),
                         ),
-                        child: TranslatedText(
-                          tag,
-                          builder: (translation) => Text(
-                            '$tag · $translation',
-                            style: _text(12, 20, const Color(0xFFC9C9D3)),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 2,
                           ),
-                          placeholder: Text(
+                          child: TranslatedText(
                             tag,
-                            style: _text(12, 20, const Color(0xFFC9C9D3)),
+                            builder: (translation) => Text(
+                              '$tag · $translation',
+                              style: _text(12, 20, const Color(0xFFC9C9D3)),
+                            ),
+                            placeholder: Text(
+                              tag,
+                              style: _text(12, 20, const Color(0xFFC9C9D3)),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
           const SizedBox(height: 18),
-          _actions(),
+          _actions(centerPlay: shortTitle),
           if (drama.description.isNotEmpty) ...[
             const SizedBox(height: 14),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
-              child: TranslatedText(
-                drama.description,
-                builder: (translation) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      drama.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _text(14, 22, const Color(0xFFB9B9C4)),
-                    ),
-                    Text(
-                      translation,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _text(14, 22, const Color(0xFFB9B9C4)),
-                    ),
-                  ],
-                ),
-                placeholder: Text(
+              // 短剧名居中以简介中心线为准：简介定宽 540，
+              // 不随短简介缩窄，中心线与剧名/播放按钮对齐。
+              child: SizedBox(
+                width: shortTitle ? 540 : null,
+                child: TranslatedText(
                   drama.description,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: _text(14, 22, const Color(0xFFB9B9C4)),
+                  builder: (translation) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        drama.description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(14, 22, const Color(0xFFB9B9C4)),
+                      ),
+                      Text(
+                        translation,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(14, 22, const Color(0xFFB9B9C4)),
+                      ),
+                    ],
+                  ),
+                  placeholder: Text(
+                    drama.description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: _text(14, 22, const Color(0xFFB9B9C4)),
+                  ),
                 ),
               ),
             ),
@@ -1125,7 +1155,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     ];
   }
 
-  Widget _actions() {
+  Widget _actions({bool centerPlay = false}) {
     final buttons = _actionItems;
     Widget button(int index) {
       final (icon, label, weight, padding, _) = buttons[index];
@@ -1184,7 +1214,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          button(0),
+          // 短剧名（<=5 字）：播放按钮以简介宽 540 中心线
+          // 居中；第二行收藏等仍靠左（lei 2026-12-31）。
+          if (centerPlay)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: Align(alignment: Alignment.center, child: button(0)),
+            )
+          else
+            button(0),
           Row(
             spacing: 12,
             children: [
