@@ -11,6 +11,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/cover_backdrop.dart';
+import '../widgets/choice_panel.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
@@ -95,7 +96,6 @@ class TelevisionDetail extends StatefulWidget {
     required this.onResume,
     required this.onEpisode,
     required this.onSeason,
-    required this.onDescription,
     this.onOtherFollows,
     this.touchMode = false,
     this.topInset = 0,
@@ -109,7 +109,6 @@ class TelevisionDetail extends StatefulWidget {
   final VoidCallback? onResume;
   final ValueChanged<int> onEpisode;
   final ValueChanged<DramaSeason> onSeason;
-  final VoidCallback onDescription;
   final VoidCallback? onOtherFollows;
 
   /// 平板横向借用本布局时为 true：触摸操作（可滑动返回、
@@ -169,7 +168,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _actionCount =>
       2 +
       (widget.onOtherFollows == null ? 0 : 1) +
-      (_details.drama.description.isEmpty ? 0 : 1) +
+      1 + // 换源（原简介按钮，lei 2026-12-31）
       (widget.touchMode && widget.onDownload != null ? 1 : 0) +
       (widget.touchMode && widget.onRefresh != null ? 1 : 0);
 
@@ -416,7 +415,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }
   }
 
-  void _tap(_Row row, int index) {
+  BuildContext? _anchor;
+
+  void _tap(_Row row, int index, {BuildContext? anchor}) {
+    _anchor = anchor;
     _move(() {
       _row = row;
       switch (row) {
@@ -434,6 +436,46 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       }
     });
     _activate();
+  }
+
+  /// 平板/电视详情换源（lei 2026-12-31，原简介按钮）：
+  /// 点开播放源面板选线路；单线路也列当前源，不消失。
+  Future<void> _switchSource() async {
+    final lines = _details.lines;
+    final anchor = _anchor;
+    final picked = await showChoicePanel<PlayLine>(
+      context: anchor != null && anchor.mounted ? anchor : context,
+      title: tr('换源'),
+      selected: _details.currentLine,
+      grid: ChoiceGrid.sources,
+      options: [
+        if (lines.isEmpty)
+          ChoiceOption(
+            const PlayLine(name: '', episodes: []),
+            _details.drama.source.isEmpty
+                ? tr('播放源 {0}', [1])
+                : _details.drama.source,
+          )
+        else
+          for (final (index, line) in lines.indexed)
+            ChoiceOption(
+              line,
+              () {
+                final name = line.name.isEmpty
+                    ? tr('播放源 {0}', [index + 1])
+                    : line.name;
+                final probe = _details.probeOf(line);
+                return probe == null ? name : '$name · ${probe.label}';
+              }(),
+            ),
+      ],
+    );
+    if (!mounted || picked == null || lines.isEmpty) return;
+    final index = _details.lines.indexOf(picked);
+    if (index >= 0) {
+      _details.selectLine(index);
+      _line = null;
+    }
   }
 
   void _toggleFollow() => unawaited(
@@ -1056,14 +1098,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           onOtherFollows,
         ),
-      if (_details.drama.description.isNotEmpty)
-        (
-          Icons.notes_rounded,
-          tr('简介'),
-          FontWeight.w500,
-          20.0,
-          widget.onDescription,
-        ),
+      (
+        Icons.swap_horiz_rounded,
+        tr('换源'),
+        FontWeight.w500,
+        20.0,
+        _switchSource,
+      ),
       // 平板横向补下载/刷新（追加在末尾，不打乱已有顺序）。
       if (widget.onDownload case final onDownload? when widget.touchMode)
         (
@@ -1106,7 +1147,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             radius: big ? 31 : 20,
             height: big ? 62 : 40,
             padding: big ? 72 : padding,
-            onTap: () => _tap(_Row.actions, index),
+            onTap: () => _tap(_Row.actions, index, anchor: context),
             child: iconOnly
                 ? Tooltip(
                     message: label,

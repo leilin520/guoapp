@@ -9,6 +9,7 @@ class CatalogUpdates extends ChangeNotifier {
   static const _itemLimit = 512;
   final _items = <String, Drama>{};
   final _coverRetries = <String, int>{};
+  final _coverForces = <String, int>{};
   final _dramaListeners = <String, List<VoidCallback>>{};
   Drama? latest;
 
@@ -16,6 +17,18 @@ class CatalogUpdates extends ChangeNotifier {
       _items[drama.id] == null ? drama : drama.merge(_items[drama.id]!);
 
   int coverRevision(String id) => _coverRetries[id] ?? 0;
+
+  int coverForceRevision(String id) => _coverForces[id] ?? 0;
+
+  /// 手动下拉刷新：强制该剧封面重新获取（绕过成功锁存）。
+  void forceCover(String id) {
+    _coverForces[id] = coverForceRevision(id) + 1;
+    if (_dramaListeners[id] case final listeners?) {
+      for (final listener in List.of(listeners)) {
+        listener();
+      }
+    }
+  }
 
   void addDramaListener(String id, VoidCallback listener) {
     (_dramaListeners[id] ??= []).add(listener);

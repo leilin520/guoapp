@@ -69,6 +69,15 @@ abstract final class CoverLoader {
   static String stableKey(Drama drama) =>
       '${drama.source}\u0000${drama.id}\u0000${_normalizeCover(drama.cover)}';
 
+  /// 封面身份按剧锁存（lei 2026-12-31）：第一次成功获取后，
+  /// 同剧后续返回的封面 URL 无论 host/后缀/query 怎么变都不再
+  /// 刷新，避免探活/预开可播时封面重挂白闪。仅清缓存
+  /// （clear/forget）或手动下拉刷新（forceCover）才重新获取。
+  /// id 为空时无剧身份可锁，回退稳定 URL 身份。
+  static String identityKey(Drama drama) => drama.id.isEmpty
+      ? stableKey(drama)
+      : '${drama.source}\u0000${drama.id}';
+
   /// novel-pic 的 hash 是封面身份：分类是 byteimg 无签名
   /// shrink:640、详情是 fqnovelpic 签名 superreso:1200，
   /// host/后缀/query 全不同，只去 query 仍是两个身份，
@@ -92,7 +101,7 @@ abstract final class CoverLoader {
 
   /// 同步取已完成资产（无则 null）。控件重建时先查这里，
   /// 命中直接出图，不经 FutureBuilder 的等待帧。
-  static CoverAsset? peek(Drama drama) => _peekKey(stableKey(drama));
+  static CoverAsset? peek(Drama drama) => _peekKey(identityKey(drama));
 
   static CoverAsset? _peekKey(String key) {
     final asset = _assets.remove(key);
@@ -102,10 +111,13 @@ abstract final class CoverLoader {
 
   /// 资产失效（文件被清/解码失败）时忘掉稳定缓存，
   /// 下次重新走仓库加载，不会反复命中坏资产。
-  static void forget(Drama drama) => _assets.remove(stableKey(drama));
+  static void forget(Drama drama) => _assets.remove(identityKey(drama));
 
   /// 清缓存时一并忘掉稳定缓存，否则 peek 还会返回已删文件。
-  static void clear() => _assets.clear();
+  static void clear() {
+    _assets.clear();
+    _inflight.clear();
+  }
 
   static void _remember(String key, CoverAsset asset) {
     // 内存资产（无痕源/字节封面）不进长驻缓存，避免无痕
@@ -135,7 +147,7 @@ abstract final class CoverLoader {
   static Future<CoverAsset>? cached(AppRepository repository, Drama drama) {
     // stableKey 要 parse URL+正则，同一请求只算一次（网格
     // 滚动重建时每张封面都会走这里）。
-    final key = stableKey(drama);
+    final key = identityKey(drama);
     final hit = _peekKey(key);
     if (hit != null) return Future.value(hit);
     return repository.coverCached(drama)
@@ -144,7 +156,7 @@ abstract final class CoverLoader {
   }
 
   static CoverRequest request(AppRepository repository, Drama drama) {
-    final key = stableKey(drama);
+    final key = identityKey(drama);
     final hit = _peekKey(key);
     if (hit != null) return CoverRequest._completed(hit);
     final request = CoverRequest._(() => _track(repository, drama, key));

@@ -78,7 +78,7 @@ class _PosterGlowState extends State<PosterGlow> {
     final drama = widget.drama;
     final background = widget.background.toARGB32();
     // 稳定身份作 key：签名轮换不重算毛玻璃、不重下封面。
-    final source = '${CoverLoader.stableKey(drama)}\u0000$background';
+    final source = '${CoverLoader.identityKey(drama)}\u0000$background';
     if (source == _source) return;
     _source = source;
     final generation = ++_generation;

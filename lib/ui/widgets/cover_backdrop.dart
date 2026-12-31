@@ -202,7 +202,7 @@ class CoverBackdrop extends StatelessWidget {
                       child: DramaCover.imagesDisabled || drama.id.isEmpty
                           ? fallback
                           : CoverImage(
-                              key: ValueKey(CoverLoader.stableKey(drama)),
+                              key: ValueKey(CoverLoader.identityKey(drama)),
                               drama: drama,
                               repository: AppScope.of(context).repository,
                               placeholder: fallback,

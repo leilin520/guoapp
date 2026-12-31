@@ -58,6 +58,7 @@ class _Metrics {
     this.columns = 0,
     this.cellWidth = 0,
     this.follow = 40,
+    this.desktop = false,
   });
   final Size cover;
   final double coverRadius;
@@ -81,6 +82,36 @@ class _Metrics {
   final int columns;
   final double cellWidth;
   final double follow;
+  final bool desktop;
+
+  /// 桌面详情随窗口放大（lei 2026-12-31）：全屏不再空旷。
+  _Metrics scaled(double s) => s == 1
+      ? this
+      : _Metrics(
+          cover: Size(cover.width * s, cover.height * s),
+          coverRadius: coverRadius * s,
+          title: title * s,
+          meta: meta * s,
+          tag: tag * s,
+          note: note * s,
+          body: body * s,
+          bodyHeight: bodyHeight,
+          button: button * s,
+          buttonText: buttonText * s,
+          buttonIcon: buttonIcon * s,
+          section: section * s,
+          summary: summary * s,
+          chip: chip * s,
+          chipText: chipText * s,
+          chipPadding: chipPadding * s,
+          cell: cell * s,
+          cellText: cellText * s,
+          cellGap: cellGap * s,
+          columns: columns,
+          cellWidth: cellWidth * s,
+          follow: follow * s,
+          desktop: desktop,
+        );
 
   int columnsFor(double width) => columns > 0
       ? columns
@@ -133,6 +164,7 @@ const _desktop = _Metrics(
   cellGap: 10,
   cellWidth: 86,
   follow: 48,
+  desktop: true,
 );
 
 const _pad = _Metrics(
@@ -252,6 +284,12 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _refresh() async {
     final details = _details!;
     await details.load();
+    // 手动刷新才允许封面重新获取（成功锁存的例外，lei 2026-12-31）。
+    if (mounted) {
+      AppScope.of(context).repository.catalogUpdates.forceCover(
+        details.drama.id,
+      );
+    }
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
     ScaffoldMessenger.of(
       context,
@@ -660,7 +698,7 @@ class _DetailPageState extends State<DetailPage> {
                     decodeWidth: (posterWidth *
                             MediaQuery.devicePixelRatioOf(context))
                         .round()
-                        .clamp(380, 1200),
+                        .clamp(380, 1600),
                     placeholderColor: Colors.transparent,
                     placeholderIcon: false,
                   ),
@@ -1069,7 +1107,7 @@ class _DetailPageState extends State<DetailPage> {
                   padding: EdgeInsets.fromLTRB(gutter, clearTop, gutter, 40),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 24,
+                    spacing: 24 * s,
                     children: [
                       Row(
                         spacing: 24,
@@ -1113,7 +1151,7 @@ class _DetailPageState extends State<DetailPage> {
                                 _wideGroupBar(details, m),
                               _grid(details, m),
                             ] else if (details.loading)
-                              _loadingEpisodes(details.drama.episodes)
+                              _loadingEpisodes(details.drama.episodes, m)
                             else
                               _episodeError(details, false),
                           ],
@@ -1140,22 +1178,26 @@ class _DetailPageState extends State<DetailPage> {
   /// 上下堆叠并整页滚动，不溢出。选集/线路/下载选集/收藏/
   /// 简介/刷新入口与其它形态共用同一套组件，不丢功能。
   Widget _macDesktopPage(DramaDetails details) {
-    const m = _desktop;
     final drama = details.drama;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final top = macOSPlatform ? 36.0 : 14.0;
-    final synopsis = drama.description.isEmpty
+    Widget? synopsis(_Metrics m, double s) => drama.description.isEmpty
         ? null
         : _frostedBubble(
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-            radius: 20,
+            padding: EdgeInsets.fromLTRB(22 * s, 20 * s, 22 * s, 20 * s),
+            radius: 20 * s,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 8,
               children: [
-                Text(tr('简介'), style: theme.textTheme.titleMedium),
+                Text(
+                  tr('简介'),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: 16 * s,
+                  ),
+                ),
                 _description(drama, m, lines: 5),
               ],
             ),
@@ -1163,44 +1205,44 @@ class _DetailPageState extends State<DetailPage> {
     // lei 2026-12-30：剧名放大；立即播放放大独占一行，
     // 收藏/下载保持原大小排在播放按钮下一行；简介移到
     // 按钮下方（不再压在封面下边）。
-    final info = Column(
+    Widget info(_Metrics m, double s) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 14,
+      spacing: 14 * s,
       children: [
-        _enter(0, _headline(details, m, spacing: 8, titleSize: 46)),
+        _enter(0, _headline(details, m, spacing: 8 * s, titleSize: 46 * s)),
         if (_stats(drama, m) case final stats?) _enter(1, stats),
         if (_tags(drama, m) case final tags?) _enter(2, tags),
         if (details.warning.isNotEmpty) _warning(details.warning, m),
         Padding(
-          padding: const EdgeInsets.only(top: 10),
+          padding: EdgeInsets.only(top: 10 * s),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
+            constraints: BoxConstraints(maxWidth: 400 * s),
             child: SizedBox(
               width: double.infinity,
               child: _playButton(
                 details,
                 m,
-                buttonHeight: 64,
-                buttonTextSize: 19,
-                buttonIconSize: 28,
+                buttonHeight: 64 * s,
+                buttonTextSize: 19 * s,
+                buttonIconSize: 28 * s,
               ),
             ),
           ),
         ),
         Wrap(
-          spacing: 10,
-          runSpacing: 10,
+          spacing: 10 * s,
+          runSpacing: 10 * s,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             ..._followActions(drama, m, iconOnly: true),
             if (_canDownload) _downloadButton(m, iconOnly: true),
           ],
         ),
-        if (synopsis != null)
+        if (synopsis(m, s) case final synopsis?)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: EdgeInsets.only(top: 6 * s),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
+              constraints: BoxConstraints(maxWidth: 480 * s),
               child: synopsis,
             ),
           ),
@@ -1245,7 +1287,13 @@ class _DetailPageState extends State<DetailPage> {
           ),
           LayoutBuilder(
             builder: (context, box) {
-              final gutter = (box.maxWidth * .035).clamp(20.0, 48.0);
+              // 全屏自适应放大（lei 2026-12-31）：1200x800 为
+              // 小窗基准 s=1 不变，窗口越大内容等比放大至 1.5。
+              final s = math
+                  .min(box.maxWidth / 1200, box.maxHeight / 800)
+                  .clamp(1.0, 1.5);
+              final m = _desktop.scaled(s);
+              final gutter = (box.maxWidth * .035).clamp(20.0, 48.0 * s);
               final narrow = box.maxWidth < 620;
               // lei 2026-12-30：封面放大并抵拢右边/上边边缘
               // （无 gutter 内缩）；剧名与按钮整体下移；选集
@@ -1253,13 +1301,13 @@ class _DetailPageState extends State<DetailPage> {
               // 下边一带），简介已移到按钮下方左列。
               final coverWidth = narrow
                   ? math.min(340.0, box.maxWidth * .72)
-                  : (box.maxWidth * .40).clamp(300.0, 480.0);
+                  : (box.maxWidth * .40).clamp(300.0, 480.0 * s);
               final coverHeight = coverWidth * 1.5;
               final infoTop = narrow
                   ? coverHeight + 20
-                  : (coverHeight * .34).clamp(130.0, 200.0);
+                  : (coverHeight * .34).clamp(130.0, 200.0 * s);
               return SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 40),
+                padding: EdgeInsets.only(bottom: 40 * s),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 24,
@@ -1286,12 +1334,12 @@ class _DetailPageState extends State<DetailPage> {
                               0,
                             ),
                             child: narrow
-                                ? info
+                                ? info(m, s)
                                 : Row(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(child: info),
+                                      Expanded(child: info(m, s)),
                                       // 给封面留位，允许左列伸进
                                       // 封面左边渐隐区一点。
                                       SizedBox(width: coverWidth * .88),
@@ -1303,7 +1351,7 @@ class _DetailPageState extends State<DetailPage> {
                     ),
                     Padding(
                       padding: EdgeInsets.symmetric(horizontal: gutter),
-                      child: _episodesBubble(details, m),
+                      child: _episodesBubble(details, m, s),
                     ),
                   ],
                 ),
@@ -1361,14 +1409,14 @@ class _DetailPageState extends State<DetailPage> {
 
   /// 选集毛玻璃气泡（桌面详情全宽排在下边）：季/线路/
   /// 选集头/分段/网格与窗口详情同一套，加载/错误状态齐全。
-  Widget _episodesBubble(DramaDetails details, _Metrics m) =>
+  Widget _episodesBubble(DramaDetails details, _Metrics m, [double s = 1]) =>
       _frostedBubble(
         key: const ValueKey('desktop-episodes'),
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-        radius: 24,
+        padding: EdgeInsets.fromLTRB(24 * s, 16 * s, 24 * s, 24 * s),
+        radius: 24 * s,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 14,
+          spacing: 14 * s,
           children: [
             if (details.seasons.isNotEmpty) _seasonRow(details, m),
             if (details.episodes.isNotEmpty) ...[
@@ -1384,7 +1432,7 @@ class _DetailPageState extends State<DetailPage> {
         ),
       );
 
-  Widget _loadingEpisodes(int count) {
+  Widget _loadingEpisodes(int count, [_Metrics m = _desktop]) {
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1404,11 +1452,11 @@ class _DetailPageState extends State<DetailPage> {
         ExcludeSemantics(
           child: LayoutBuilder(
             builder: (context, box) {
-              final columns = _desktop.columnsFor(box.maxWidth);
+              final columns = m.columnsFor(box.maxWidth);
               final total = count > 0
                   ? math.min(count, episodeGroupSize)
                   : columns;
-              final gap = _desktop.cellGap;
+              final gap = m.cellGap;
               return Wrap(
                 spacing: gap,
                 runSpacing: gap,
@@ -1416,7 +1464,7 @@ class _DetailPageState extends State<DetailPage> {
                   for (var i = 0; i < total; i++)
                     Container(
                       width: (box.maxWidth + gap) / columns - gap,
-                      height: _desktop.cell,
+                      height: m.cell,
                       decoration: BoxDecoration(
                         color: theme.colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(999),
@@ -1689,10 +1737,6 @@ class _DetailPageState extends State<DetailPage> {
             : null,
         onEpisode: _play,
         onSeason: (season) => unawaited(_selectSeason(season)),
-        onDescription: () => showDialog<void>(
-          context: context,
-          builder: (_) => _DescriptionDialog(drama: details.drama),
-        ),
             onOtherFollows: widget.store.canManageOtherFollows
                 ? () => _manageOtherFollows(details.drama)
                 : null,
@@ -1823,7 +1867,7 @@ class _DetailPageState extends State<DetailPage> {
     final meta = [
       SourceSite.byId(drama.source).name,
       if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-      if (m == _desktop && drama.category.isNotEmpty) drama.category,
+      if (m.desktop && drama.category.isNotEmpty) drama.category,
       if (m != _phone && hasStatus) drama.releaseLabel,
     ];
     return Column(
@@ -1854,7 +1898,7 @@ class _DetailPageState extends State<DetailPage> {
         ),
         if (m != _pad) ...[
           if (m == _phone) Text(meta.join(' · '), style: sub(m.meta)),
-          if (m == _desktop ||
+          if (m.desktop ||
               hasStatus ||
               drama.score.isNotEmpty ||
               drama.category.isNotEmpty)
@@ -1879,7 +1923,7 @@ class _DetailPageState extends State<DetailPage> {
                       ),
                     ],
                   ),
-                if (m == _desktop)
+                if (m.desktop)
                   Text(meta.join(' · '), style: sub(m.meta))
                 else ...[
                   if (drama.category.isNotEmpty)
@@ -2118,10 +2162,10 @@ class _DetailPageState extends State<DetailPage> {
           minimumSize: Size(0, buttonHeight ?? m.button),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          backgroundColor: m == _desktop
+          backgroundColor: m.desktop
               ? Theme.of(context).colorScheme.primary
               : null,
-          foregroundColor: m == _desktop
+          foregroundColor: m.desktop
               ? Theme.of(context).colorScheme.onPrimary
               : null,
           iconSize: buttonIconSize ?? m.buttonIcon,
@@ -2519,13 +2563,13 @@ class _DetailPageState extends State<DetailPage> {
 
   int _columnsFor(DramaDetails details, _Metrics m, double width) {
     if (!episodesNamed(details.episodes)) return m.columnsFor(width);
-    return math.max(1, ((width + m.cellGap) / (280 + m.cellGap)).floor());
+    return math.max(1, ((width + m.cellGap) / (280 * (m.cellWidth == 0 ? 1 : m.cellWidth / 86) + m.cellGap)).floor());
   }
 
   double _cellExtent(DramaDetails details, _Metrics m) {
     final named = episodesNamed(details.episodes);
-    final base = named && m.columns == 0 ? 44.0 : m.cell;
-    final text = named && m.columns == 0 ? 14.0 : m.cellText;
+    final base = named && m.columns == 0 ? 44.0 * (m.cell / 52) : m.cell;
+    final text = named && m.columns == 0 ? 14.0 * (m.cellText / 16) : m.cellText;
     return math.max(base, MediaQuery.textScalerOf(context).scale(text) + 24);
   }
 
@@ -2689,7 +2733,7 @@ class _EpisodeCell extends StatelessWidget {
     // 选集格子全圆角胶囊气泡。
     final radius = BorderRadius.circular(999);
     final style = TextStyle(
-      fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
+      fontSize: named && metrics.columns == 0 ? 14 * (metrics.cellText / 16) : metrics.cellText,
       fontWeight: current
           ? FontWeight.w800
           : watched
@@ -2713,7 +2757,7 @@ class _EpisodeCell extends StatelessWidget {
         child: Material(
           color: current
               ? colors.primaryContainer
-              : (metrics == _desktop
+              : (metrics.desktop
                         ? colors.surfaceContainerHighest
                         : colors.surfaceContainer)
                     .withValues(alpha: 0.8),
@@ -2765,86 +2809,6 @@ class _EpisodeCell extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DescriptionDialog extends StatefulWidget {
-  const _DescriptionDialog({required this.drama});
-  final Drama drama;
-
-  @override
-  State<_DescriptionDialog> createState() => _DescriptionDialogState();
-}
-
-class _DescriptionDialogState extends State<_DescriptionDialog> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  KeyEventResult _onKey(KeyEvent event) {
-    final step = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowUp => -120.0,
-      LogicalKeyboardKey.arrowDown => 120.0,
-      _ => null,
-    };
-    if (event is KeyUpEvent || step == null) return KeyEventResult.ignored;
-    if (_scroll.hasClients) {
-      final position = _scroll.position;
-      _scroll.animateTo(
-        (position.pixels + step).clamp(0, position.maxScrollExtent),
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
-      );
-    }
-    return KeyEventResult.handled;
-  }
-
-  @override
-  Widget build(BuildContext context) => Focus(
-    canRequestFocus: false,
-    skipTraversal: true,
-    onKeyEvent: (_, event) => _onKey(event),
-    child: AlertDialog(
-      title: Text(widget.drama.title),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          controller: _scroll,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              Text(
-                widget.drama.description,
-                style: const TextStyle(fontSize: 16, height: 1.7),
-              ),
-              TranslatedText(
-                widget.drama.description,
-                style: const TextStyle(
-                  fontSize: 16,
-                  height: 1.7,
-                  fontStyle: FontStyle.italic,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(tr('关闭')),
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 class _OtherFollowsDialog extends StatefulWidget {

@@ -87,7 +87,7 @@ class DramaCover extends StatelessWidget {
         ? CoverImage(
             // 稳定身份作 key：签名 URL 轮换（红果刷新）不重建
             // State，不闪占位、不重播淡入。
-            key: ValueKey(CoverLoader.stableKey(drama)),
+            key: ValueKey(CoverLoader.identityKey(drama)),
             drama: drama,
             repository: AppScope.of(context).repository,
             placeholder: placeholder,
@@ -250,6 +250,9 @@ class _CoverImageState extends State<CoverImage>
   bool _asyncDecoding = false;
   bool _fadeComplete = false;
   int _revision = 0;
+  int _forceRevision = 0;
+  // 已成功出图的资产锁存：重载/清解码缓存时垫底，不白闪。
+  CoverAsset? _shown;
   bool _failed = false;
   bool _retryOnFailure = false;
   bool _retryQueued = false;
@@ -264,6 +267,9 @@ class _CoverImageState extends State<CoverImage>
   void initState() {
     super.initState();
     _revision = widget.repository.catalogUpdates.coverRevision(widget.drama.id);
+    _forceRevision = widget.repository.catalogUpdates.coverForceRevision(
+      widget.drama.id,
+    );
     widget.repository.catalogUpdates.addDramaListener(
       widget.drama.id,
       _metadataChanged,
@@ -295,12 +301,12 @@ class _CoverImageState extends State<CoverImage>
     // 继续显示已出图的封面，刷新不闪。失败态例外：刷新
     // 拿到新签名时要重试，否则失败占位一直挂着。
     if (oldWidget.repository != widget.repository ||
-        CoverLoader.stableKey(oldWidget.drama) !=
-            CoverLoader.stableKey(widget.drama) ||
+        CoverLoader.identityKey(oldWidget.drama) !=
+            CoverLoader.identityKey(widget.drama) ||
         (_failed && oldWidget.drama.cover != widget.drama.cover)) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
-      if (oldWidget.drama.id == widget.drama.id) _previous = _direct;
+      if (oldWidget.drama.id == widget.drama.id) _previous = _shown ?? _direct;
       _revision = widget.repository.catalogUpdates.coverRevision(
         widget.drama.id,
       );
@@ -390,9 +396,16 @@ class _CoverImageState extends State<CoverImage>
   }
 
   void _metadataChanged() {
-    final revision = widget.repository.catalogUpdates.coverRevision(
-      widget.drama.id,
-    );
+    final updates = widget.repository.catalogUpdates;
+    final force = updates.coverForceRevision(widget.drama.id);
+    if (force != _forceRevision) {
+      // 手动下拉刷新：绕过成功锁存强制重取，旧图垫底不白闪。
+      _forceRevision = force;
+      _previous = _shown ?? _direct;
+      _retry(_shown ?? _direct);
+      return;
+    }
+    final revision = updates.coverRevision(widget.drama.id);
     if (revision == _revision) return;
     _revision = revision;
     _retryOnFailure = true;
@@ -481,6 +494,9 @@ class _CoverImageState extends State<CoverImage>
     int? frame,
     bool wasSynchronouslyLoaded,
   ) {
+    if (frame == null && _shown != null && _previous != null) {
+      return _image(_previous!);
+    }
     if (wasSynchronouslyLoaded || _fadeComplete) return child;
     if (!widget.fadeIn) {
       // 不淡入：解码未就绪显占位，帧到即出图。
@@ -509,7 +525,7 @@ class _CoverImageState extends State<CoverImage>
       future: _asset,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          final previous = _previous;
+          final previous = _previous ?? _shown;
           return previous != null ? _image(previous) : widget.placeholder;
         }
         _previous = null;
@@ -520,6 +536,7 @@ class _CoverImageState extends State<CoverImage>
   }
 
   Widget _image(CoverAsset asset) {
+    _shown = asset;
     final opacity = _fadeComplete ? null : _opacityProxy;
     if (asset.bytes case final bytes?) {
       return Image.memory(
