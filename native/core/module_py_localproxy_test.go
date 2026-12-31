@@ -160,3 +160,66 @@ func TestPyGetProxyURLShim(t *testing.T) {
 		t.Fatalf("shim proxy url not rewritten: %s", raw)
 	}
 }
+
+// 封面走 localProxy 的源（vod_pic 给 9978 代理地址，靠源
+// localProxy 解密出图）：列表结果里的封面地址须改写到本机
+// 代理且带图片扩展名，请求它能取到图片字节；普通封面不动。
+func TestPyLocalProxyCoverRewrite(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 on this machine")
+	}
+	source := `# -*- coding: utf-8 -*-
+from base.spider import Spider
+
+class Spider(Spider):
+    def getName(self):
+        return "封面代理测试源"
+    def categoryContent(self, tid, pg, filter=False, extend=None):
+        return {"list": [
+            {"vod_id": "1", "vod_name": "片一",
+             "vod_pic": self.getProxyUrl() + "&url=https%3A%2F%2Fcdn.example.net%2Fa%2Fcover&v=7"},
+            {"vod_id": "2", "vod_name": "片二",
+             "vod_pic": "https://cdn.example.net/b/plain.jpg"},
+        ]}
+    def localProxy(self, param):
+        return [200, "image/jpeg", b"\xff\xd8\xff\xe0" + b"\x00" * 64, None]
+`
+	payload, _ := json.Marshal(map[string]any{
+		"code":   base64.StdEncoding.EncodeToString([]byte(source)),
+		"extend": "",
+		"method": "categoryContent",
+		"args":   json.RawMessage(`["1","1",false,{}]`),
+	})
+	raw, err := pyHostCall(context.Background(), "pylocalproxy-cover-test", string(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		List []struct {
+			Pic string `json:"vod_pic"`
+		} `json:"list"`
+	}
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.List) != 2 {
+		t.Fatalf("list = %s", raw)
+	}
+	cover := result.List[0].Pic
+	if !strings.Contains(cover, "/pyproxy/") || strings.Contains(cover, ":9978/") ||
+		!strings.HasSuffix(cover, ".jpg") {
+		t.Fatalf("cover not rewritten: %q", cover)
+	}
+	if result.List[1].Pic != "https://cdn.example.net/b/plain.jpg" {
+		t.Fatalf("plain cover changed: %q", result.List[1].Pic)
+	}
+	response, err := http.Get(cover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != 200 || len(body) != 68 || body[0] != 0xff || body[1] != 0xd8 {
+		t.Fatalf("cover status=%d len=%d", response.StatusCode, len(body))
+	}
+}

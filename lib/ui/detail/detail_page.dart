@@ -287,7 +287,7 @@ class _DetailPageState extends State<DetailPage> {
     // 手动刷新才允许封面重新获取（成功锁存的例外，lei 2026-12-31）。
     if (mounted) {
       AppScope.of(context).repository.catalogUpdates.forceCover(
-        details.drama.id,
+        details.drama,
       );
     }
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
@@ -1207,7 +1207,7 @@ class _DetailPageState extends State<DetailPage> {
     // 按钮下方（不再压在封面下边）。
     // lei 2026-12-31：剧名只有四五个字（<=5 字）时，剧名
     // 与播放按钮以简介（宽 480*s）中心线为界左右居中；
-    // 收藏/下载仍在播放按钮下一行左边，简介仍左排。
+    // 收藏/下载绑定播放按钮、在其左下角随之右移，简介左排。
     // 超过五字按原左排版。
     final shortTitle =
         drama.title.trim().isNotEmpty &&
@@ -1238,36 +1238,46 @@ class _DetailPageState extends State<DetailPage> {
           _enter(0, _headline(details, m, spacing: 8 * s, titleSize: 46 * s)),
         if (_stats(drama, m) case final stats?)
           shortTitle ? centered(_enter(1, stats), s) : _enter(1, stats),
-        if (_tags(drama, m) case final tags?)
+        if (_tags(drama, m, centered: shortTitle) case final tags?)
           shortTitle ? centered(_enter(2, tags), s) : _enter(2, tags),
         if (details.warning.isNotEmpty) _warning(details.warning, m),
+        // 收藏/下载与播放按钮绑定（lei 2026-12-31 澄清）：
+        // 始终在播放按钮左下角，播放按钮移动它们跟着移动。
+        // 短剧名时整组以简介中心线居中，两按钮随播放按钮
+        // 右移到其左下角，不再留在左列边缘。
         Padding(
           padding: EdgeInsets.only(top: 10 * s),
           child: () {
-            final play = ConstrainedBox(
+            final group = ConstrainedBox(
               constraints: BoxConstraints(maxWidth: 400 * s),
-              child: SizedBox(
-                width: double.infinity,
-                child: _playButton(
-                  details,
-                  m,
-                  buttonHeight: 64 * s,
-                  buttonTextSize: 19 * s,
-                  buttonIconSize: 28 * s,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 14 * s,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: _playButton(
+                      details,
+                      m,
+                      buttonHeight: 64 * s,
+                      buttonTextSize: 19 * s,
+                      buttonIconSize: 28 * s,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 10 * s,
+                    runSpacing: 10 * s,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ..._followActions(drama, m, iconOnly: true),
+                      if (_canDownload) _downloadButton(m, iconOnly: true),
+                    ],
+                  ),
+                ],
               ),
             );
-            return shortTitle ? centered(play, s) : play;
+            return shortTitle ? centered(group, s) : group;
           }(),
-        ),
-        Wrap(
-          spacing: 10 * s,
-          runSpacing: 10 * s,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ..._followActions(drama, m, iconOnly: true),
-            if (_canDownload) _downloadButton(m, iconOnly: true),
-          ],
         ),
         if (synopsis(m, s) case final synopsis?)
           Padding(
@@ -1461,7 +1471,7 @@ class _DetailPageState extends State<DetailPage> {
               if (details.groupCount > 1) _wideGroupBar(details, m),
               _grid(details, m),
             ] else if (details.loading)
-              _loadingEpisodes(details.drama.episodes)
+              _loadingEpisodes(details.drama.episodes, m)
             else
               _episodeError(details, false),
           ],
@@ -2060,12 +2070,13 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget? _tags(Drama drama, _Metrics m) {
+  Widget? _tags(Drama drama, _Metrics m, {bool centered = false}) {
     if (drama.tags.isEmpty) return null;
     final colors = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
+      alignment: centered ? WrapAlignment.center : WrapAlignment.start,
       children: [
         for (final tag in drama.tags.take(12))
           DecoratedBox(

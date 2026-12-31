@@ -557,6 +557,17 @@ func nativeCoverReferer(downloader *Downloader, source, address string) string {
 	return downloader.providerBaseURL(source) + "/"
 }
 
+// nativeCoverFetchTimeout 本机 PY 代理封面（/pyproxy/）要
+// 转调源 localProxy 解密，PY 单解释器串行，一屏封面排队
+// 逐张出图，25 秒不够会整屏超时无封面；放宽到 90 秒。
+// 普通封面保持 25 秒。
+func nativeCoverFetchTimeout(address string) time.Duration {
+	if strings.Contains(address, "/pyproxy/") {
+		return 90 * time.Second
+	}
+	return 25 * time.Second
+}
+
 func ValidNativeCoverURL(address *url.URL) bool {
 	return address != nil && (address.Scheme == "https" || address.Scheme == "http") && address.Hostname() != "" && address.User == nil
 }
@@ -708,7 +719,7 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 			cache.mu.Unlock()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 25*time.Second)
+	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), nativeCoverFetchTimeout(drama.Cover))
 	defer cancel()
 	var data []byte
 	var err error
@@ -1238,7 +1249,7 @@ func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDram
 			cache.mu.Unlock()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 25*time.Second)
+	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), nativeCoverFetchTimeout(drama.Cover))
 	defer cancel()
 	var data []byte
 	var err error

@@ -266,12 +266,12 @@ class _CoverImageState extends State<CoverImage>
   @override
   void initState() {
     super.initState();
-    _revision = widget.repository.catalogUpdates.coverRevision(widget.drama.id);
+    _revision = widget.repository.catalogUpdates.coverRevision(widget.drama);
     _forceRevision = widget.repository.catalogUpdates.coverForceRevision(
-      widget.drama.id,
+      widget.drama,
     );
     widget.repository.catalogUpdates.addDramaListener(
-      widget.drama.id,
+      widget.drama,
       _metadataChanged,
     );
     _load();
@@ -287,13 +287,14 @@ class _CoverImageState extends State<CoverImage>
   void didUpdateWidget(covariant CoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository ||
-        oldWidget.drama.id != widget.drama.id) {
+        oldWidget.drama.id != widget.drama.id ||
+        oldWidget.drama.source != widget.drama.source) {
       oldWidget.repository.catalogUpdates.removeDramaListener(
-        oldWidget.drama.id,
+        oldWidget.drama,
         _metadataChanged,
       );
       widget.repository.catalogUpdates.addDramaListener(
-        widget.drama.id,
+        widget.drama,
         _metadataChanged,
       );
     }
@@ -306,10 +307,15 @@ class _CoverImageState extends State<CoverImage>
         (_failed && oldWidget.drama.cover != widget.drama.cover)) {
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
-      if (oldWidget.drama.id == widget.drama.id) _previous = _shown ?? _direct;
-      _revision = widget.repository.catalogUpdates.coverRevision(
-        widget.drama.id,
-      );
+      if (oldWidget.drama.id == widget.drama.id &&
+          oldWidget.drama.source == widget.drama.source) {
+        _previous = _shown ?? _direct;
+      } else {
+        // 换了剧：旧图垫底/失败回退都不能串到新剧。
+        _previous = null;
+        _shown = null;
+      }
+      _revision = widget.repository.catalogUpdates.coverRevision(widget.drama);
       _load();
     }
   }
@@ -356,7 +362,7 @@ class _CoverImageState extends State<CoverImage>
     _request?.cancel();
     _resetFade();
     widget.repository.catalogUpdates.removeDramaListener(
-      widget.drama.id,
+      widget.drama,
       _metadataChanged,
     );
     super.dispose();
@@ -397,7 +403,7 @@ class _CoverImageState extends State<CoverImage>
 
   void _metadataChanged() {
     final updates = widget.repository.catalogUpdates;
-    final force = updates.coverForceRevision(widget.drama.id);
+    final force = updates.coverForceRevision(widget.drama);
     if (force != _forceRevision) {
       // 手动下拉刷新：绕过成功锁存强制重取，旧图垫底不白闪。
       _forceRevision = force;
@@ -405,7 +411,7 @@ class _CoverImageState extends State<CoverImage>
       _retry(_shown ?? _direct);
       return;
     }
-    final revision = updates.coverRevision(widget.drama.id);
+    final revision = updates.coverRevision(widget.drama);
     if (revision == _revision) return;
     _revision = revision;
     _retryOnFailure = true;
@@ -441,6 +447,10 @@ class _CoverImageState extends State<CoverImage>
     if (!mounted) return;
     _request?.cancel();
     CoverLoader.forget(widget.drama);
+    // 用详情 publish 的最新封面 URL 强制重取；成功后重新
+    // 锁存，否则回列表按旧 URL 重下、签名过期即空白。
+    // 失败时 build 回退 _previous 已出图封面，不打成占位。
+    final drama = widget.drama;
     setState(() {
       _request = null;
       _direct = null;
@@ -448,10 +458,15 @@ class _CoverImageState extends State<CoverImage>
       _resetFade();
       _failed = _retryOnFailure = false;
       _failedAsset = null;
-      _asset = widget.repository.cover(
-        widget.repository.catalogUpdates.current(widget.drama),
-        force: true,
-      );
+      _asset = widget.repository
+          .cover(
+            widget.repository.catalogUpdates.current(drama),
+            force: true,
+          )
+          .then((asset) {
+            CoverLoader.remember(drama, asset);
+            return asset;
+          });
     });
   }
 
@@ -528,8 +543,15 @@ class _CoverImageState extends State<CoverImage>
           final previous = _previous ?? _shown;
           return previous != null ? _image(previous) : widget.placeholder;
         }
+        if (snapshot.hasError || !snapshot.hasData) {
+          // 强制重取/重试失败但旧封面已出图：继续显示旧图，
+          // 不因一次网络失败把好封面打成占位。旧图本身坏了
+          // 会走 _image 的 errorBuilder 落到失败态，不循环。
+          final previous = _previous ?? _shown;
+          if (previous != null) return _image(previous);
+          return _failure(null);
+        }
         _previous = null;
-        if (snapshot.hasError || !snapshot.hasData) return _failure(null);
         return _image(snapshot.data!);
       },
     );

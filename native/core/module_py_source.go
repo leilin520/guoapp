@@ -426,6 +426,12 @@ func pyHostCall(ctx context.Context, moduleID, requestJSON string) (string, erro
 		// localProxy 解密/改写（module_py_localproxy.go）。
 		result = rewritePyLocalProxyPlayerResult(moduleID, code, request.Extend, result)
 	}
+	if request.Method != "localProxy" {
+		// 封面同理：vod_pic 等字段给 localProxy 地址的源
+		// （封面加密/需登录态，靠源 localProxy 解密出图），
+		// 改写到本机代理，封面下载请求时转调源解密。
+		result = rewritePyLocalProxyCovers(moduleID, code, request.Extend, result)
+	}
 	return string(result), nil
 }
 

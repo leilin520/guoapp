@@ -57,8 +57,11 @@ type pyLocalProxySession struct {
 	code     []byte
 	extend   string
 	params   map[string]string
-	created  time.Time
-	key      string
+	// ext 非空时覆盖按内层地址猜的扩展名（封面改写用：
+	// 内层无图片后缀时也要 .jpg，不能落到 .m3u8）。
+	ext     string
+	created time.Time
+	key     string
 }
 
 type pyLocalProxyServer struct {
@@ -85,6 +88,8 @@ func pyLocalProxySessionKey(session *pyLocalProxySession) string {
 	builder.WriteString(session.moduleID)
 	builder.WriteByte(0)
 	builder.WriteString(session.extend)
+	builder.WriteByte(0)
+	builder.WriteString(session.ext)
 	for _, key := range keys {
 		builder.WriteByte(0)
 		builder.WriteString(key)
@@ -161,12 +166,20 @@ func pyLocalProxyExtension(params map[string]string) string {
 		}
 		if parsed, err := url.Parse(inner); err == nil {
 			switch ext := strings.ToLower(path.Ext(parsed.Path)); ext {
-			case ".m3u8", ".mp4", ".flv", ".ts", ".mkv", ".mov", ".mp3", ".m4a", ".aac":
+			case ".m3u8", ".mp4", ".flv", ".ts", ".mkv", ".mov", ".mp3", ".m4a", ".aac",
+				".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif", ".bmp":
 				return ext
 			}
 		}
 	}
 	return ".m3u8"
+}
+
+func (session *pyLocalProxySession) extension() string {
+	if session.ext != "" {
+		return session.ext
+	}
+	return pyLocalProxyExtension(session.params)
 }
 
 // register 登记一个 localProxy 会话并返回改写后的本机地址。
@@ -194,7 +207,7 @@ func (server *pyLocalProxyServer) register(session *pyLocalProxySession) (string
 			now.Sub(old.created) <= pyLocalProxyTTL {
 			old.created = now
 			return server.origin + "/pyproxy/" + token +
-				pyLocalProxyExtension(old.params), nil
+				old.extension(), nil
 		}
 		delete(server.byKey, session.key)
 	}
@@ -225,7 +238,7 @@ func (server *pyLocalProxyServer) register(session *pyLocalProxySession) (string
 	session.created = now
 	server.sessions[token] = session
 	server.byKey[session.key] = token
-	return server.origin + "/pyproxy/" + token + pyLocalProxyExtension(session.params), nil
+	return server.origin + "/pyproxy/" + token + session.extension(), nil
 }
 
 // rewritePlayerResult 拦截 playerContent 结果：url（或
@@ -282,6 +295,74 @@ func rewritePyLocalProxyPlayerResult(moduleID string, code []byte, extend string
 				return encoded
 			}
 		}
+	}
+	return result
+}
+
+// pyCoverFields 是 PY 源结果里可能装封面地址的字段名。
+// 有些源封面本身加密/需带登录态，vod_pic 直接给
+// localProxy 地址（127.0.0.1:9978/proxy?do=py&url=...），
+// 靠宿主转调源 localProxy 解密出图（映匣/FongMi 在 9978
+// 提供服务）。此前只改写 playerContent 的播放地址，封面
+// 地址原样交给封面下载、连 9978 无人监听必失败，整源
+// 无封面（lei 2026-12-31）。这里把列表/详情/搜索结果
+// 里封面字段的 localProxy 形态同样改写到本机代理。
+var pyCoverFields = map[string]bool{
+	"vod_pic": true, "vod_pic_thumb": true, "vod_pic_slide": true,
+	"pic": true, "cover": true, "coverUrl": true, "cover_url": true,
+	"poster": true, "image": true, "img": true, "thumb": true,
+	"thumbnail": true, "picUrl": true, "pic_url": true,
+}
+
+// rewritePyLocalProxyCovers 递归改写结果 JSON 中封面字段的
+// localProxy 地址。无改动时原样返回，避免无谓重编码。
+func rewritePyLocalProxyCovers(moduleID string, code []byte, extend string, result json.RawMessage) json.RawMessage {
+	var root any
+	if err := json.Unmarshal(result, &root); err != nil {
+		return result
+	}
+	changed := false
+	var walk func(node any)
+	walk = func(node any) {
+		switch value := node.(type) {
+		case map[string]any:
+			for key, item := range value {
+				text, isText := item.(string)
+				if isText && pyCoverFields[key] {
+					params, isProxy := parsePyLocalProxyURL(text)
+					if !isProxy {
+						continue
+					}
+					ext := pyLocalProxyExtension(params)
+					if ext == ".m3u8" {
+						// 内层无图片后缀：封面默认 .jpg，
+						// 免得封面管线按列表类型处理。
+						ext = ".jpg"
+					}
+					address, err := pyLocalProxy.register(&pyLocalProxySession{
+						moduleID: moduleID, code: code, extend: extend,
+						params: params, ext: ext,
+					})
+					if err == nil {
+						value[key] = address
+						changed = true
+					}
+					continue
+				}
+				walk(item)
+			}
+		case []any:
+			for _, item := range value {
+				walk(item)
+			}
+		}
+	}
+	walk(root)
+	if !changed {
+		return result
+	}
+	if encoded, err := json.Marshal(root); err == nil {
+		return encoded
 	}
 	return result
 }

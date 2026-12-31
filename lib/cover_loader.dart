@@ -110,8 +110,19 @@ abstract final class CoverLoader {
   }
 
   /// 资产失效（文件被清/解码失败）时忘掉稳定缓存，
-  /// 下次重新走仓库加载，不会反复命中坏资产。
-  static void forget(Drama drama) => _assets.remove(identityKey(drama));
+  /// 下次重新走仓库加载，不会反复命中坏资产。在途请求
+  /// 一并摘掉：其完成时不再把旧资产锁存回来（手动刷新
+  /// 强制重取期间旧请求后完成会盖掉新封面）。
+  static void forget(Drama drama) {
+    _assets.remove(identityKey(drama));
+    _inflight.remove(identityKey(drama));
+  }
+
+  /// 绕过本类直接取到的资产（手动刷新强制重取）重新锁存，
+  /// 否则回列表后 peek 不命中、按旧 URL 重下，签名过期
+  /// 即空白，成功锁存被一次手动刷新解除。
+  static void remember(Drama drama, CoverAsset asset) =>
+      _remember(identityKey(drama), asset);
 
   /// 清缓存时一并忘掉稳定缓存，否则 peek 还会返回已删文件。
   static void clear() {
@@ -135,12 +146,19 @@ abstract final class CoverLoader {
   ) {
     final pending = _inflight[key];
     if (pending != null) return pending;
-    final future = repository.cover(drama).then((asset) {
-      _remember(key, asset);
+    late final Future<CoverAsset> future;
+    future = repository.cover(drama).then((asset) {
+      // forget/clear 已摘掉本请求时不锁存，避免旧资产
+      // 盖掉手动刷新刚取到的新封面。
+      if (identical(_inflight[key], future)) _remember(key, asset);
       return asset;
     });
     _inflight[key] = future;
-    future.whenComplete(() => _inflight.remove(key)).ignore();
+    future
+        .whenComplete(() {
+          if (identical(_inflight[key], future)) _inflight.remove(key);
+        })
+        .ignore();
     return future;
   }
 

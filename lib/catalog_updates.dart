@@ -13,45 +13,51 @@ class CatalogUpdates extends ChangeNotifier {
   final _dramaListeners = <String, List<VoidCallback>>{};
   Drama? latest;
 
+  /// 剧身份按「源+id」：CMS 等源的 id 是数字 vod_id，
+  /// 不同源同 id 是两部剧，只按 id 会串元数据/封面强制刷新。
+  static String _key(Drama drama) => '${drama.source}\u0000${drama.id}';
+
   Drama current(Drama drama) =>
-      _items[drama.id] == null ? drama : drama.merge(_items[drama.id]!);
+      _items[_key(drama)] == null ? drama : drama.merge(_items[_key(drama)]!);
 
-  int coverRevision(String id) => _coverRetries[id] ?? 0;
+  int coverRevision(Drama drama) => _coverRetries[_key(drama)] ?? 0;
 
-  int coverForceRevision(String id) => _coverForces[id] ?? 0;
+  int coverForceRevision(Drama drama) => _coverForces[_key(drama)] ?? 0;
 
   /// 手动下拉刷新：强制该剧封面重新获取（绕过成功锁存）。
-  void forceCover(String id) {
-    _coverForces[id] = coverForceRevision(id) + 1;
-    if (_dramaListeners[id] case final listeners?) {
+  void forceCover(Drama drama) {
+    _coverForces[_key(drama)] = coverForceRevision(drama) + 1;
+    _notifyDrama(drama);
+  }
+
+  void addDramaListener(Drama drama, VoidCallback listener) {
+    (_dramaListeners[_key(drama)] ??= []).add(listener);
+  }
+
+  void removeDramaListener(Drama drama, VoidCallback listener) {
+    final list = _dramaListeners[_key(drama)];
+    if (list == null) return;
+    list.remove(listener);
+    if (list.isEmpty) _dramaListeners.remove(_key(drama));
+  }
+
+  void _notifyDrama(Drama drama) {
+    if (_dramaListeners[_key(drama)] case final listeners?) {
       for (final listener in List.of(listeners)) {
         listener();
       }
     }
-  }
-
-  void addDramaListener(String id, VoidCallback listener) {
-    (_dramaListeners[id] ??= []).add(listener);
-  }
-
-  void removeDramaListener(String id, VoidCallback listener) {
-    final list = _dramaListeners[id];
-    if (list == null) return;
-    list.remove(listener);
-    if (list.isEmpty) _dramaListeners.remove(id);
   }
 
   void publish(Drama drama, {bool retryCover = false}) {
-    final previous = _items.remove(drama.id);
+    final previous = _items.remove(_key(drama));
     latest = previous?.merge(drama) ?? drama;
-    _items[drama.id] = latest!;
+    _items[_key(drama)] = latest!;
     if (_items.length > _itemLimit) _items.remove(_items.keys.first);
-    if (retryCover) _coverRetries[drama.id] = coverRevision(drama.id) + 1;
-    notifyListeners();
-    if (_dramaListeners[drama.id] case final listeners?) {
-      for (final listener in List.of(listeners)) {
-        listener();
-      }
+    if (retryCover) {
+      _coverRetries[_key(drama)] = coverRevision(drama) + 1;
     }
+    notifyListeners();
+    _notifyDrama(drama);
   }
 }

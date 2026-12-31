@@ -454,7 +454,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             const PlayLine(name: '', episodes: []),
             _details.drama.source.isEmpty
                 ? tr('播放源 {0}', [1])
-                : _details.drama.source,
+                : SourceSite.byId(_details.drama.source).name,
           )
         else
           for (final (index, line) in lines.indexed)
@@ -797,7 +797,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       // 按钮下方；选集左右不变、随头部增高下移到原简介
       // 一带。遥控焦点两行适配见 _step/_sideStep。
       // lei 2026-12-31：剧名 <=5 字时剧名与播放按钮以简介
-      // （宽 540）中心线左右居中，收藏等仍下一行左边；
+      // （宽 540）中心线左右居中，收藏/换源绑定播放按钮、
+      // 在其左下角随之右移；
       // 超过五字按原左排版。
       final shortTitle =
           drama.title.trim().isNotEmpty &&
@@ -1162,8 +1163,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       // 电视播放按钮放大独占一行；其余保持原大小下一行。
       final big = !widget.touchMode && index == 0;
       // 电视收藏按钮删文字只留图标（lei 2026-12-30，同桌面）；
-      // 简介等其余按钮文字保留。语义/tooltip 仍报收藏状态。
-      final iconOnly = !widget.touchMode && index == 1;
+      // 电视换源按钮同样删“换源”二字只留图标（lei
+      // 2026-12-31）。平板保留文字。语义/tooltip 仍报状态。
+      final iconOnly =
+          !widget.touchMode &&
+          (index == 1 || icon == Icons.swap_horiz_rounded);
       return Builder(
         builder: (context) {
           final focused = _focused(_Row.actions) && _action == index;
@@ -1210,27 +1214,31 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }
 
     if (!widget.touchMode) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
-        children: [
-          // 短剧名（<=5 字）：播放按钮以简介宽 540 中心线
-          // 居中；第二行收藏等仍靠左（lei 2026-12-31）。
-          if (centerPlay)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
-              child: Align(alignment: Alignment.center, child: button(0)),
-            )
-          else
+      // 第二行（收藏/换源）与播放按钮绑定（lei 2026-12-31
+      // 澄清）：始终在播放按钮左下角，播放按钮移动它们跟着
+      // 移动。IntrinsicWidth 让整组同宽、左缘对齐；短剧名
+      // 时整组以简介宽 540 中心线居中，第二行随播放按钮
+      // 右移到其左下角。
+      final group = IntrinsicWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
             button(0),
-          Row(
-            spacing: 12,
-            children: [
-              for (var index = 1; index < buttons.length; index++)
-                button(index),
-            ],
-          ),
-        ],
+            Row(
+              spacing: 12,
+              children: [
+                for (var index = 1; index < buttons.length; index++)
+                  button(index),
+              ],
+            ),
+          ],
+        ),
+      );
+      if (!centerPlay) return group;
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540),
+        child: Align(alignment: Alignment.center, child: group),
       );
     }
     final row = Row(
