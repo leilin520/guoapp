@@ -1107,7 +1107,7 @@ class _DetailPageState extends State<DetailPage> {
                   padding: EdgeInsets.fromLTRB(gutter, clearTop, gutter, 40),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 24 * s,
+                    spacing: 24,
                     children: [
                       Row(
                         spacing: 24,
