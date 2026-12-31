@@ -297,21 +297,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown) {
       final down = key == LogicalKeyboardKey.arrowDown;
-      // 电视新布局动作分两行（播放独占一行、收藏等下一行）：
-      // 下键先从播放落到第二行，上键从第二行回播放，再往下
-      // 才进季/线路/选集行。平板触摸单行不变。
-      if (!widget.touchMode && _row == _Row.actions) {
-        if (down && _action == 0 && _actionCount > 1) {
-          _action = 1;
-          _move(() {});
-          return true;
-        }
-        if (!down && _action > 0) {
-          _action = 0;
-          _move(() {});
-          return true;
-        }
-      }
+      // 电视动作与平板同为一行（lei 2026-12-31）：上下键
+      // 直接在动作行与季/线路/选集行之间走。
       if (_row != _Row.grid || !_gridStep(down ? _columns : -_columns)) {
         final rows = _available;
         final next = rows.indexOf(_row) + (down ? 1 : -1);
@@ -325,10 +312,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           return true;
         }
         if (next < 0) return true;
-        // 从下方行上键回动作区，落在第二行（与视觉位置一致）。
-        if (!widget.touchMode && !down && rows[next] == _Row.actions) {
-          _action = _action.clamp(1, _actionCount - 1);
-        }
         _enter(rows[next]);
       }
     } else {
@@ -360,12 +343,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   void _sideStep(int delta) {
     switch (_row) {
       case _Row.actions:
-        // 电视两行动作：左右只在本行内移动，不串行。
-        _action = widget.touchMode
-            ? (_action + delta).clamp(0, _actionCount - 1)
-            : _action == 0
-            ? 0
-            : (_action + delta).clamp(1, _actionCount - 1);
+        _action = (_action + delta).clamp(0, _actionCount - 1);
       case _Row.seasons:
         _season = (_seasonIndex + delta).clamp(0, _details.seasons.length - 1);
       case _Row.lines:
@@ -516,16 +494,17 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   bool _focused(_Row row) => _focus.hasPrimaryFocus && _row == row;
 
-  /// 电视新布局大封面宽：放大但按屏高封顶，选集仍一屏可见。
+  /// 电视封面宽（lei 2026-12-31 改版）：左抵屏大封面，
+  /// 按屏高封顶，头部+选集仍一屏可见。
   double get _tvCoverWidth {
     final size = MediaQuery.sizeOf(context);
     return math
-        .min(size.width * .34, size.height * .74 / 1.5)
-        .clamp(260.0, 540.0);
+        .min(size.width * .24, size.height * .58 / 1.5)
+        .clamp(220.0, 380.0);
   }
 
-  /// 电视详情右上大封面：抵拢右边/上边边缘，左边与下边
-  /// alpha 渐隐融入毛玻璃背景（同桌面详情）。低清垫底防闪。
+  /// 电视详情左上大封面：抵拢左边/上边屏幕，右边与下边
+  /// alpha 渐隐融入毛玻璃背景（桌面右封面的镜像）。
   Widget _tvCover() {
     final width = _tvCoverWidth;
     return FadedEdgeCover(
@@ -534,6 +513,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       height: width * 1.5,
       decodeWidth: 1080,
       placeholderColor: _background,
+      mirror: true,
     );
   }
 
@@ -574,7 +554,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
               children: [
                 ..._backdrop(),
                 if (!widget.touchMode)
-                  Positioned(top: 0, right: 0, child: _tvCover()),
+                  Positioned(top: 0, left: 0, child: _tvCover()),
                 Positioned.fill(
                   child: SingleChildScrollView(
                     // 小平板横向高度不够时内容可滚动，不裁切；
@@ -583,8 +563,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         ? const ClampingScrollPhysics()
                         : const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.only(
-                      // 电视新布局剧名/按钮在头部内下移，
-                      // 内容顶不再留 36（封面抵拢上边）。
+                      // 电视封面抵拢上边，内容顶不留 36，
+                      // 头部内剧名自带上距。
                       top: widget.touchMode ? 36 + widget.topInset : 0,
                       bottom: 24 + widget.bottomInset,
                     ),
@@ -606,11 +586,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   List<Widget> _backdrop() {
     // 封面毛玻璃铺满全屏：暗化只保可读性，不压成纯色/暗色
     // （旧值横竖两层叠加后封面几乎看不见）。
-    final (sideStops, sideColors) = _eased(_background, const [
-      (0, .68),
-      (.45, .42),
-      (1, .18),
-    ]);
+    // 电视封面在左、剧名简介在右：暗化镜像为左浅右深，
+    // 保右侧文字可读；平板封面小图在左上，保持左深右浅。
+    final (sideStops, sideColors) = _eased(
+      _background,
+      widget.touchMode
+          ? const [(0, .68), (.45, .42), (1, .18)]
+          : const [(0, .18), (.45, .42), (1, .62)],
+    );
     final (verticalStops, verticalColors) = _eased(_background, const [
       (0, .08),
       (.5, .22),
@@ -657,11 +640,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         // 封面左缘到 80、与按钮留 26 间隔；真电视无返回键，
         // 保持 _inset 不变（选集网格等下方内容也不动）。
         padding: EdgeInsets.fromLTRB(
-          _inset + (widget.touchMode ? 32 : 0),
+          // 电视剧名/简介/按钮在左封面右侧（可伸进右边
+          // 渐隐区一点）；选集等下方行左右位置不变。
+          widget.touchMode ? _inset + 32 : _tvCoverWidth * .88 + 24,
           0,
-          // 电视左列给右上大封面留位（可伸进渐隐区一点）；
-          // 选集等下方行左右位置不变。
-          widget.touchMode ? _inset : _tvCoverWidth * .84,
+          _inset,
           0,
         ),
         child: ValueListenableBuilder(
@@ -669,7 +652,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           builder: (_, translating, _) => SizedBox(
             height: widget.touchMode
                 ? (translating ? 264 : 225)
-                : (translating ? 444 : 412),
+                : _tvCoverWidth * 1.5 + (translating ? 32 : 0),
             child: _header(),
           ),
         ),
@@ -791,148 +774,116 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       TextSpan(text: SourceSite.byId(drama.source).name),
     ];
     if (!widget.touchMode) {
-      // 电视新布局（同桌面，lei 2026-12-30）：大封面在右上
-      // 抵边（_tvCover），剧名放大并与按钮整体下移，立即
-      // 播放放大独占一行，收藏等原大小排下一行，简介在
-      // 按钮下方；选集左右不变、随头部增高下移到原简介
-      // 一带。遥控焦点两行适配见 _step/_sideStep。
-      // lei 2026-12-31：剧名 <=5 字时剧名与播放按钮以简介
-      // （宽 540）中心线左右居中，收藏/换源绑定播放按钮、
-      // 在其左下角随之右移；
-      // 超过五字按原左排版。
-      final shortTitle =
-          drama.title.trim().isNotEmpty &&
-          drama.title.trim().runes.length <= 5;
-      Widget centered(Widget child) => shortTitle
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
-              child: Align(alignment: Alignment.center, child: child),
-            )
-          : child;
+      // 电视详情改版（lei 2026-12-31）：封面左抵屏、右/下
+      // 虚化（_tvCover）；剧名/简介/按钮/选集按平板布局——
+      // 剧名简介在封面右侧、按钮一行（删下载，其余保留）、
+      // 选集下方全宽。四五字剧名一样居左，不居中。
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(height: 72),
-          centered(
-            Text(
-              drama.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: shortTitle ? TextAlign.center : null,
-              style: _text(
-                52,
-                62,
-                Colors.white,
-                FontWeight.w800,
-              ).copyWith(letterSpacing: 1),
-            ),
+          const SizedBox(height: 56),
+          Text(
+            drama.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _text(
+              46,
+              56,
+              Colors.white,
+              FontWeight.w800,
+            ).copyWith(letterSpacing: 1),
           ),
-          centered(
-            TranslatedText(
-              drama.title,
-              maxLines: 1,
-              style: _text(16, 24, const Color(0xFFC9C9D3)),
-            ),
+          TranslatedText(
+            drama.title,
+            maxLines: 1,
+            style: _text(16, 24, const Color(0xFFC9C9D3)),
           ),
           const SizedBox(height: 6),
-          centered(
-            Text.rich(
-              TextSpan(
-                children: [
-                  for (final (index, span) in meta.indexed) ...[
-                    if (index > 0)
-                      const WidgetSpan(child: SizedBox(width: 10)),
-                    span,
-                  ],
+          Text.rich(
+            TextSpan(
+              children: [
+                for (final (index, span) in meta.indexed) ...[
+                  if (index > 0) const WidgetSpan(child: SizedBox(width: 10)),
+                  span,
                 ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: shortTitle ? TextAlign.center : null,
-              style: _text(15, 21, const Color(0xFFA9A9B6)),
+              ],
             ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _text(15, 21, const Color(0xFFA9A9B6)),
           ),
           if (drama.tags.isNotEmpty) ...[
             const SizedBox(height: 10),
-            centered(
-              SizedBox(
-                height: 24,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: shortTitle
-                      ? WrapAlignment.center
-                      : WrapAlignment.start,
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    for (final tag in drama.tags.take(12))
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: .08),
-                          borderRadius: BorderRadius.circular(4),
+            SizedBox(
+              height: 24,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  for (final tag in drama.tags.take(12))
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 2,
+                        child: TranslatedText(
+                          tag,
+                          builder: (translation) => Text(
+                            '$tag · $translation',
+                            style: _text(12, 20, const Color(0xFFC9C9D3)),
                           ),
-                          child: TranslatedText(
+                          placeholder: Text(
                             tag,
-                            builder: (translation) => Text(
-                              '$tag · $translation',
-                              style: _text(12, 20, const Color(0xFFC9C9D3)),
-                            ),
-                            placeholder: Text(
-                              tag,
-                              style: _text(12, 20, const Color(0xFFC9C9D3)),
-                            ),
+                            style: _text(12, 20, const Color(0xFFC9C9D3)),
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ],
-          const SizedBox(height: 18),
-          _actions(centerPlay: shortTitle),
           if (drama.description.isNotEmpty) ...[
             const SizedBox(height: 14),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
-              // 短剧名居中以简介中心线为准：简介定宽 540，
-              // 不随短简介缩窄，中心线与剧名/播放按钮对齐。
-              child: SizedBox(
-                width: shortTitle ? 540 : null,
-                child: TranslatedText(
+              constraints: const BoxConstraints(maxWidth: 860),
+              child: TranslatedText(
+                drama.description,
+                builder: (translation) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      drama.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(15, 23, const Color(0xFFB9B9C4)),
+                    ),
+                    Text(
+                      translation,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(15, 23, const Color(0xFFB9B9C4)),
+                    ),
+                  ],
+                ),
+                placeholder: Text(
                   drama.description,
-                  builder: (translation) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        drama.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: _text(14, 22, const Color(0xFFB9B9C4)),
-                      ),
-                      Text(
-                        translation,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: _text(14, 22, const Color(0xFFB9B9C4)),
-                      ),
-                    ],
-                  ),
-                  placeholder: Text(
-                    drama.description,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: _text(14, 22, const Color(0xFFB9B9C4)),
-                  ),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: _text(15, 23, const Color(0xFFB9B9C4)),
                 ),
               ),
             ),
           ],
+          const Spacer(),
+          _actions(),
+          const SizedBox(height: 8),
         ],
       );
     }
@@ -1156,11 +1107,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     ];
   }
 
-  Widget _actions({bool centerPlay = false}) {
+  Widget _actions() {
     final buttons = _actionItems;
     Widget button(int index) {
       final (icon, label, weight, padding, _) = buttons[index];
-      // 电视播放按钮放大独占一行；其余保持原大小下一行。
+      // 电视按钮一行（lei 2026-12-31）：播放略大，其余
+      // 同高排在一行；下载按钮电视不出现（见 _actionItems）。
       final big = !widget.touchMode && index == 0;
       // 电视收藏按钮删文字只留图标（lei 2026-12-30，同桌面）；
       // 电视换源按钮同样删“换源”二字只留图标（lei
@@ -1178,9 +1130,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             focused: focused,
             scale: 1.06,
             color: Colors.white.withValues(alpha: .12),
-            radius: big ? 31 : 20,
-            height: big ? 62 : 40,
-            padding: big ? 72 : padding,
+            radius: widget.touchMode ? 20 : 24,
+            height: widget.touchMode ? 40 : 48,
+            padding: big ? 40 : padding,
             onTap: () => _tap(_Row.actions, index, anchor: context),
             child: iconOnly
                 ? Tooltip(
@@ -1189,7 +1141,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       label: label,
                       button: true,
                       excludeSemantics: true,
-                      child: Icon(icon, size: 18, color: color),
+                      child: Icon(icon, size: 20, color: color),
                     ),
                   )
                 : Row(
@@ -1200,8 +1152,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       Text(
                         label,
                         style: _text(
-                          big ? 18 : 15,
-                          big ? 24 : 20,
+                          big ? 17 : 15,
+                          big ? 22 : 20,
                           color,
                           weight,
                         ),
@@ -1213,34 +1165,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       );
     }
 
-    if (!widget.touchMode) {
-      // 第二行（收藏/换源）与播放按钮绑定（lei 2026-12-31
-      // 澄清）：始终在播放按钮左下角，播放按钮移动它们跟着
-      // 移动。IntrinsicWidth 让整组同宽、左缘对齐；短剧名
-      // 时整组以简介宽 540 中心线居中，第二行随播放按钮
-      // 右移到其左下角。
-      final group = IntrinsicWidth(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 10,
-          children: [
-            button(0),
-            Row(
-              spacing: 12,
-              children: [
-                for (var index = 1; index < buttons.length; index++)
-                  button(index),
-              ],
-            ),
-          ],
-        ),
-      );
-      if (!centerPlay) return group;
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 540),
-        child: Align(alignment: Alignment.center, child: group),
-      );
-    }
     final row = Row(
       spacing: 12,
       children: [

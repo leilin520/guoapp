@@ -80,6 +80,7 @@ class FadedEdgeCover extends StatelessWidget {
     required this.height,
     required this.decodeWidth,
     required this.placeholderColor,
+    this.mirror = false,
   });
   static const _padX = 192.0;
   static const _padY = 128.0;
@@ -88,6 +89,10 @@ class FadedEdgeCover extends StatelessWidget {
   final double height;
   final int decodeWidth;
   final Color placeholderColor;
+
+  /// 镜像（电视详情封面在左抵边）：右/下边缘羽化，
+  /// 空边改垫在封面右侧，saveLayer 边界同样移出封面外。
+  final bool mirror;
 
   @override
   Widget build(BuildContext context) {
@@ -98,12 +103,20 @@ class FadedEdgeCover extends StatelessWidget {
       height: totalH,
       child: ShaderMask(
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => smoothAlphaGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          from: _padX / totalW,
-          to: (_padX + width * 0.14) / totalW,
-        ).createShader(rect),
+        shaderCallback: (rect) => mirror
+            ? smoothAlphaGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                from: width * 0.86 / totalW,
+                to: width / totalW,
+                invert: true,
+              ).createShader(rect)
+            : smoothAlphaGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                from: _padX / totalW,
+                to: (_padX + width * 0.14) / totalW,
+              ).createShader(rect),
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => smoothAlphaGradient(
@@ -117,7 +130,8 @@ class FadedEdgeCover extends StatelessWidget {
             children: [
               Positioned(
                 top: 0,
-                right: 0,
+                left: mirror ? 0 : null,
+                right: mirror ? null : 0,
                 width: width,
                 height: height,
                 child: Stack(
