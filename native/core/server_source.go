@@ -316,7 +316,7 @@ func (p *serverProvider) doJSON(ctx context.Context, method, address string, hea
 	return decoded, response.StatusCode, nil
 }
 
-func jsonString(value any) string {
+func serverJSONString(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return typed
@@ -407,13 +407,13 @@ func (p *serverProvider) login(ctx context.Context, force bool) error {
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			return errors.New(serverKindLabel(p.config.Kind) + "登录失败：用户名或密码不正确")
 		}
-		token := jsonString(data["AccessToken"])
+		token := serverJSONString(data["AccessToken"])
 		user, _ := data["User"].(map[string]any)
 		if status != http.StatusOK || token == "" {
 			lastErr = fmt.Errorf("%s登录失败（HTTP %d），请检查地址", serverKindLabel(p.config.Kind), status)
 			continue
 		}
-		p.token, p.userID, p.apiBase = token, jsonString(user["Id"]), base
+		p.token, p.userID, p.apiBase = token, serverJSONString(user["Id"]), base
 		return nil
 	}
 	if lastErr != nil {
@@ -450,10 +450,10 @@ func (p *serverProvider) api(ctx context.Context, method, path string, query url
 }
 
 func (p *serverProvider) itemCover(item map[string]any) string {
-	id := jsonString(item["Id"])
+	id := serverJSONString(item["Id"])
 	tags, _ := item["ImageTags"].(map[string]any)
-	if id == "" || jsonString(tags["Primary"]) == "" {
-		if primary := jsonString(item["PrimaryImageItemId"]); primary != "" {
+	if id == "" || serverJSONString(tags["Primary"]) == "" {
+		if primary := serverJSONString(item["PrimaryImageItemId"]); primary != "" {
 			id = primary
 		} else {
 			return ""
@@ -505,19 +505,19 @@ func (p *serverProvider) jellyfinDrama(item map[string]any) Drama {
 	if rating, ok := item["CommunityRating"].(float64); ok && rating > 0 {
 		score = strconv.FormatFloat(rating, 'f', 1, 64)
 	}
-	date := jsonString(item["PremiereDate"])
+	date := serverJSONString(item["PremiereDate"])
 	if len(date) > 10 {
 		date = date[:10]
 	}
-	category := jsonString(item["Type"])
+	category := serverJSONString(item["Type"])
 	switch category {
 	case "Movie":
 		category = "电影"
 	case "Series":
 		category = "剧集"
 	}
-	return p.drama(jsonString(item["Id"]), jsonString(item["Name"]),
-		p.itemCover(item), jsonString(item["Overview"]), episodes,
+	return p.drama(serverJSONString(item["Id"]), serverJSONString(item["Name"]),
+		p.itemCover(item), serverJSONString(item["Overview"]), episodes,
 		category, score, date)
 }
 
@@ -542,12 +542,12 @@ func (p *serverProvider) jellyfinCategories(ctx context.Context) ([]Category, er
 	}
 	categories := []Category{}
 	for _, view := range jsonList(data["Items"]) {
-		collection := jsonString(view["CollectionType"])
+		collection := serverJSONString(view["CollectionType"])
 		if collection == "music" || collection == "livetv" ||
 			collection == "books" || collection == "photos" {
 			continue
 		}
-		if id, name := jsonString(view["Id"]), jsonString(view["Name"]); id != "" && name != "" {
+		if id, name := serverJSONString(view["Id"]), serverJSONString(view["Name"]); id != "" && name != "" {
 			categories = append(categories, Category{ID: id, Name: name})
 		}
 	}
@@ -574,7 +574,7 @@ func (p *serverProvider) jellyfinItems(ctx context.Context, query url.Values) ([
 	items := jsonList(data["Items"])
 	dramas := make([]Drama, 0, len(items))
 	for _, item := range items {
-		if jsonString(item["Id"]) != "" && jsonString(item["Name"]) != "" {
+		if serverJSONString(item["Id"]) != "" && serverJSONString(item["Name"]) != "" {
 			dramas = append(dramas, p.jellyfinDrama(item))
 		}
 	}
@@ -613,8 +613,8 @@ func (p *serverProvider) jellyfinDetail(ctx context.Context, itemID string) (Dra
 		return Drama{}, nil, err
 	}
 	drama := p.jellyfinDrama(item)
-	if jsonString(item["Type"]) != "Series" {
-		title := jsonString(item["Name"])
+	if serverJSONString(item["Type"]) != "Series" {
+		title := serverJSONString(item["Name"])
 		return drama, []Chapter{p.chapter(itemID, itemID, title, 1)}, nil
 	}
 	data, err := p.api(ctx, http.MethodGet,
@@ -633,12 +633,12 @@ func (p *serverProvider) jellyfinDetail(ctx context.Context, itemID string) (Dra
 	})
 	chapters := make([]Chapter, 0, len(episodes))
 	for index, episode := range episodes {
-		episodeID := jsonString(episode["Id"])
+		episodeID := serverJSONString(episode["Id"])
 		if episodeID == "" {
 			continue
 		}
 		season, number := jsonInt(episode["ParentIndexNumber"]), jsonInt(episode["IndexNumber"])
-		title := jsonString(episode["Name"])
+		title := serverJSONString(episode["Name"])
 		if season > 0 && number > 0 {
 			title = fmt.Sprintf("S%dE%d %s", season, number, title)
 		}
@@ -678,7 +678,7 @@ func (p *serverProvider) jellyfinResolve(ctx context.Context, episodeID string) 
 	if len(sources) == 0 {
 		return ProviderMedia{}, errors.New("服务器未返回可播放的媒体源")
 	}
-	session := jsonString(data["PlaySessionId"])
+	session := serverJSONString(data["PlaySessionId"])
 	headers := p.authHeaders()
 	credentials := &MediaCredentials{
 		Origin:  ProviderMediaOrigin(mustParseURL(p.apiBase)),
@@ -687,14 +687,14 @@ func (p *serverProvider) jellyfinResolve(ctx context.Context, episodeID string) 
 	var variants []ProviderMedia
 	var primary ProviderMedia
 	for _, source := range sources {
-		sourceID := jsonString(source["Id"])
-		container := strings.ToLower(jsonString(source["Container"]))
+		sourceID := serverJSONString(source["Id"])
+		container := strings.ToLower(serverJSONString(source["Container"]))
 		if container == "" {
 			container = "mp4"
 		}
 		// Emby 直接给 DirectStreamUrl/TranscodingUrl；
 		// Jellyfin 直链按约定自拼。
-		direct := jsonString(source["DirectStreamUrl"])
+		direct := serverJSONString(source["DirectStreamUrl"])
 		if direct == "" {
 			direct = "/Videos/" + url.PathEscape(episodeID) + "/stream." + container +
 				"?Static=true&MediaSourceId=" + url.QueryEscape(sourceID)
@@ -711,7 +711,7 @@ func (p *serverProvider) jellyfinResolve(ctx context.Context, episodeID string) 
 		} else {
 			variants = append(variants, media)
 		}
-		if transcoding := jsonString(source["TranscodingUrl"]); transcoding != "" {
+		if transcoding := serverJSONString(source["TranscodingUrl"]); transcoding != "" {
 			variants = append(variants, ProviderMedia{
 				Name: "服务器转码", URL: p.absolute(transcoding),
 				Referer: p.apiBase + "/", Credentials: credentials,
@@ -915,9 +915,9 @@ func (p *serverProvider) feiniuLoginLocked(ctx context.Context, force bool) erro
 		}
 	}
 	inner, _ := data["data"].(map[string]any)
-	token := jsonString(inner["token"])
+	token := serverJSONString(inner["token"])
 	if jsonInt(data["code"]) != 0 || token == "" {
-		message := jsonString(data["msg"])
+		message := serverJSONString(data["msg"])
 		if message == "" {
 			message = "用户名或密码不正确"
 		}
@@ -946,10 +946,10 @@ func (p *serverProvider) feiniuAPI(ctx context.Context, method, path string, que
 			}
 			continue
 		}
-		if code == 5000 && strings.Contains(strings.ToLower(jsonString(data["msg"])), "invalid sign") && attempt == 0 {
+		if code == 5000 && strings.Contains(strings.ToLower(serverJSONString(data["msg"])), "invalid sign") && attempt == 0 {
 			continue
 		}
-		message := jsonString(data["msg"])
+		message := serverJSONString(data["msg"])
 		if message == "" {
 			message = fmt.Sprintf("HTTP %d", status)
 		}
@@ -959,13 +959,13 @@ func (p *serverProvider) feiniuAPI(ctx context.Context, method, path string, que
 }
 
 func (p *serverProvider) feiniuCover(item map[string]any) string {
-	poster := jsonString(item["poster"])
+	poster := serverJSONString(item["poster"])
 	if poster == "" {
-		poster = jsonString(item["posters"])
+		poster = serverJSONString(item["posters"])
 	}
 	if poster == "" {
 		if list, ok := item["posters"].([]any); ok && len(list) > 0 {
-			poster = jsonString(list[0])
+			poster = serverJSONString(list[0])
 		}
 	}
 	if poster == "" {
@@ -979,29 +979,29 @@ func (p *serverProvider) feiniuCover(item map[string]any) string {
 
 func (p *serverProvider) feiniuDrama(item map[string]any) Drama {
 	episodes := jsonInt(item["number_of_episodes"])
-	score := jsonString(item["vote_average"])
-	date := jsonString(item["release_date"])
+	score := serverJSONString(item["vote_average"])
+	date := serverJSONString(item["release_date"])
 	if date == "" {
-		date = jsonString(item["air_date"])
+		date = serverJSONString(item["air_date"])
 	}
 	if len(date) > 10 {
 		date = date[:10]
 	}
-	category := jsonString(item["ancestor_category"])
+	category := serverJSONString(item["ancestor_category"])
 	if category == "" {
-		switch jsonString(item["type"]) {
+		switch serverJSONString(item["type"]) {
 		case "Movie":
 			category = "电影"
 		case "TV":
 			category = "剧集"
 		}
 	}
-	title := jsonString(item["title"])
+	title := serverJSONString(item["title"])
 	if title == "" {
-		title = jsonString(item["tv_title"])
+		title = serverJSONString(item["tv_title"])
 	}
-	return p.drama(jsonString(item["guid"]), title, p.feiniuCover(item),
-		jsonString(item["overview"]), episodes, category, score, date)
+	return p.drama(serverJSONString(item["guid"]), title, p.feiniuCover(item),
+		serverJSONString(item["overview"]), episodes, category, score, date)
 }
 
 func (p *serverProvider) feiniuCategories(ctx context.Context) ([]Category, error) {
@@ -1014,10 +1014,10 @@ func (p *serverProvider) feiniuCategories(ctx context.Context) ([]Category, erro
 	}
 	categories := []Category{}
 	for _, library := range jsonList(data) {
-		id := jsonString(library["guid"])
-		name := jsonString(library["name"])
+		id := serverJSONString(library["guid"])
+		name := serverJSONString(library["name"])
 		if name == "" {
-			name = jsonString(library["title"])
+			name = serverJSONString(library["title"])
 		}
 		if id != "" && name != "" {
 			categories = append(categories, Category{ID: id, Name: name})
@@ -1046,7 +1046,7 @@ func (p *serverProvider) feiniuCatalog(ctx context.Context, page int, category s
 	items := jsonList(root["list"])
 	dramas := make([]Drama, 0, len(items))
 	for _, item := range items {
-		if jsonString(item["guid"]) != "" {
+		if serverJSONString(item["guid"]) != "" {
 			dramas = append(dramas, p.feiniuDrama(item))
 		}
 	}
@@ -1062,7 +1062,7 @@ func (p *serverProvider) feiniuDetail(ctx context.Context, itemID string) (Drama
 	}
 	item, _ := data.(map[string]any)
 	drama := p.feiniuDrama(item)
-	if jsonString(item["type"]) != "TV" {
+	if serverJSONString(item["type"]) != "TV" {
 		return drama, []Chapter{p.chapter(itemID, itemID, drama.Title, 1)}, nil
 	}
 	// 剧集：季列表 → 每季集列表；接口形状随版本略有
@@ -1071,7 +1071,7 @@ func (p *serverProvider) feiniuDetail(ctx context.Context, itemID string) (Drama
 	if seasonsData, err := p.feiniuAPI(ctx, http.MethodGet,
 		"/season/list/"+url.PathEscape(itemID), nil, nil); err == nil {
 		for _, season := range jsonList(seasonsData) {
-			seasonID := jsonString(season["guid"])
+			seasonID := serverJSONString(season["guid"])
 			if seasonID == "" {
 				continue
 			}
@@ -1081,13 +1081,13 @@ func (p *serverProvider) feiniuDetail(ctx context.Context, itemID string) (Drama
 				continue
 			}
 			for _, episode := range jsonList(episodesData) {
-				episodeID := jsonString(episode["guid"])
+				episodeID := serverJSONString(episode["guid"])
 				if episodeID == "" {
 					continue
 				}
 				seasonNumber := jsonInt(episode["season_number"])
 				number := jsonInt(episode["episode_number"])
-				title := jsonString(episode["title"])
+				title := serverJSONString(episode["title"])
 				if seasonNumber > 0 && number > 0 {
 					title = fmt.Sprintf("S%dE%d %s", seasonNumber, number, title)
 				}
@@ -1109,10 +1109,10 @@ func (p *serverProvider) feiniuDetail(ctx context.Context, itemID string) (Drama
 		if err == nil {
 			root, _ := listData.(map[string]any)
 			for _, episode := range jsonList(root["list"]) {
-				episodeID := jsonString(episode["guid"])
+				episodeID := serverJSONString(episode["guid"])
 				if episodeID != "" {
 					chapters = append(chapters, p.chapter(itemID, episodeID,
-						jsonString(episode["title"]), len(chapters)+1))
+						serverJSONString(episode["title"]), len(chapters)+1))
 				}
 			}
 		}
@@ -1130,7 +1130,7 @@ func (p *serverProvider) feiniuResolve(ctx context.Context, episodeID string) (P
 		return ProviderMedia{}, err
 	}
 	info, _ := data.(map[string]any)
-	mediaGUID := jsonString(info["media_guid"])
+	mediaGUID := serverJSONString(info["media_guid"])
 	if mediaGUID == "" {
 		return ProviderMedia{}, errors.New("飞牛未返回可播放的媒体文件")
 	}
@@ -1160,11 +1160,11 @@ func (p *serverProvider) feiniuResolve(ctx context.Context, episodeID string) (P
 		}); err == nil {
 		stream, _ := streamData.(map[string]any)
 		for _, quality := range jsonList(stream["direct_link_qualities"]) {
-			address := jsonString(quality["url"])
+			address := serverJSONString(quality["url"])
 			if address == "" {
 				continue
 			}
-			name := jsonString(quality["resolution"])
+			name := serverJSONString(quality["resolution"])
 			if name == "" {
 				name = "直链"
 			}
@@ -1220,7 +1220,7 @@ func (p *serverProvider) Search(ctx context.Context, page int, query string) ([]
 			rows = jsonList(root["list"])
 		}
 		for _, item := range rows {
-			if jsonString(item["guid"]) != "" {
+			if serverJSONString(item["guid"]) != "" {
 				dramas = append(dramas, p.feiniuDrama(item))
 			}
 		}
