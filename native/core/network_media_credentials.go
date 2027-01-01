@@ -15,6 +15,9 @@ type MediaCredentials struct {
 	Referer   string
 	UserAgent string
 	Expires   time.Time
+	// Headers 是同源才注入的鉴权头（私有服务器 token/
+	// 签名）；跨源重定向不带，防凭据外泄。
+	Headers map[string]string
 
 	OmitFetchMetadata bool
 }
@@ -56,7 +59,12 @@ func (credentials *MediaCredentials) apply(request *http.Request) error {
 		if !credentials.Expires.IsZero() && !time.Now().Before(credentials.Expires) {
 			return errors.New("播放凭证已过期，请重新解析播放")
 		}
-		request.Header.Set("Cookie", credentials.Cookie)
+		if credentials.Cookie != "" {
+			request.Header.Set("Cookie", credentials.Cookie)
+		}
+		for name, value := range credentials.Headers {
+			request.Header.Set(name, value)
+		}
 	}
 	return nil
 }

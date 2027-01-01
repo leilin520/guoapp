@@ -25,6 +25,7 @@ import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
+import 'server_sources.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -374,6 +375,22 @@ abstract class AppRepository {
     String expectedId = '',
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
   Future<bool> updateBundledModules() async => false;
+
+  /// 私有影视服务器（飞牛/Jellyfin/Emby）：列表不带密码。
+  Future<List<MediaServerConfig>> servers() async => const [];
+
+  /// 保存服务器：Go 侧先登录验证，通过才落盘注册为站源。
+  /// 返回媒体库数量与可选警告。
+  Future<({int libraries, String warning})> saveServer(
+    MediaServerConfig config,
+  ) async => throw AppFailure(tr('当前环境不支持服务器'));
+
+  Future<void> deleteServer(String id) async =>
+      throw AppFailure(tr('当前环境不支持服务器'));
+
+  /// 全量备份带服务器完整配置（含凭据）；普通备份不带。
+  Future<List<Map<String, Object?>>> exportServers() async => const [];
+  Future<void> importServers(List<Object?> servers) async {}
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(String source, String query) async =>
       const [];
@@ -1441,6 +1458,59 @@ class NativeRepository extends AppRepository {
       return true;
     }
     return false;
+  }
+
+  List<MediaServerConfig> _serverRows(Object? rows) => [
+    for (final row in rows as List? ?? const [])
+      if (row is Map)
+        MediaServerConfig.fromJson(Map<String, dynamic>.from(row)),
+  ];
+
+  @override
+  Future<List<MediaServerConfig>> servers() async {
+    final result = await _call({'action': 'servers'});
+    _installSources(result['sources']);
+    return _serverRows(result['servers']);
+  }
+
+  @override
+  Future<({int libraries, String warning})> saveServer(
+    MediaServerConfig config,
+  ) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'saveServer',
+      'server': config.toJson(),
+    });
+    _installSources(result['sources']);
+    return (
+      libraries: result['libraries'] as int? ?? 0,
+      warning: result['warning'] as String? ?? '',
+    );
+  }
+
+  @override
+  Future<void> deleteServer(String id) async {
+    _adminPermission();
+    final result = await _call({'action': 'deleteServer', 'source': id});
+    _installSources(result['sources']);
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> exportServers() async {
+    _adminPermission();
+    final result = await _call({'action': 'exportServers'});
+    return [
+      for (final row in result['servers'] as List? ?? const [])
+        if (row is Map) Map<String, Object?>.from(row),
+    ];
+  }
+
+  @override
+  Future<void> importServers(List<Object?> servers) async {
+    _adminPermission();
+    final result = await _call({'action': 'importServers', 'server': servers});
+    _installSources(result['sources']);
   }
 
   @override

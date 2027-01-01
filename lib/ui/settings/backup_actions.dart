@@ -67,6 +67,7 @@ Future<String?> exportFullBackupFile(
   final backup = await store.exportFullBackup(
     modules: modules,
     modulePackages: [for (final item in exported.items) item.toJson()],
+    servers: await repository.exportServers(),
   );
   final saved = await _runFilePicker(
     () => FilePicker.saveFile(
@@ -238,6 +239,10 @@ List<String> _backupContentsLines(
           : tr('备份内的模块：{0}。', [packageNames]),
     if (hasLive)
       tr('包含 {0} 个直播源，将替换本机现有直播源。', [liveCount]),
+    if (data['servers'] is List && (data['servers'] as List).isNotEmpty)
+      tr('包含 {0} 个私有服务器（含登录凭据），将替换本机现有服务器。', [
+        (data['servers'] as List).length,
+      ]),
   ];
 }
 
@@ -308,6 +313,11 @@ Future<String?> _restoreBackupContent(
   }
   try {
     await store.importBackup(content, installedModuleIds: installed);
+    // 全量备份的私有服务器在记录导入后写回 Go 侧并注册；
+    // 旧备份没有 servers 键则保留本机现有服务器。
+    if (data['servers'] is List) {
+      await repository.importServers(data['servers'] as List);
+    }
   } catch (failure) {
     // 模块先装（恢复后管理员可能锁定，装不了）；记录
     // 导入失败时模块已装好，提示里说清，修好后重导即可。

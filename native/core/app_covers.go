@@ -784,6 +784,19 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 	}
 	request.Header.Set("User-Agent", UserAgent)
 	request.Header.Set("Referer", referer)
+	// 私有服务器封面需鉴权头（token/authx 现算注入，
+	// URL 本身不带凭据）。
+	if cache.downloader != nil && source != "" {
+		if provider, ok := cache.downloader.provider(source); ok {
+			if headerProvider, ok := providerAs[CoverHeaderProvider](provider); ok {
+				for name, value := range headerProvider.CoverHeaders(address) {
+					if validHeaderName(name) && validHeaderValue(value, 8192) {
+						request.Header.Set(name, value)
+					}
+				}
+			}
+		}
+	}
 	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5")
 	request.Header.Set("Sec-Fetch-Mode", "no-cors")
 	request.Header.Set("Sec-Fetch-Dest", "image")

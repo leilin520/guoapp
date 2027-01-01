@@ -18,6 +18,10 @@ import '../widgets/choice_panel.dart';
 /// convertedFrom 标记，仍按 id 前缀分，重新导入后进 TVBOX。
 String sourceGroupOf(SourceSite source) {
   final id = source.id;
+  if (source.convertedFrom.toLowerCase() == 'server' ||
+      id.startsWith('srv-')) {
+    return tr('服务器');
+  }
   if (source.convertedFrom.toLowerCase() == 'tvbox' ||
       RegExp(r'^jar[0-9a-f]{12}$').hasMatch(id)) {
     return 'TVBOX';
@@ -35,7 +39,7 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   final value = await showChoicePanel<String>(
     context: anchor,
     title: tr('全部站源'),
-    filters: [tr('全部站源'), 'guo', 'cms', 'js/py', 'TVBOX'],
+    filters: [tr('全部站源'), 'guo', 'cms', 'js/py', 'TVBOX', tr('服务器')],
     options: [
       for (final source in store.sources)
         ChoiceOption(source.id, source.name, group: sourceGroupOf(source)),

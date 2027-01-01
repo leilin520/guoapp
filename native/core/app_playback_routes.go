@@ -92,6 +92,16 @@ func sanitizeMediaCredentials(in *MediaCredentials) *MediaCredentials {
 	if !validHeaderValue(out.UserAgent, 1024) {
 		out.UserAgent = ""
 	}
+	if len(out.Headers) > 0 {
+		headers := make(map[string]string, len(out.Headers))
+		for name, value := range out.Headers {
+			if validHeaderName(name) && validHeaderValue(value, 8192) &&
+				len(headers) < 16 {
+				headers[name] = value
+			}
+		}
+		out.Headers = headers
+	}
 	out.Referer = sanitizeReferer(out.Referer)
 	if origin, err := url.Parse(strings.TrimSpace(out.Origin)); err != nil ||
 		(origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" ||

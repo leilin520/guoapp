@@ -21,6 +21,7 @@ import '../live/live_page.dart';
 import '../settings/settings_rows.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_install.dart';
+import 'server_tab.dart';
 import '../settings/source_account_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
@@ -36,8 +37,8 @@ class ModulesPage extends StatefulWidget {
   /// 打开时落在哪个标签（底栏直播无源引导直达 IPTV 标签）。
   final int initialTab;
 
-  /// IPTV 标签下标：已安装/在线仓库/内置/手动/TVBOX/IPTV。
-  static const iptvTabIndex = 5;
+  /// IPTV 标签下标：已安装/在线仓库/内置/手动/TVBOX/服务器/IPTV。
+  static const iptvTabIndex = 6;
 
   @override
   State<ModulesPage> createState() => _ModulesPageState();
@@ -80,6 +81,7 @@ List<String> get _tabLabels => [
   tr('内置'),
   tr('手动'),
   'TVBOX',
+  tr('服务器'),
   'IPTV',
 ];
 
@@ -1329,6 +1331,9 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
+  /// 服务器标签：飞牛影视/Jellyfin/Emby 私有影视服务器。
+  Widget _serverTab() => ServerTab(canEdit: _canInstall);
+
   /// IPTV 标签：直播源与频道管理（图册/列表切换、添加、
   /// 刷新/删除都在 LivePage 工具行与源管理弹窗里）。
   Widget _iptvTab() => LivePage(store: _store, embedded: true);
@@ -1373,6 +1378,7 @@ class _ModulesPageState extends State<ModulesPage>
             _catalogTab(bundled: true),
             _manualTab(),
             _tvboxTab(),
+            _serverTab(),
             _iptvTab(),
           ],
         ),
@@ -1386,6 +1392,7 @@ class _ModulesPageState extends State<ModulesPage>
     2 => _catalogTab(bundled: true),
     3 => _manualTab(),
     4 => _tvboxTab(),
+    5 => _serverTab(),
     _ => _iptvTab(),
   };
 

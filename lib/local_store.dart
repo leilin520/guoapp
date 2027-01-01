@@ -2145,9 +2145,11 @@ class LocalStore extends ChangeNotifier {
   Future<({String content, List<String> warnings})> exportFullBackup({
     Iterable<String> modules = const [],
     List<Map<String, Object?>> modulePackages = const [],
+    List<Map<String, Object?>> servers = const [],
   }) => _buildBackup(
     modules: modules,
     modulePackages: modulePackages,
+    servers: servers,
     full: true,
   );
 
@@ -2307,6 +2309,7 @@ class LocalStore extends ChangeNotifier {
   Future<({String content, List<String> warnings})> _buildBackup({
     Iterable<String> modules = const [],
     List<Map<String, Object?>> modulePackages = const [],
+    List<Map<String, Object?>> servers = const [],
     bool full = false,
   }) async {
     await _writes.catchError((Object _) {});
@@ -2446,6 +2449,9 @@ class LocalStore extends ChangeNotifier {
       // 整份全量备份；导出前按校验口径截断（仅展示用）。
       // id 非法/重复/包体缺失的行跳过单项并提示，不整份失败。
       if (full) 'modulePackages': _cleanModulePackages(modulePackages, warnings),
+      // 私有服务器完整配置（含凭据）只进全量备份，
+      // 与模块本体同档；普通备份不带。
+      if (full && servers.isNotEmpty) 'servers': servers.take(100).toList(),
       'libraries': libraries,
     });
     final limit = full ? fullBackupMaxBytes : backupMaxBytes;
@@ -2624,6 +2630,26 @@ class LocalStore extends ChangeNotifier {
             bytes[2] != 0x03 ||
             bytes[3] != 0x04) {
           throw FormatException(tr('备份模块包无效'));
+        }
+      }
+    }
+    // 全量备份的私有服务器配置（含凭据）：结构校验，
+    // 具体地址/类型由 Go 侧导入时再归一，坏行跳过。
+    if (data['servers'] case final Object servers) {
+      if (servers is! List || servers.length > 100) {
+        throw FormatException(tr('备份服务器配置无效'));
+      }
+      for (final row in servers) {
+        if (row is! Map ||
+            row['kind'] is! String ||
+            row['address'] is! String ||
+            (row['address'] as String).length > 2048 ||
+            row['username'] is! String ||
+            (row['username'] as String).length > 512 ||
+            (row['password'] != null &&
+                (row['password'] is! String ||
+                    (row['password'] as String).length > 4096))) {
+          throw FormatException(tr('备份服务器配置无效'));
         }
       }
     }

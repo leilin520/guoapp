@@ -103,6 +103,7 @@ type nativeInput struct {
 	Version         string                  `json:"version"`
 	Since           string                  `json:"since"`
 	Account         json.RawMessage         `json:"account"`
+	Server          json.RawMessage         `json:"server"`
 	Device          string                  `json:"device"`
 	File            string                  `json:"file"`
 	URL             string                  `json:"url"`
@@ -497,6 +498,16 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.installModulePackage(input.Package, input.Source)
 	case "updateBundledModules":
 		return engine.updateBundledModules(ctx)
+	case "servers":
+		return engine.serverList(), nil
+	case "saveServer":
+		return engine.saveServer(ctx, input.Server)
+	case "deleteServer":
+		return engine.deleteServer(input.Source)
+	case "exportServers":
+		return engine.exportServers(), nil
+	case "importServers":
+		return engine.importServers(input.Server)
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":

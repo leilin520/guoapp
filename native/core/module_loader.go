@@ -465,6 +465,7 @@ func (d *Downloader) loadModules() {
 	clear(loadedModules.ids)
 	d.installBundledModulesLocked()
 	d.registerHongguoLocked()
+	d.registerServersLocked()
 	entries, err := os.ReadDir(d.moduleRoot())
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {

@@ -223,6 +223,13 @@ type CoverDecryptProvider interface {
 	CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error)
 }
 
+// CoverHeaderProvider 是封面需鉴权头的源（私有服务器：
+// Jellyfin/Emby token、飞牛 authx 签名）：封面 URL 不带
+// token，下载时由 provider 现算请求头注入。
+type CoverHeaderProvider interface {
+	CoverHeaders(address string) map[string]string
+}
+
 // ComicPage 是漫画/图集一章里的一页图片。Bands>1 表示图片
 // 被横向切成 Bands 条乱序（条序颠倒），阅读器须还原。
 type ComicPage struct {
