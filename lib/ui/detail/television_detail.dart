@@ -170,7 +170,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       (widget.onOtherFollows == null ? 0 : 1) +
       1 + // 换源（原简介按钮，lei 2026-12-31）
       (widget.touchMode && widget.onDownload != null ? 1 : 0) +
-      (widget.touchMode && widget.onRefresh != null ? 1 : 0);
+      (widget.onRefresh != null ? 1 : 0); // 电视也加刷新（lei 2027-01-01）
 
   int get _seasonIndex =>
       _season ??
@@ -494,13 +494,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   bool _focused(_Row row) => _focus.hasPrimaryFocus && _row == row;
 
-  /// 电视封面宽（lei 2026-12-31 改版）：左抵屏大封面，
+  /// 电视封面宽（lei 2027-01-01 再适当放大）：左抵屏大封面，
   /// 按屏高封顶，头部+选集仍一屏可见。
   double get _tvCoverWidth {
     final size = MediaQuery.sizeOf(context);
     return math
-        .min(size.width * .24, size.height * .58 / 1.5)
-        .clamp(220.0, 380.0);
+        .min(size.width * .26, size.height * .62 / 1.5)
+        .clamp(230.0, 410.0);
   }
 
   /// 电视详情左上大封面：抵拢左边/上边屏幕，右边与下边
@@ -640,9 +640,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         // 封面左缘到 80、与按钮留 26 间隔；真电视无返回键，
         // 保持 _inset 不变（选集网格等下方内容也不动）。
         padding: EdgeInsets.fromLTRB(
-          // 电视剧名/简介/按钮在左封面右侧（可伸进右边
-          // 渐隐区一点）；选集等下方行左右位置不变。
-          widget.touchMode ? _inset + 32 : _tvCoverWidth * .88 + 24,
+          // 电视剧名/简介/按钮在左封面右侧：封面实心区约
+          // 到宽的 86%（右 14% 羽化），信息与封面距离留
+          // _inset，与信息右边到屏幕边缘距离一致
+          // （lei 2027-01-01）；选集等下方行左右不变。
+          widget.touchMode ? _inset + 32 : _tvCoverWidth * .86 + _inset,
           0,
           _inset,
           0,
@@ -1087,7 +1089,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         20.0,
         _switchSource,
       ),
-      // 平板横向补下载/刷新（追加在末尾，不打乱已有顺序）。
+      // 平板横向补下载；刷新平板/电视都有（lei 2027-01-01，
+      // 追加在末尾，不打乱已有顺序）。
       if (widget.onDownload case final onDownload? when widget.touchMode)
         (
           Icons.download_rounded,
@@ -1096,7 +1099,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           onDownload,
         ),
-      if (widget.onRefresh case final onRefresh? when widget.touchMode)
+      if (widget.onRefresh case final onRefresh?)
         (
           Icons.refresh_rounded,
           tr('刷新'),
@@ -1114,12 +1117,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       // 电视按钮一行（lei 2026-12-31）：播放略大，其余
       // 同高排在一行；下载按钮电视不出现（见 _actionItems）。
       final big = !widget.touchMode && index == 0;
-      // 电视收藏按钮删文字只留图标（lei 2026-12-30，同桌面）；
-      // 电视换源按钮同样删“换源”二字只留图标（lei
-      // 2026-12-31）。平板保留文字。语义/tooltip 仍报状态。
-      final iconOnly =
-          !widget.touchMode &&
-          (index == 1 || icon == Icons.swap_horiz_rounded);
+      // 电视按钮文字加上（lei 2027-01-01， supersede
+      // 2026-12-30/31 纯图标）：收藏/换源/刷新都带文字。
       return Builder(
         builder: (context) {
           final focused = _focused(_Row.actions) && _action == index;
@@ -1134,17 +1133,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             height: widget.touchMode ? 40 : 48,
             padding: big ? 40 : padding,
             onTap: () => _tap(_Row.actions, index, anchor: context),
-            child: iconOnly
-                ? Tooltip(
-                    message: label,
-                    child: Semantics(
-                      label: label,
-                      button: true,
-                      excludeSemantics: true,
-                      child: Icon(icon, size: 20, color: color),
-                    ),
-                  )
-                : Row(
+            child: Row(
                     mainAxisSize: MainAxisSize.min,
                     spacing: big ? 10 : 8,
                     children: [

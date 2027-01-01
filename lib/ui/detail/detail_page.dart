@@ -1776,7 +1776,7 @@ class _DetailPageState extends State<DetailPage> {
             : MediaQuery.paddingOf(context).top + 26,
         bottomInset: _padDockExtent,
         onDownload: touch && _canDownload && _ready ? _download : null,
-        onRefresh: touch && !details.loading ? _refresh : null,
+        onRefresh: !details.loading ? _refresh : null, // 电视详情也加刷新按钮
         status: _episodeStatus(details, autofocus: true),
         onResume: _ready
             ? () => _play(details.resumeIndex, resume: true)
