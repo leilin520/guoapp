@@ -68,6 +68,9 @@ type LibraryDrama struct {
 	Tags           []string `json:"tags,omitempty"`
 	ReleaseStatus  string   `json:"releaseStatus,omitempty"`
 	Badge          string   `json:"badge,omitempty"`
+	ContentKind    string   `json:"contentKind,omitempty"`
+	Images         []string `json:"images,omitempty"`
+	Content        string   `json:"content,omitempty"`
 }
 
 type nativeInput struct {
@@ -258,7 +261,9 @@ func NativeNormalize(drama Drama) LibraryDrama {
 		Description: FirstNonEmpty(drama.Desc, drama.Intro), Cover: cover, Episodes: episodes,
 		Category: nativeDramaCategory(drama), VIP: drama.VIP,
 		Heat: drama.Heat, Views: drama.Views, OnlineDate: ProviderReleaseDate(drama.OnlineDate), Score: NativeDramaScore(drama.Score),
-		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge}
+		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge,
+		ContentKind: nativeContentKind(drama), Images: nativeImageList(drama.Images),
+		Content: strings.TrimSpace(drama.Content)}
 }
 
 func NativeDramaScore(score string) string {
@@ -280,6 +285,81 @@ func nativeDramaCategory(drama Drama) string {
 		return drama.ChannelName
 	}
 	return ""
+}
+
+// nativeContentKind 识别混合内容类型：模块显式 contentKind
+// 优先，其次分类名/徽标关键词（通用，不绑某个源）。
+// 漫剧/动漫是视频，先判视频词再判漫画，避免误分。
+func nativeContentKind(drama Drama) string {
+	switch strings.ToLower(strings.TrimSpace(drama.ContentKind)) {
+	case "video", "gallery", "text", "audio", "comic":
+		return strings.ToLower(strings.TrimSpace(drama.ContentKind))
+	case "image", "photo", "picture":
+		return "gallery"
+	case "manga":
+		return "comic"
+	case "novel", "book", "article":
+		return "text"
+	case "radio", "music", "podcast":
+		return "audio"
+	}
+	label := nativeDramaCategory(drama) + " " + drama.Badge
+	lower := strings.ToLower(label)
+	contains := func(words ...string) bool {
+		for _, word := range words {
+			if strings.Contains(label, word) || strings.Contains(lower, word) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case contains("电台", "電台", "音频", "音頻", "有声", "有聲", "广播", "廣播", "听书", "聽書", "radio", "audio", "podcast"):
+		return "audio"
+	case contains("图文", "圖文", "写真", "寫真", "图集", "圖集", "相册", "相冊", "gallery", "photo"):
+		return "gallery"
+	case contains("阅读", "閱讀", "小说", "小說", "文章", "文本", "novel", "book"):
+		return "text"
+	case contains("漫剧", "動漫", "动漫", "影视", "點播", "点播", "电影", "電視", "电视", "短剧", "综艺", "綜藝"):
+		return "video"
+	case contains("漫画", "漫畫", "manga", "comic"):
+		return "comic"
+	}
+	return "video"
+}
+
+// nativeImageList 把模块 images（字符串/对象数组）归一成
+// http(s) URL 列表，限量去重。
+func nativeImageList(value any) []string {
+	var out []string
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(item any) {
+		if len(out) >= 500 {
+			return
+		}
+		switch v := item.(type) {
+		case []any:
+			for _, entry := range v {
+				walk(entry)
+			}
+		case []string:
+			for _, entry := range v {
+				walk(entry)
+			}
+		default:
+			text := NativeText(item)
+			if strings.HasPrefix(text, "//") {
+				text = "https:" + text
+			}
+			if IsProviderHTTPMediaURL(text) && !seen[text] {
+				seen[text] = true
+				out = append(out, text)
+			}
+		}
+	}
+	walk(value)
+	return out
 }
 
 // migrateLegacy 为 true 时（iOS 专属下载目录），旧默认目录
@@ -803,16 +883,46 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if len(chapters) == 0 && len(lines) > 0 {
 		chapters = lines[0].Chapters
 	}
+	kind := nativeContentKind(raw)
+	if kind == "video" && drama.ContentKind != "" && drama.ContentKind != "video" {
+		kind = drama.ContentKind
+	}
 	if len(chapters) == 0 {
-		if p.Descriptor().Comic {
+		if kind != "video" {
+			// 图文/阅读/写真/漫画详情没给章节：合成一章，
+			// 阅读器取 images/content（没有则兜底封面+简介）。
+			title := "内容"
+			if kind == "text" {
+				title = "阅读"
+			}
+			chapters = []Chapter{{ID: drama.ID + ":1", Source: source,
+				Title: title, ContentKind: kind,
+				Images: raw.Images, Content: raw.Content}}
+		} else if p.Descriptor().Comic {
 			return nil, errors.New("该漫画暂时没有可读的章节")
+		} else {
+			return nil, errors.New("该剧暂时没有可播放的分集")
 		}
-		return nil, errors.New("该剧暂时没有可播放的分集")
+	}
+	for i := range chapters {
+		if chapters[i].ContentKind == "" {
+			chapters[i].ContentKind = kind
+		}
+		if kind == "audio" && chapters[i].MediaType == "" {
+			chapters[i].MediaType = "audio"
+		}
 	}
 	if raw.ID == drama.ID {
 		drama = MergeNativeDrama(drama, NativeNormalize(raw))
 	}
 	drama.Source, drama.SourceID, drama.Episodes = source, sourceID, len(chapters)
+	drama.ContentKind = kind
+	if len(drama.Images) == 0 {
+		drama.Images = nativeImageList(raw.Images)
+	}
+	if drama.Content == "" {
+		drama.Content = strings.TrimSpace(raw.Content)
+	}
 	if p.Descriptor().KeepDetailEpisodes {
 		drama.Episodes = max(drama.Episodes, NativeNormalize(raw).Episodes)
 	}

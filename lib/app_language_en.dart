@@ -1651,4 +1651,8 @@ const englishTexts = <String, String>{
   '当前环境不支持服务器': 'Servers are not supported in this environment',
   '备份服务器配置无效': 'Invalid server configuration in backup',
   '包含 {0} 个私有服务器（含登录凭据），将替换本机现有服务器。': 'Includes {0} private servers (with sign-in credentials), replacing the servers on this device.',
+  '飞牛影视应用内的账号': 'Account in the Feiniu Video app',
+  '服务器账号': 'Server account',
+  '服务器密码': 'Server password',
+  '该内容暂时没有可读的正文': 'No readable text for this item yet',
 };

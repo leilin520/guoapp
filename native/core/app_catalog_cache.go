@@ -328,6 +328,15 @@ func MergeNativeDrama(previous, fresh LibraryDrama) LibraryDrama {
 	if fresh.Badge == "" {
 		fresh.Badge = previous.Badge
 	}
+	if fresh.ContentKind == "" || fresh.ContentKind == "video" && previous.ContentKind != "" && previous.ContentKind != "video" {
+		fresh.ContentKind = previous.ContentKind
+	}
+	if len(fresh.Images) == 0 {
+		fresh.Images = previous.Images
+	}
+	if fresh.Content == "" {
+		fresh.Content = previous.Content
+	}
 	return fresh
 }
 

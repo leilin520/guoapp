@@ -197,6 +197,28 @@ Map<String, dynamic> _jsonMap(Object? value) => value is Map<String, dynamic>
     ? value
     : Map<String, dynamic>.from(value as Map);
 
+String _contentKind(Map<String, dynamic> json) {
+  final kind = json['contentKind'] as String? ?? '';
+  if (const {'video', 'gallery', 'text', 'audio', 'comic'}.contains(kind)) {
+    return kind;
+  }
+  // 旧缓存/旧源没有 contentKind：按分类名/徽标兜底识别。
+  final label = '${json['category'] ?? ''} ${json['badge'] ?? ''}';
+  bool has(List<String> words) => words.any(label.contains);
+  if (has(['电台', '電台', '音频', '音頻', '有声', '有聲', '广播', '廣播'])) {
+    return 'audio';
+  }
+  if (has(['图文', '圖文', '写真', '寫真', '图集', '圖集', '相册', '相冊'])) {
+    return 'gallery';
+  }
+  if (has(['阅读', '閱讀', '小说', '小說', '文章', '文本'])) return 'text';
+  if (has(['漫剧', '动漫', '動漫', '影视', '点播', '點播', '电影', '电视', '電視', '短剧'])) {
+    return 'video';
+  }
+  if (has(['漫画', '漫畫'])) return 'comic';
+  return 'video';
+}
+
 class Drama {
   const Drama({
     required this.id,
@@ -215,6 +237,9 @@ class Drama {
     this.tags = const [],
     this.releaseStatus = '',
     this.badge = '',
+    this.contentKind = 'video',
+    this.images = const [],
+    this.content = '',
   }) : vipStatus = vip;
   final String id;
   final String source;
@@ -233,6 +258,17 @@ class Drama {
   final List<String> tags;
   final String releaseStatus;
   final String badge;
+
+  /// 混合内容类型（lei 2027-01-02）：video/gallery/text/
+  /// audio/comic。Go 侧按模块显式字段或分类名识别。
+  final String contentKind;
+  final List<String> images;
+  final String content;
+  bool get isGallery => contentKind == 'gallery';
+  bool get isText => contentKind == 'text';
+  bool get isAudio => contentKind == 'audio';
+  bool get isComicContent => contentKind == 'comic';
+  bool get isReaderContent => isGallery || isText || isComicContent;
   String get releaseLabel => switch (releaseStatus) {
     'finished' || 'completed' => tr('已完结'),
     'ongoing' => tr('连载中'),
@@ -262,6 +298,12 @@ class Drama {
     tags: (json['tags'] as List? ?? const []).whereType<String>().toList(),
     releaseStatus: json['releaseStatus'] as String? ?? '',
     badge: json['badge'] as String? ?? '',
+    contentKind: _contentKind(json),
+    images: (json['images'] as List? ?? const [])
+        .whereType<String>()
+        .where((url) => url.isNotEmpty)
+        .toList(),
+    content: json['content'] as String? ?? '',
   );
   Map<String, dynamic> toJson() => {
     'metadataSchema': 1,
@@ -281,6 +323,9 @@ class Drama {
     'tags': tags,
     'releaseStatus': releaseStatus,
     'badge': badge,
+    'contentKind': contentKind,
+    'images': images,
+    'content': content,
   };
 
   Drama merge(Drama fresh) {
@@ -324,6 +369,11 @@ class Drama {
           ? releaseStatus
           : fresh.releaseStatus,
       badge: fresh.badge.isEmpty ? badge : fresh.badge,
+      contentKind: fresh.contentKind == 'video' && contentKind != 'video'
+          ? contentKind
+          : fresh.contentKind,
+      images: fresh.images.isEmpty ? images : fresh.images,
+      content: fresh.content.isEmpty ? content : fresh.content,
     );
   }
 }
@@ -337,7 +387,7 @@ class Episode {
           : fallback,
       vip = raw['vip'] == true,
       vertical = raw['vertical'] as bool?,
-      audio = raw['mediaType'] == 'audio';
+      audio = raw['mediaType'] == 'audio' || raw['contentKind'] == 'audio';
   final Map<String, dynamic> raw;
   final String id;
   final String title;

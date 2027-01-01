@@ -52,6 +52,13 @@ type Drama struct {
 	OnlineDate        string             `json:"onlineDate,omitempty"`
 	Tags              []string           `json:"tags,omitempty"`
 	ReleaseStatus     string             `json:"releaseStatus,omitempty"`
+	// 混合内容源（lei 2027-01-02）：同一源里影视/图文/阅读/
+	// 电台/写真/漫画并存。contentKind: video/gallery/text/
+	// audio/comic；images/content 为图集页与正文，模块可
+	// 直接带出，不带则宿主按分类名识别、阅读器兜底封面。
+	ContentKind       string             `json:"contentKind,omitempty"`
+	Images            any                `json:"images,omitempty"`
+	Content           string             `json:"content,omitempty"`
 	SortMetadata      *sortMetadataState `json:"sortMetadata,omitempty"`
 }
 
@@ -77,6 +84,9 @@ type Chapter struct {
 	Referer        string          `json:"referer,omitempty"`
 	Vertical       *bool           `json:"vertical,omitempty"`
 	MediaType      string          `json:"mediaType,omitempty"`
+	ContentKind    string          `json:"contentKind,omitempty"`
+	Images         any             `json:"images,omitempty"`
+	Content        string          `json:"content,omitempty"`
 }
 
 func (c Chapter) EpisodeString(fallback int) string {

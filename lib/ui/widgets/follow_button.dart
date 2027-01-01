@@ -66,6 +66,7 @@ class FollowPill extends StatelessWidget {
     this.focusNode,
     this.fillWidth = false,
     this.iconOnly = false,
+    this.white = false,
   });
   final LocalStore store;
   final Drama drama;
@@ -78,6 +79,9 @@ class FollowPill extends StatelessWidget {
   /// 只留图标不显示文字（桌面/电视详情，lei 2026-12-30）；
   /// 语义标签保留收藏/已收藏，读屏与 tooltip 不丢。
   final bool iconOnly;
+
+  /// 纯白底深色字（详情页电视/平板/桌面，lei 2027-01-02）。
+  final bool white;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -93,6 +97,8 @@ class FollowPill extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(corner),
         ),
+        backgroundColor: white ? Colors.white : null,
+        foregroundColor: white ? const Color(0xFF121216) : null,
         iconSize: height * 0.45,
         textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
           fontSize: height >= 44 ? 15 : 14,
@@ -150,6 +156,8 @@ class FollowPill extends StatelessWidget {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(corner),
                   ),
+                  backgroundColor: white ? Colors.white : null,
+                  foregroundColor: white ? const Color(0xFF121216) : null,
                   iconSize: height * 0.45,
                 ),
                 child: icon,

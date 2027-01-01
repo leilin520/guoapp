@@ -284,6 +284,22 @@ class _ServerDialogState extends State<_ServerDialog> {
     );
   }
 
+  // 标签固定在输入框上一行（lei 2027-01-02）：不用浮动
+  // labelText，框内只留占位文字，空时显示、输入后消失。
+  Widget _field(String label, FormTextField field) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 6,
+    children: [
+      Text(
+        label,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      field,
+    ],
+  );
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(widget.existing == null ? tr('添加服务器') : tr('编辑服务器')),
@@ -305,52 +321,57 @@ class _ServerDialogState extends State<_ServerDialog> {
               onSelectionChanged: (selection) =>
                   setState(() => _kind = selection.first),
             ),
-            FormTextField(
-              controller: _name,
-              decoration: InputDecoration(
-                labelText: tr('名称（可选）'),
-                hintText: tr('如：家里 NAS'),
-              ),
-            ),
-            FormTextField(
-              controller: _address,
-              autofocus: true,
-              url: true,
-              decoration: InputDecoration(
-                labelText: _kind == 'feiniu'
-                    ? tr('局域网网址或 FN ID')
-                    : tr('服务器地址'),
-                hintText: _addressHint,
-              ),
-            ),
-            FormTextField(
-              controller: _username,
-              decoration: InputDecoration(
-                labelText: _kind == 'feiniu'
-                    ? tr('飞牛影视账号')
-                    : tr('用户名'),
-              ),
-            ),
-            FormTextField(
-              controller: _password,
-              obscure: true,
-              decoration: InputDecoration(
-                labelText: tr('密码'),
-                hintText: widget.existing?.hasPassword == true
-                    ? tr('留空不修改')
-                    : null,
-              ),
-              onSubmitted: (_) => _submit(),
-            ),
-            if (_kind == 'feiniu')
+            _field(
+              tr('名称（可选）'),
               FormTextField(
-                controller: _accessCode,
+                controller: _name,
+                decoration: InputDecoration(hintText: tr('如：家里 NAS')),
+              ),
+            ),
+            _field(
+              _kind == 'feiniu' ? tr('局域网网址或 FN ID') : tr('服务器地址'),
+              FormTextField(
+                controller: _address,
+                autofocus: true,
+                url: true,
+                decoration: InputDecoration(hintText: _addressHint),
+              ),
+            ),
+            _field(
+              _kind == 'feiniu' ? tr('飞牛影视账号') : tr('用户名'),
+              FormTextField(
+                controller: _username,
+                decoration: InputDecoration(
+                  hintText: _kind == 'feiniu'
+                      ? tr('飞牛影视应用内的账号')
+                      : tr('服务器账号'),
+                ),
+              ),
+            ),
+            _field(
+              tr('密码'),
+              FormTextField(
+                controller: _password,
                 obscure: true,
                 decoration: InputDecoration(
-                  labelText: tr('NAS 访问码（可选）'),
-                  hintText: widget.existing?.hasAccessCode == true
+                  hintText: widget.existing?.hasPassword == true
                       ? tr('留空不修改')
-                      : tr('开启了访问码保护才填'),
+                      : tr('服务器密码'),
+                ),
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+            if (_kind == 'feiniu')
+              _field(
+                tr('NAS 访问码（可选）'),
+                FormTextField(
+                  controller: _accessCode,
+                  obscure: true,
+                  decoration: InputDecoration(
+                    hintText: widget.existing?.hasAccessCode == true
+                        ? tr('留空不修改')
+                        : tr('开启了访问码保护才填'),
+                  ),
                 ),
               ),
             SwitchListTile(

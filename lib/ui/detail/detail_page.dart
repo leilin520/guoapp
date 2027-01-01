@@ -59,6 +59,7 @@ class _Metrics {
     this.cellWidth = 0,
     this.follow = 40,
     this.desktop = false,
+    this.whiteButtons = false,
   });
   final Size cover;
   final double coverRadius;
@@ -83,6 +84,10 @@ class _Metrics {
   final double cellWidth;
   final double follow;
   final bool desktop;
+
+  /// 详情按钮纯白底深色字（lei 2027-01-02：电视/平板/
+  /// Windows/Linux/mac；手机模式不动）。
+  final bool whiteButtons;
 
   /// 桌面详情随窗口放大（lei 2026-12-31）：全屏不再空旷。
   _Metrics scaled(double s) => s == 1
@@ -111,6 +116,7 @@ class _Metrics {
           cellWidth: cellWidth * s,
           follow: follow * s,
           desktop: desktop,
+          whiteButtons: whiteButtons,
         );
 
   int columnsFor(double width) => columns > 0
@@ -165,6 +171,7 @@ const _desktop = _Metrics(
   cellWidth: 86,
   follow: 48,
   desktop: true,
+  whiteButtons: true,
 );
 
 const _pad = _Metrics(
@@ -189,6 +196,7 @@ const _pad = _Metrics(
   cellGap: 12,
   cellWidth: 76,
   follow: 44,
+  whiteButtons: true,
 );
 
 Future<void> openDramaDetail(
@@ -197,8 +205,11 @@ Future<void> openDramaDetail(
   Drama drama, {
   bool autoplay = false,
 }) {
-  // 漫画/图集源进章节+图片阅读器，不走视频详情/播放器。
-  Widget page(BuildContext context) => SourceSite.byId(drama.source).comic
+  // 漫画/图集源、以及混合源里的图文/写真/阅读/漫画分类
+  // 进阅读详情，不走视频详情/播放器（lei 2027-01-02）；
+  // 电台走视频详情的音频播放。
+  Widget page(BuildContext context) =>
+      SourceSite.byId(drama.source).comic || drama.isReaderContent
       ? ComicDetailPage(store: store, drama: drama, autoplay: autoplay)
       : DetailPage(store: store, drama: drama, autoplay: autoplay);
 
@@ -1024,6 +1035,7 @@ class _DetailPageState extends State<DetailPage> {
       drama: drama,
       height: m.follow,
       iconOnly: iconOnly,
+      white: m.whiteButtons,
     ),
     if (widget.store.canManageOtherFollows)
       FocusRing(
@@ -1035,6 +1047,10 @@ class _DetailPageState extends State<DetailPage> {
             minimumSize: Size.square(m.follow),
             fixedSize: Size.square(m.follow),
             shape: const CircleBorder(),
+            backgroundColor: m.whiteButtons ? Colors.white : null,
+            foregroundColor: m.whiteButtons
+                ? const Color(0xFF121216)
+                : null,
           ),
           icon: Icon(Icons.group_add_outlined, size: m.follow * 0.48),
         ),
@@ -1045,7 +1061,6 @@ class _DetailPageState extends State<DetailPage> {
     const m = _desktop;
     final drama = details.drama;
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final size = MediaQuery.sizeOf(context);
     final clearTop = (size.height * 0.18).clamp(96.0, 180.0);
     final synopsis = drama.description.isEmpty
@@ -1082,9 +1097,8 @@ class _DetailPageState extends State<DetailPage> {
                     child: FilledButtonTheme(
                       data: FilledButtonThemeData(
                         style: FilledButton.styleFrom(
-                          backgroundColor: colors.surfaceContainerHighest
-                              .withValues(alpha: 0.88),
-                          foregroundColor: colors.onSurface,
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF121216),
                           shape: const StadiumBorder(),
                         ),
                       ),
@@ -2241,11 +2255,9 @@ class _DetailPageState extends State<DetailPage> {
           minimumSize: Size(0, buttonHeight ?? m.button),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          backgroundColor: m.desktop
-              ? Theme.of(context).colorScheme.primary
-              : null,
-          foregroundColor: m.desktop
-              ? Theme.of(context).colorScheme.onPrimary
+          backgroundColor: m.whiteButtons ? Colors.white : null,
+          foregroundColor: m.whiteButtons
+              ? const Color(0xFF121216)
               : null,
           iconSize: buttonIconSize ?? m.buttonIcon,
           textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
@@ -2282,6 +2294,10 @@ class _DetailPageState extends State<DetailPage> {
                   minimumSize: Size(m.button * 1.35, m.button),
                   shape: const StadiumBorder(),
                   padding: EdgeInsets.zero,
+                  backgroundColor: m.whiteButtons ? Colors.white : null,
+                  foregroundColor: m.whiteButtons
+                      ? const Color(0xFF121216)
+                      : null,
                   iconSize: m.buttonIcon - 2,
                 ),
                 child: const Icon(Icons.download_rounded),
@@ -2294,6 +2310,10 @@ class _DetailPageState extends State<DetailPage> {
               minimumSize: Size(0, m.button),
               shape: const StadiumBorder(),
               padding: const EdgeInsets.symmetric(horizontal: 18),
+              backgroundColor: m.whiteButtons ? Colors.white : null,
+              foregroundColor: m.whiteButtons
+                  ? const Color(0xFF121216)
+                  : null,
               iconSize: m.buttonIcon - 2,
               textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
                 fontSize: m.buttonText - 1,

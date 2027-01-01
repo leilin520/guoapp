@@ -1122,13 +1122,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       return Builder(
         builder: (context) {
           final focused = _focused(_Row.actions) && _action == index;
-          final color = focused
-              ? _focusInk(context)
-              : const Color(0xFFF2F2F5);
+          // 详情按钮统一纯白底深色字（lei 2027-01-02，电视/
+          // 平板横屏）：焦点靠放大+阴影+描边区分，不再换色。
+          const color = Color(0xFF121216);
           return _Surface(
             focused: focused,
             scale: 1.06,
-            color: Colors.white.withValues(alpha: .12),
+            color: Colors.white,
+            keepColorWhenFocused: true,
             radius: widget.touchMode ? 20 : 24,
             height: widget.touchMode ? 40 : 48,
             padding: big ? 40 : padding,
@@ -1473,6 +1474,7 @@ class _Surface extends StatelessWidget {
     required this.onTap,
     required this.child,
     this.padding = 0,
+    this.keepColorWhenFocused = false,
   });
   final bool focused;
   final double scale;
@@ -1480,6 +1482,7 @@ class _Surface extends StatelessWidget {
   final double radius;
   final double height;
   final double padding;
+  final bool keepColorWhenFocused;
   final VoidCallback onTap;
   final Widget child;
 
@@ -1491,8 +1494,13 @@ class _Surface extends StatelessWidget {
       duration: _focusDuration,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: focused ? _focusFill(context) : color,
+          color: focused && !keepColorWhenFocused
+              ? _focusFill(context)
+              : color,
           borderRadius: BorderRadius.circular(radius),
+          border: focused && keepColorWhenFocused
+              ? Border.all(color: _accentFill(context), width: 2)
+              : null,
           boxShadow: focused ? _focusShadow : null,
         ),
         child: SizedBox(

@@ -18,6 +18,7 @@ import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
 import 'bookshelf_page.dart';
 import 'comic_reader_page.dart';
+import 'text_reader_page.dart';
 
 /// 漫画/图集详情：封面/简介/收藏 + 章节列表，点章节进阅读器。
 /// 数据复用 [DramaDetails]（章节即 Episode，无播放线路探活）。
@@ -43,7 +44,9 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   var _reversed = false;
   var _autoOpened = false;
 
-  bool get _gallery => SourceSite.byId(widget.drama.source).image;
+  bool get _gallery =>
+      SourceSite.byId(widget.drama.source).image || widget.drama.isGallery;
+  bool get _text => widget.drama.isText;
 
   @override
   void didChangeDependencies() {
@@ -64,6 +67,15 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
   void _openReader(int index) {
     final details = _details;
     if (details == null || details.episodes.isEmpty) return;
+    if (_text) {
+      unawaited(
+        openPage<void>(
+          context,
+          (_) => TextReaderPage(drama: details.drama),
+        ),
+      );
+      return;
+    }
     final watch = details.watch;
     final resumePage =
         watch != null &&

@@ -120,7 +120,7 @@ func TestFeiniuServerFlow(t *testing.T) {
 		case "/v/api/v2/user/loginByPassword":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
-			if len(jsonString(body["password"])) != 64 {
+			if len(serverJSONString(body["password"])) != 64 {
 				t.Errorf("password not sha256: %v", body["password"])
 			}
 			json.NewEncoder(w).Encode(map[string]any{
