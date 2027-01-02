@@ -48,6 +48,11 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
       SourceSite.byId(widget.drama.source).image || widget.drama.isGallery;
   bool get _text => widget.drama.isText;
 
+  /// 详情按钮纯白底深色字（lei 2027-01-02：电视/平板/
+  /// 桌面；手机模式不动），与视频详情同规。
+  bool get _whiteButtons =>
+      AppScope.formFactorOf(context) != FormFactor.phone;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -607,6 +612,10 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(25),
           ),
+          backgroundColor: _whiteButtons ? Colors.white : null,
+          foregroundColor: _whiteButtons
+              ? const Color(0xFF121216)
+              : null,
           iconSize: 22,
           textStyle: const TextStyle(
             fontSize: 16,
@@ -664,6 +673,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     drama: drama,
                     height: 50,
                     fillWidth: true,
+                    white: _whiteButtons,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -673,6 +683,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                     drama: drama,
                     height: 50,
                     fillWidth: true,
+                    white: _whiteButtons,
                   ),
                 ),
               ],
@@ -683,9 +694,19 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
               children: [
                 Expanded(child: _startButton(episodes, resume, started)),
                 const SizedBox(width: 10),
-                BookshelfPill(store: widget.store, drama: drama, height: 50),
+                BookshelfPill(
+                  store: widget.store,
+                  drama: drama,
+                  height: 50,
+                  white: _whiteButtons,
+                ),
                 const SizedBox(width: 10),
-                FollowPill(store: widget.store, drama: drama, height: 50),
+                FollowPill(
+                  store: widget.store,
+                  drama: drama,
+                  height: 50,
+                  white: _whiteButtons,
+                ),
               ],
             );
           }
@@ -703,6 +724,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   drama: drama,
                   height: 50,
                   fillWidth: true,
+                  white: _whiteButtons,
                 ),
               ),
               const SizedBox(width: 8),
@@ -713,6 +735,7 @@ class _ComicDetailPageState extends State<ComicDetailPage> {
                   drama: drama,
                   height: 50,
                   fillWidth: true,
+                  white: _whiteButtons,
                 ),
               ),
             ],

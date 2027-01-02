@@ -287,13 +287,13 @@ func nativeDramaCategory(drama Drama) string {
 	return ""
 }
 
-// nativeContentKind 识别混合内容类型：模块显式 contentKind
-// 优先，其次分类名/徽标关键词（通用，不绑某个源）。
-// 漫剧/动漫是视频，先判视频词再判漫画，避免误分。
-func nativeContentKind(drama Drama) string {
-	switch strings.ToLower(strings.TrimSpace(drama.ContentKind)) {
+// explicitContentKind 只认模块显式 contentKind（含别名），
+// 没给/不认识返回空串——与关键词兜底的 video 区分开，
+// 详情显式 video 不能被列表旧分类盖掉。
+func explicitContentKind(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "video", "gallery", "text", "audio", "comic":
-		return strings.ToLower(strings.TrimSpace(drama.ContentKind))
+		return strings.ToLower(strings.TrimSpace(value))
 	case "image", "photo", "picture":
 		return "gallery"
 	case "manga":
@@ -303,27 +303,40 @@ func nativeContentKind(drama Drama) string {
 	case "radio", "music", "podcast":
 		return "audio"
 	}
-	label := nativeDramaCategory(drama) + " " + drama.Badge
-	lower := strings.ToLower(label)
-	contains := func(words ...string) bool {
-		for _, word := range words {
-			if strings.Contains(label, word) || strings.Contains(lower, word) {
-				return true
-			}
-		}
-		return false
+	return ""
+}
+
+// nativeContentKind 识别混合内容类型：模块显式 contentKind
+// 优先，其次分类名、最后徽标关键词（通用，不绑某个源）。
+// 分类先于徽标：影视分类带「小说改编」徽标仍是视频，
+// 不能被徽标词抢成阅读。漫剧/动漫是视频，先判视频词
+// 再判漫画，避免误分。
+func nativeContentKind(drama Drama) string {
+	if kind := explicitContentKind(drama.ContentKind); kind != "" {
+		return kind
 	}
-	switch {
-	case contains("电台", "電台", "音频", "音頻", "有声", "有聲", "广播", "廣播", "听书", "聽書", "radio", "audio", "podcast"):
-		return "audio"
-	case contains("图文", "圖文", "写真", "寫真", "图集", "圖集", "相册", "相冊", "gallery", "photo"):
-		return "gallery"
-	case contains("阅读", "閱讀", "小说", "小說", "文章", "文本", "novel", "book"):
-		return "text"
-	case contains("漫剧", "動漫", "动漫", "影视", "點播", "点播", "电影", "電視", "电视", "短剧", "综艺", "綜藝"):
-		return "video"
-	case contains("漫画", "漫畫", "manga", "comic"):
-		return "comic"
+	for _, label := range []string{nativeDramaCategory(drama), drama.Badge} {
+		lower := strings.ToLower(label)
+		contains := func(words ...string) bool {
+			for _, word := range words {
+				if strings.Contains(label, word) || strings.Contains(lower, word) {
+					return true
+				}
+			}
+			return false
+		}
+		switch {
+		case contains("电台", "電台", "音频", "音頻", "有声", "有聲", "广播", "廣播", "听书", "聽書", "radio", "audio", "podcast"):
+			return "audio"
+		case contains("图文", "圖文", "写真", "寫真", "图集", "圖集", "相册", "相冊", "gallery", "photo"):
+			return "gallery"
+		case contains("阅读", "閱讀", "小说", "小說", "文章", "文本", "novel", "book"):
+			return "text"
+		case contains("漫剧", "動漫", "动漫", "影视", "點播", "点播", "电影", "電視", "电视", "短剧", "综艺", "綜藝"):
+			return "video"
+		case contains("漫画", "漫畫", "manga", "comic"):
+			return "comic"
+		}
 	}
 	return "video"
 }
@@ -884,7 +897,11 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 		chapters = lines[0].Chapters
 	}
 	kind := nativeContentKind(raw)
-	if kind == "video" && drama.ContentKind != "" && drama.ContentKind != "video" {
+	// 详情没给显式 contentKind、关键词也只兜底出 video 时，
+	// 才继承列表已识别的非视频类型（旧源详情常缺分类）；
+	// 详情显式 video 以详情为准，不被列表旧徽标盖掉。
+	if kind == "video" && explicitContentKind(raw.ContentKind) == "" &&
+		drama.ContentKind != "" && drama.ContentKind != "video" {
 		kind = drama.ContentKind
 	}
 	if len(chapters) == 0 {
@@ -922,6 +939,19 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	}
 	if drama.Content == "" {
 		drama.Content = strings.TrimSpace(raw.Content)
+	}
+	// 源只把图集页/正文放在章节上时回填到详情，文本
+	// 阅读页只读 drama.content/images，别丢正文。
+	for _, chapter := range chapters {
+		if len(drama.Images) == 0 {
+			drama.Images = nativeImageList(chapter.Images)
+		}
+		if drama.Content == "" {
+			drama.Content = strings.TrimSpace(chapter.Content)
+		}
+		if len(drama.Images) > 0 && drama.Content != "" {
+			break
+		}
 	}
 	if p.Descriptor().KeepDetailEpisodes {
 		drama.Episodes = max(drama.Episodes, NativeNormalize(raw).Episodes)

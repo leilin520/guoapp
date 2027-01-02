@@ -23,6 +23,7 @@ import '../widgets/choice_panel.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/follow_button.dart';
+import '../widgets/group_card.dart' show glassSurface;
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
@@ -467,11 +468,34 @@ class ExplorePageState extends State<ExplorePage> {
                     child: SlideOnScroll(
                       distance: -PageHeader.phoneHeight,
                       child: RepaintBoundary(
-                        child: ColoredBox(
-                          color: Theme.of(context).scaffoldBackgroundColor,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [sourceBar, tabs],
+                        // 顶栏限高裁剪 + 高不透明底衬：壁纸开启时
+                        // scaffold 底色透明，顶栏下滑重现会直接压在
+                        // 滚到其下方的视频标题上重叠（lei 2027-01-02
+                        // 截图）。底衬只铺满顶栏范围（源名行+分类行），
+                        // 内容从顶栏下方露出，不再透出重叠；源名行
+                        // 整体上移 6，按钮贴顶栏上沿、不溢出下沿。
+                        child: ClipRect(
+                          child: SizedBox(
+                            height:
+                                PageHeader.phoneHeight +
+                                CategoryTabs.phoneHeight,
+                            child: ColoredBox(
+                              color: glassSurface(
+                                context,
+                                Theme.of(context).colorScheme.surface,
+                                alpha: 0.92,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Transform.translate(
+                                    offset: const Offset(0, -6),
+                                    child: sourceBar,
+                                  ),
+                                  tabs,
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),

@@ -198,24 +198,41 @@ Map<String, dynamic> _jsonMap(Object? value) => value is Map<String, dynamic>
     : Map<String, dynamic>.from(value as Map);
 
 String _contentKind(Map<String, dynamic> json) {
-  final kind = json['contentKind'] as String? ?? '';
+  final kind = (json['contentKind'] as String? ?? '').trim().toLowerCase();
+  // 与 Go explicitContentKind 对齐（含别名）。
+  const aliases = {
+    'image': 'gallery',
+    'photo': 'gallery',
+    'picture': 'gallery',
+    'manga': 'comic',
+    'novel': 'text',
+    'book': 'text',
+    'article': 'text',
+    'radio': 'audio',
+    'music': 'audio',
+    'podcast': 'audio',
+  };
   if (const {'video', 'gallery', 'text', 'audio', 'comic'}.contains(kind)) {
     return kind;
   }
-  // 旧缓存/旧源没有 contentKind：按分类名/徽标兜底识别。
-  final label = '${json['category'] ?? ''} ${json['badge'] ?? ''}';
-  bool has(List<String> words) => words.any(label.contains);
-  if (has(['电台', '電台', '音频', '音頻', '有声', '有聲', '广播', '廣播'])) {
-    return 'audio';
+  if (aliases[kind] case final alias?) return alias;
+  // 旧缓存/旧源没有 contentKind：先分类名、后徽标兜底
+  // 识别（同 Go nativeContentKind）——影视分类带「小说
+  // 改编」徽标仍是视频，不能被徽标词抢成阅读。
+  for (final label in ['${json['category'] ?? ''}', '${json['badge'] ?? ''}']) {
+    bool has(List<String> words) => words.any(label.contains);
+    if (has(['电台', '電台', '音频', '音頻', '有声', '有聲', '广播', '廣播', '听书', '聽書'])) {
+      return 'audio';
+    }
+    if (has(['图文', '圖文', '写真', '寫真', '图集', '圖集', '相册', '相冊'])) {
+      return 'gallery';
+    }
+    if (has(['阅读', '閱讀', '小说', '小說', '文章', '文本'])) return 'text';
+    if (has(['漫剧', '动漫', '動漫', '影视', '点播', '點播', '电影', '电视', '電視', '短剧', '综艺', '綜藝'])) {
+      return 'video';
+    }
+    if (has(['漫画', '漫畫'])) return 'comic';
   }
-  if (has(['图文', '圖文', '写真', '寫真', '图集', '圖集', '相册', '相冊'])) {
-    return 'gallery';
-  }
-  if (has(['阅读', '閱讀', '小说', '小說', '文章', '文本'])) return 'text';
-  if (has(['漫剧', '动漫', '動漫', '影视', '点播', '點播', '电影', '电视', '電視', '短剧'])) {
-    return 'video';
-  }
-  if (has(['漫画', '漫畫'])) return 'comic';
   return 'video';
 }
 

@@ -35,11 +35,15 @@ class BookshelfPill extends StatelessWidget {
     required this.drama,
     this.height = 50,
     this.fillWidth = false,
+    this.white = false,
   });
   final LocalStore store;
   final Drama drama;
   final double height;
   final bool fillWidth;
+
+  /// 纯白底深色字（详情页电视/平板/桌面，lei 2027-01-02）。
+  final bool white;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -54,6 +58,8 @@ class BookshelfPill extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(height / 2),
         ),
+        backgroundColor: white ? Colors.white : null,
+        foregroundColor: white ? const Color(0xFF121216) : null,
         iconSize: height * 0.45,
         textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
           fontSize: height >= 44 ? 15 : 14,

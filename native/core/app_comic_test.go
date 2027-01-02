@@ -60,3 +60,35 @@ module.exports = {
 		t.Fatalf("pages = %+v, %v", pages, err)
 	}
 }
+
+// 混合源（影视+图文/漫画）只声明 comic 能力供图集取页、
+// 不带 comic/image 标记：descriptor 不能置 Comic，否则
+// 影视/电台整源被送进漫画详情（One 2.0.6 回归）。
+func TestMixedModuleComicCapabilityIsNotPureComic(t *testing.T) {
+	directory := writeTestModule(t, `{
+		"id":"mixedtest","name":"混合测试","runtime":"js","api":1,"adult":false,
+		"hosts":["img.example.invalid"],"capabilities":["search","comic"]
+	}`, `
+module.exports = {
+  categories() { return [{ id: "all", name: "影视" }]; },
+  catalogPage() { return { items: [], hasMore: false }; },
+  detail(sourceId) {
+    return {
+      drama: { id: host.dramaId(sourceId), source: host.source, sourceId: sourceId, title: "测试影视", contentKind: "video" },
+      chapters: [{ id: host.chapterId(sourceId, "1"), source: host.source, title: "播放", currentEpisode: 1 }]
+    };
+  },
+  comicPages() { return { pages: [{ url: "https://img.example.invalid/1.jpg" }] }; },
+  resolveMedia() { throw new Error("unused"); }
+};`)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.descriptor().Comic {
+		t.Fatal("mixed module with only comic capability must not be pure comic")
+	}
+	if _, ok := providerAs[ComicProvider](module.provider(&moduleTestHost{})); !ok {
+		t.Fatal("declared comic capability is missing")
+	}
+}

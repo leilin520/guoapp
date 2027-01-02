@@ -224,9 +224,11 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 			capabilities[capability] = true
 		}
 	}
-	// comic/image 标记与 comic 能力任一声明即进阅读器：
-	// descriptor 按标记分流，ComicPages 按能力放行，两处
-	// 判定必须一致，只写标记没写能力的模块也要能读。
+	// comic/image 标记是纯漫画/图集源的分流依据；comic
+	// 能力只放行 ComicPages。混合源（影视+图文/漫画，如
+	// One 2.0.6）也会声明 comic 能力供图集取页，若能力
+	// 也置 descriptor.Comic，影视/电台会被整源送进漫画
+	// 详情。只写标记没写能力的模块仍补能力保证能读。
 	if manifest.Comic || manifest.Image {
 		capabilities[reflect.TypeFor[ComicProvider]()] = true
 	}
@@ -430,7 +432,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		Name:              module.manifest.Name,
 		Description:       module.manifest.Description,
 		AllowEmptyCatalog: module.manifest.AllowEmptyCatalog,
-		Comic:             module.manifest.Comic || module.manifest.Image || module.capabilities[reflect.TypeFor[ComicProvider]()],
+		Comic:             module.manifest.Comic || module.manifest.Image,
 		Image:             module.manifest.Image,
 		ValidCategory:     module.validCategory,
 

@@ -207,9 +207,33 @@ Future<void> openDramaDetail(
 }) {
   // 漫画/图集源、以及混合源里的图文/写真/阅读/漫画分类
   // 进阅读详情，不走视频详情/播放器（lei 2027-01-02）；
-  // 电台走视频详情的音频播放。
-  Widget page(BuildContext context) =>
-      SourceSite.byId(drama.source).comic || drama.isReaderContent
+  // 电台走视频详情的音频播放。按条目判类型：源带 comic
+  // 标记但条目分类是影视/电台（或 contentKind 已判音频）
+  // 时仍走视频详情，整源标记不能盖过条目分类。
+  const videoCategories = [
+    '影视',
+    '点播',
+    '點播',
+    '电影',
+    '电视',
+    '電視',
+    '短剧',
+    '综艺',
+    '綜藝',
+    '漫剧',
+    '动漫',
+    '動漫',
+    '电台',
+    '電台',
+    '音频',
+    '音頻',
+  ];
+  final reader =
+      drama.isReaderContent ||
+      (SourceSite.byId(drama.source).comic &&
+          !drama.isAudio &&
+          !videoCategories.any(drama.category.contains));
+  Widget page(BuildContext context) => reader
       ? ComicDetailPage(store: store, drama: drama, autoplay: autoplay)
       : DetailPage(store: store, drama: drama, autoplay: autoplay);
 
@@ -869,6 +893,11 @@ class _DetailPageState extends State<DetailPage> {
   /// 气泡以下背景封面模糊。播放/收藏/下载/选集功能不变。
   Widget _phonePage(DramaDetails details) {
     const m = _phone;
+    // 小平板竖屏（宽 <840）/窄窗口也落本页：布局照旧，
+    // 但详情按钮仍按平板/桌面纯白（lei 2027-01-02），
+    // 只有手机模式不动。
+    final whiteButtons =
+        AppScope.formFactorOf(context) != FormFactor.phone;
     final padding = MediaQuery.paddingOf(context);
     final left = padding.left;
     final right = padding.right;
@@ -939,8 +968,18 @@ class _DetailPageState extends State<DetailPage> {
                               child: Row(
                                 spacing: 10,
                                 children: [
-                                  Expanded(child: _playButton(details, m)),
-                                  ..._followActions(drama, m),
+                                  Expanded(
+                                    child: _playButton(
+                                      details,
+                                      m,
+                                      whiteButtons: whiteButtons,
+                                    ),
+                                  ),
+                                  ..._followActions(
+                                    drama,
+                                    m,
+                                    whiteButtons: whiteButtons,
+                                  ),
                                   if (_canDownload)
                                     FocusRing(
                                       radius: m.button / 2,
@@ -950,6 +989,12 @@ class _DetailPageState extends State<DetailPage> {
                                         style: IconButton.styleFrom(
                                           minimumSize: Size.square(m.button),
                                           shape: const CircleBorder(),
+                                          backgroundColor: whiteButtons
+                                              ? Colors.white
+                                              : null,
+                                          foregroundColor: whiteButtons
+                                              ? const Color(0xFF121216)
+                                              : null,
                                         ),
                                         icon: const Icon(Icons.download_rounded),
                                       ),
@@ -1027,6 +1072,7 @@ class _DetailPageState extends State<DetailPage> {
     Drama drama,
     _Metrics m, {
     bool iconOnly = false,
+    bool? whiteButtons,
   }) => [
     // 收藏按钮全圆角胶囊（radius 不传即 height/2）；桌面
     // 详情只留图标（lei 2026-12-30）。
@@ -1035,7 +1081,7 @@ class _DetailPageState extends State<DetailPage> {
       drama: drama,
       height: m.follow,
       iconOnly: iconOnly,
-      white: m.whiteButtons,
+      white: whiteButtons ?? m.whiteButtons,
     ),
     if (widget.store.canManageOtherFollows)
       FocusRing(
@@ -1047,8 +1093,10 @@ class _DetailPageState extends State<DetailPage> {
             minimumSize: Size.square(m.follow),
             fixedSize: Size.square(m.follow),
             shape: const CircleBorder(),
-            backgroundColor: m.whiteButtons ? Colors.white : null,
-            foregroundColor: m.whiteButtons
+            backgroundColor: (whiteButtons ?? m.whiteButtons)
+                ? Colors.white
+                : null,
+            foregroundColor: (whiteButtons ?? m.whiteButtons)
                 ? const Color(0xFF121216)
                 : null,
           ),
@@ -2240,6 +2288,7 @@ class _DetailPageState extends State<DetailPage> {
     double? buttonHeight,
     double? buttonTextSize,
     double? buttonIconSize,
+    bool? whiteButtons,
   }) {
     final label = details.watch != null && details.episodes.isNotEmpty
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
@@ -2255,8 +2304,10 @@ class _DetailPageState extends State<DetailPage> {
           minimumSize: Size(0, buttonHeight ?? m.button),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          backgroundColor: m.whiteButtons ? Colors.white : null,
-          foregroundColor: m.whiteButtons
+          backgroundColor: (whiteButtons ?? m.whiteButtons)
+              ? Colors.white
+              : null,
+          foregroundColor: (whiteButtons ?? m.whiteButtons)
               ? const Color(0xFF121216)
               : null,
           iconSize: buttonIconSize ?? m.buttonIcon,
