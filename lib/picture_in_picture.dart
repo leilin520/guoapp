@@ -28,7 +28,11 @@ typedef IOSPictureInPicturePlayback = ({
   double rate,
 });
 
-const desktopMinimumSize = Size(960, 640);
+/// 桌面主窗口最小尺寸：Windows 720x480，其他桌面 960x640。
+Size get desktopMinimumSize =>
+    defaultTargetPlatform == TargetPlatform.windows
+    ? const Size(720, 480)
+    : const Size(960, 640);
 const _miniExtent = 480.0;
 const _miniTrayHintKey = 'miniTrayHintShown';
 

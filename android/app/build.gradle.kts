@@ -88,11 +88,15 @@ dependencies {
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    // 回环 mp4（127.0.0.1 本地代理）走 OkHttpDataSource + NO_PROXY，
+    // 见 LoopbackHttp.kt；版本与 media3 本体严格一致。
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     // TVBox JAR 爬虫宿主 ABI 依赖（spider jar 引用 okhttp3/gson/jsoup，
     // 由宿主提供，DexClassLoader parent 解析；见 com.github.catvod.*）。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jsoup:jsoup:1.18.1")
+    testImplementation("junit:junit:4.13.2")
 }
 
 tasks.withType<JavaCompile>().configureEach {

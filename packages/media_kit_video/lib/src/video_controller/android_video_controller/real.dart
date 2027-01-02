@@ -194,6 +194,7 @@ class AndroidVideoController extends PlatformVideoController {
       'VideoOutputManager.Create',
       {
         'handle': handle.toString(),
+        'androidUseSurfaceTexture': configuration.androidUseSurfaceTexture,
       },
     );
 

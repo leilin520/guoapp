@@ -231,8 +231,19 @@ func isBinaryContent(raw []byte) bool {
 // pythonSourceName 提取源名称：优先 getName() 的字面量返回，其次
 // name 赋值，都没有则用摘要生成稳定占位名。只做静态提取，不执行
 // 代码（安装预览阶段不能跑源代码）。
+var pyGetNameVar = regexp.MustCompile(`(?m)^[ \t]*def[ \t]+getName[ \t]*\([^)]*\)[ \t]*:[ \t]*(?:\r?\n[ \t]*)?return[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
+
 func pythonSourceName(source []byte, digest string) string {
 	text := string(source)
+	// getName 返回模块级常量（如 return SRC_NAME）时解析该常量赋值。
+	if match := pyGetNameVar.FindStringSubmatch(text); match != nil {
+		assign := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(match[1]) + `[ \t]*=[ \t]*(?:u|U)?('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")`)
+		if value := assign.FindStringSubmatch(text); value != nil {
+			if name := cleanPythonName(unquotePythonString(value[1])); name != "" && !isGenericSourceName(name) {
+				return name
+			}
+		}
+	}
 	for _, pattern := range []*regexp.Regexp{pyGetName, pyNameAssign} {
 		if match := pattern.FindStringSubmatch(text); match != nil {
 			if name := cleanPythonName(unquotePythonString(match[1])); name != "" {

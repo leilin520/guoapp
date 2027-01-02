@@ -17,6 +17,50 @@ class AppDevice {
   final String version;
   final bool usesCompatibleRendering;
   static const channel = MethodChannel('duanju/device');
+
+  /// androidVideoOutput=auto 的机型判定缓存：true 表示该机型
+  /// （H726/海精灵）需走 compatible/SurfaceTexture 输出，
+  /// null 表示 deviceInfo 还没读到。detect() 启动时填充，
+  /// 播放会话创建时同步读取、会话内固定。
+  static bool? _compatibleVideoOutput;
+  static bool? get compatibleVideoOutputHint => _compatibleVideoOutput;
+
+  static void _cacheVideoOutputHint(Map<String, dynamic>? data) {
+    if (data == null) return;
+    final fields = [
+      data['brand'],
+      data['manufacturer'],
+      data['model'],
+      data['device'],
+      data['product'],
+      data['hardware'],
+      data['board'],
+      data['socModel'],
+      data['socManufacturer'],
+    ];
+    if (fields.every((field) => field is! String)) return;
+    _compatibleVideoOutput = fields.any(
+      (field) =>
+          field is String &&
+          (field.toLowerCase().contains('h726') || field.contains('海精灵')),
+    );
+  }
+
+  /// 判定缓存为空时异步补读 deviceInfo（供下个播放会话用）；
+  /// 读不到保持 null，Exo 传 auto 由原生兜底、mpv 默认标准。
+  static Future<void> refreshCompatibleVideoOutputHint() async {
+    if (_compatibleVideoOutput != null ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    try {
+      final data = await channel
+          .invokeMapMethod<String, dynamic>('deviceInfo')
+          .timeout(const Duration(seconds: 2));
+      _cacheVideoOutputHint(data);
+    } catch (_) {}
+  }
+
   static var _televisionMode = false;
   static var _phoneMode = false;
   static var _orientation = PlayerOrientation.auto;
@@ -37,6 +81,7 @@ class AppDevice {
       final data = await channel
           .invokeMapMethod<String, dynamic>('deviceInfo')
           .timeout(const Duration(seconds: 2));
+      _cacheVideoOutputHint(data);
       final television = data?['television'];
       if (television is! bool) return fallback;
       final version = data?['version'];

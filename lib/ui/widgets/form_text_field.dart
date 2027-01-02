@@ -48,7 +48,12 @@ class FormTextField extends StatelessWidget {
               : url
               ? TextInputType.url
               : null,
-          enableSuggestions: !obscure && !url && !multiline,
+          // URL 框在 Android 上保留输入法建议（粘贴/补全域名方便），
+          // 但自动纠正仍关，避免改掉地址里的符号与大小写。
+          enableSuggestions:
+              !obscure &&
+              !multiline &&
+              (!url || defaultTargetPlatform == TargetPlatform.android),
           autocorrect: !obscure && !url && !multiline,
           inputFormatters: [
             if (maxLength != null) LengthLimitingTextInputFormatter(maxLength),

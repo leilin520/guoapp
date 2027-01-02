@@ -51,6 +51,9 @@ type nativeStreamAsset struct {
 	rewritten     string
 	rewrittenAds  bool
 	rewrittenDone bool
+	// vod 表示分片来自带 ENDLIST 的点播列表，可进跨
+	// 会话磁盘缓存；直播分片不进。
+	vod bool
 }
 
 type nativeStreamSession struct {
@@ -329,6 +332,7 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 		return "", errors.New("播放列表过大")
 	}
 	parsedBase, baseErr := url.Parse(base)
+	vod := strings.Contains(body, "#EXT-X-ENDLIST")
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	if len(lines) > 60000 {
 		return "", errors.New("播放列表过大")
@@ -368,7 +372,7 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 			case "video/mp4":
 				kind = "map"
 			}
-			asset := nativeStreamAsset{kind: kind, address: address, contentType: contentType}
+			asset := nativeStreamAsset{kind: kind, address: address, contentType: contentType, vod: vod}
 			if key && len(session.key) == 16 {
 				asset.data = append([]byte{}, session.key...)
 				asset.contentType = "application/octet-stream"
@@ -548,8 +552,21 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 		return
 	}
 	if asset.kind == "segment" || asset.kind == "map" {
+		// 跨会话磁盘缓存完整/部分命中优先（VOD 才进）；
+		// 冷 miss 交给会话缓存下载，完成后回填磁盘，
+		// 两层不双下载。
+		if stream.servePlaybackDiskCache(ctx, writer, request, session, asset) {
+			return
+		}
 		// 边播边缓存：落盘 + 向前预取；bypass 时回退下面的直连。
 		if stream.serveCachedSegment(ctx, writer, request, session, parts[1], asset) {
+			return
+		}
+	}
+	if asset.kind == "media" {
+		// 单文件媒体走 Range 分段磁盘缓存；不可缓存/
+		// 实际是播放列表时回退下面的直连代理。
+		if stream.servePlaybackDiskCache(ctx, writer, request, session, asset) {
 			return
 		}
 	}

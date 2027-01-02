@@ -37,6 +37,39 @@ class PlaybackPreloader extends ChangeNotifier {
 
   bool get ready => _ready != null && _now().isBefore(_expires);
 
+  /// standby/queued 已入队计划的可复用期限：最长 8 分钟，
+  /// 且不晚于播放凭证过期前 5 秒（凭证先到期时以凭证为准）。
+  static DateTime deadlineFor(PlaybackPlan plan, DateTime now) =>
+      _deadline(plan, now, const Duration(minutes: 8));
+
+  /// 预加载 ready 计划的可复用期限：上限保持 2 分钟（还没
+  /// 入队，地址放太久容易失效），同样不晚于凭证过期前 5 秒。
+  static DateTime readyDeadlineFor(PlaybackPlan plan, DateTime now) =>
+      _deadline(plan, now, const Duration(minutes: 2));
+
+  static DateTime _deadline(PlaybackPlan plan, DateTime now, Duration cap) {
+    var deadline = now.add(cap);
+    if (plan.expiresAt > 0) {
+      final authorizationExpiry = DateTime.fromMillisecondsSinceEpoch(
+        plan.expiresAt,
+      ).subtract(const Duration(seconds: 5));
+      if (authorizationExpiry.isBefore(deadline)) {
+        deadline = authorizationExpiry;
+      }
+    }
+    return deadline;
+  }
+
+  /// 是否正在为这一集预加载（切集时等它完成再复用，见 beginHandoff）。
+  bool loadingFor(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    bool online = false,
+  }) =>
+      (loading || _delay != null) &&
+      _identity == _key(drama, episode, quality, online);
+
   String get status {
     if (_ready != null && _now().isBefore(_expires)) {
       final bytes = _ready!.prefetchedBytes;
@@ -94,15 +127,7 @@ class PlaybackPreloader extends ChangeNotifier {
           return;
         }
         if (plan == null || plan.url.isEmpty) throw AppFailure(tr('未取得预加载结果'));
-        var expires = _now().add(const Duration(minutes: 2));
-        if (plan.expiresAt > 0) {
-          final authorizationExpiry = DateTime.fromMillisecondsSinceEpoch(
-            plan.expiresAt,
-          ).subtract(const Duration(seconds: 5));
-          if (authorizationExpiry.isBefore(expires)) {
-            expires = authorizationExpiry;
-          }
-        }
+        final expires = readyDeadlineFor(plan, _now());
         if (!expires.isAfter(_now())) {
           _release(plan);
           throw AppFailure(tr('下一集播放凭证即将过期'));

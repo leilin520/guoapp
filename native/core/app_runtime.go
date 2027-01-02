@@ -42,6 +42,11 @@ type Downloader struct {
 	diagnostics        *diagnosticLog
 	disableHLSAdFilter atomic.Bool
 	incognito          atomic.Value
+	// playbackCacheMiB 存 PlaybackCacheMiB+1：0 表示尚未
+	// 应用设置（按默认 512MiB），1 表示设置里关闭（0MiB）。
+	playbackCacheMiB   atomic.Int64
+	playbackCacheMu    sync.Mutex
+	playbackCacheStore *playbackDiskCache
 }
 
 func (d *Downloader) filterHLSAdsEnabled() bool {

@@ -74,7 +74,28 @@ class ExoPlayerBridge(
 
     init {
         channel.setMethodCallHandler(::onMethodCall)
+        // 回环 OkHttp 预热（仅 Android 14+ 非低内存，见 LoopbackHttp）。
+        LoopbackHttp.prewarm(
+            LoopbackHttp.isEligibleDevice(Build.VERSION.SDK_INT, isLowMemoryDevice()),
+        )
     }
+
+    /** 供 auto 判定与 deviceInfo 上报共用的设备字段。 */
+    private fun deviceFields(): List<String> = listOfNotNull(
+        Build.BRAND,
+        Build.MANUFACTURER,
+        Build.MODEL,
+        Build.DEVICE,
+        Build.PRODUCT,
+        Build.HARDWARE,
+        Build.BOARD,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else null,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Build.SOC_MANUFACTURER
+        } else {
+            null
+        },
+    )
 
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -83,6 +104,14 @@ class ExoPlayerBridge(
                 val software = call.argument<Boolean>("software") == true
                 val lowMemory = call.argument<Boolean>("lowMemory") == true || isLowMemoryDevice()
                 val useSurfaceView = false
+                // androidVideoOutput: auto（缺省）/ standard / compatible。
+                // compatible = SurfaceTexture 兼容输出（硬解绿边机型，
+                // 如 H726 海精灵 S1）；Dart 可用 deviceInfo 自行判定
+                // 后传显式值，auto 时原生按同一启发式兜底判定。
+                val videoOutput = LoopbackHttp.resolveAndroidVideoOutput(
+                    call.argument<String>("androidVideoOutput"),
+                    deviceFields(),
+                )
                 val instance = ExoPlayerInstance(
                     id = id,
                     context = appContext,
@@ -92,6 +121,7 @@ class ExoPlayerBridge(
                     lowMemory = lowMemory,
                     useSurfaceView = useSurfaceView,
                     useImageReader = software && shouldUseImageReaderSurface(),
+                    videoOutput = videoOutput,
                     emit = ::emitEvent,
                 )
                 instances.put(id, instance)
@@ -100,6 +130,8 @@ class ExoPlayerBridge(
                         "id" to id,
                         "textureId" to instance.textureId,
                         "useSurfaceView" to instance.useSurfaceView,
+                        "androidVideoOutput" to videoOutput,
+                        "videoOutput" to videoOutput,
                     ),
                 )
             }
@@ -269,12 +301,21 @@ private class ExoPlayerInstance(
     private val lowMemory: Boolean,
     val useSurfaceView: Boolean,
     useImageReader: Boolean,
+    private val videoOutput: String,
     private val emit: (Int, MutableMap<String, Any?>) -> Unit,
 ) : Player.Listener {
 
     private val surfaceHost: VideoSurfaceHost? =
         if (useSurfaceView) {
             null
+        } else if (videoOutput == "compatible") {
+            // 硬解绿边兼容输出优先于软件解码的 ImageReader 路径：
+            // SurfaceTexture 的变换矩阵由引擎采样时应用，解码器
+            // stride 填充不再以绿边形式露出来。
+            SurfaceTextureSurfaceHost(
+                textures = textures,
+                onCropChanged = ::emitVideoCrop,
+            )
         } else if (useImageReader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ImageReaderSurfaceHost(
                 textures = textures,
@@ -318,8 +359,24 @@ private class ExoPlayerInstance(
         .setReadTimeoutMs(20_000)
         .setTransferListener(transferListener)
 
-    private val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+    private val defaultDataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         .setTransferListener(transferListener)
+
+    // 回环 mp4 在 Android 14+ 非低内存时走 OkHttp（NO_PROXY），
+    // 其余全部走 Default；请求头快照与 httpFactory 同步更新。
+    private val loopbackOkHttpEligible =
+        LoopbackHttp.isEligibleDevice(Build.VERSION.SDK_INT, lowMemory)
+
+    @Volatile
+    private var currentHeaders = LoopbackHeaders(userAgent = null, properties = emptyMap())
+    private var lastUserAgent: String? = null
+
+    private val dataSourceFactory = LoopbackDataSourceFactory(
+        defaultFactory = defaultDataSourceFactory,
+        eligible = loopbackOkHttpEligible,
+        headersProvider = { currentHeaders },
+        transferListener = transferListener,
+    )
 
     private val player: ExoPlayer
     private var activeSurface: Surface? = null
@@ -598,6 +655,8 @@ private class ExoPlayerInstance(
             "backend" to "exoplayer",
             "software" to software,
             "lowMemory" to lowMemory,
+            "androidVideoOutput" to videoOutput,
+            "loopbackOkHttp" to loopbackOkHttpEligible,
             "videoCodec" to (video?.sampleMimeType ?: "none"),
             "audioCodec" to (audio?.sampleMimeType ?: "none"),
             "fps" to (video?.frameRate?.takeIf { it > 0f }?.toDouble() ?: 0.0),
@@ -621,10 +680,13 @@ private class ExoPlayerInstance(
         }
         if (userAgent != null) {
             httpFactory.setUserAgent(userAgent)
+            lastUserAgent = userAgent
         }
         // 每条线路都重设（含清空），避免上一条的 Referer/Cookie
-        // 残留到下一条线路造成 403 或串话。
+        // 残留到下一条线路造成 403 或串话。OkHttp 回环数据源用
+        // 同一份快照（UA 与 httpFactory 一样粘性保留）。
         httpFactory.setDefaultRequestProperties(filtered)
+        currentHeaders = LoopbackHeaders(userAgent = lastUserAgent, properties = filtered)
     }
 
     private fun buildMediaItem(url: String, tag: String?): MediaItem {
@@ -1028,6 +1090,67 @@ private class ProducerSurfaceHost(
     override fun release() {
         producer.setCallback(null)
         producer.release()
+    }
+}
+
+/**
+ * SurfaceTexture 兼容输出（androidVideoOutput=compatible）。
+ *
+ * 部分硬解 SoC（如 H726 海精灵 S1）在 SurfaceProducer/ImageReader
+ * 路径下解码 stride 填充会以右/下绿边露出来；改走经典
+ * SurfaceTexture 后，引擎采样时应用 SurfaceTexture 变换矩阵
+ * （含解码器上报的 crop），绿边不再可见。
+ *
+ * crop/rotation 自报约定与 ImageReader 路径一致：
+ * handlesCropAndRotation=false，bridge 通过 videoSize 事件上报
+ * rotation（Dart 负责旋转），并通过 videoCrop 事件上报全幅
+ * crop（0,0,1,1，即 Dart 不再额外内缩，crop 已由变换矩阵处理）。
+ * 注意不要给 SurfaceTexture 设置自己的 OnFrameAvailableListener，
+ * 那会顶掉 Flutter 引擎的帧可用回调导致纹理不刷新。
+ */
+private class SurfaceTextureSurfaceHost(
+    textures: TextureRegistry,
+    private val onCropChanged: (Double, Double, Double, Double) -> Unit,
+) : VideoSurfaceHost {
+    private val entry: TextureRegistry.SurfaceTextureEntry = textures.createSurfaceTexture()
+    private val surfaceTexture = entry.surfaceTexture()
+    private var videoSurface: Surface? = Surface(surfaceTexture)
+    private var width = 0
+    private var height = 0
+    private var released = false
+
+    override val textureId: Long = entry.id()
+    override val surface: Surface?
+        get() = videoSurface
+    override val handlesCropAndRotation: Boolean = false
+    override val tracksFrameDelivery: Boolean = false
+
+    override fun setSize(width: Int, height: Int) {
+        if (released || width <= 0 || height <= 0) return
+        if (width == this.width && height == this.height) return
+        this.width = width
+        this.height = height
+        // 缓冲尺寸与视频尺寸对齐，避免解码器按 stride 对齐的
+        // 更大缓冲把填充区带进采样范围。
+        runCatching { surfaceTexture.setDefaultBufferSize(width, height) }
+    }
+
+    override fun resetCrop() {
+        width = 0
+        height = 0
+        if (!released) {
+            // 全幅 crop 自报：清掉上一条线路可能留下的内缩状态。
+            onCropChanged(0.0, 0.0, 1.0, 1.0)
+        }
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        // 调用方（instance.dispose）已先 clearVideoSurface。
+        runCatching { videoSurface?.release() }
+        videoSurface = null
+        entry.release()
     }
 }
 

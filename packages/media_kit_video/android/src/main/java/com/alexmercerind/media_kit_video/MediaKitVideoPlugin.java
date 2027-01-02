@@ -38,7 +38,13 @@ public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler {
         switch (call.method) {
             case "VideoOutputManager.Create": {
                 final long handle = Long.parseLong(call.argument("handle"));
-                videoOutputManager.create(handle, (id, wid, width, height) -> channel.invokeMethod("VideoOutput.Resize", new HashMap<String, Object>() {{
+                // androidUseSurfaceTexture: true selects the compatible
+                // SurfaceTexture output (hardware-decoder green-edge
+                // devices); absent/false keeps the standard
+                // SurfaceProducer output.
+                final boolean useSurfaceTexture =
+                        Boolean.TRUE.equals(call.argument("androidUseSurfaceTexture"));
+                videoOutputManager.create(handle, useSurfaceTexture, (id, wid, width, height) -> channel.invokeMethod("VideoOutput.Resize", new HashMap<String, Object>() {{
                     put("handle", handle);
                     put("id", id);
                     put("wid", wid);

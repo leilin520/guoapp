@@ -21,6 +21,10 @@ type nativeResourceSettings struct {
 	DownloadConcurrency int    `json:"downloadConcurrency"`
 	DownloadBySource    bool   `json:"downloadBySource"`
 	FilterHLSAds        bool   `json:"filterHlsAds"`
+	// PlaybackCacheMiB 是跨会话视频磁盘缓存容量（MiB）：
+	// 默认 512，0 关闭。Dart 侧保存设置时必须带上
+	// playbackCacheMiB 字段，否则按默认值 512 保存。
+	PlaybackCacheMiB int `json:"playbackCacheMiB"`
 	Warning             string `json:"warning,omitempty"`
 	SystemProxyStatus   string `json:"systemProxyStatus,omitempty"`
 
@@ -38,6 +42,7 @@ func defaultResourceSettings() nativeResourceSettings {
 		CatalogConcurrency:  3,
 		DownloadConcurrency: 2,
 		FilterHLSAds:        true,
+		PlaybackCacheMiB:    512,
 	}
 }
 
@@ -45,6 +50,9 @@ func (settings nativeResourceSettings) validate() error {
 	if settings.CatalogConcurrency < 1 || settings.CatalogConcurrency > 6 ||
 		settings.DownloadConcurrency < 1 || settings.DownloadConcurrency > 6 {
 		return errors.New("并发应为 1 至 6")
+	}
+	if settings.PlaybackCacheMiB < 0 || settings.PlaybackCacheMiB > 16384 {
+		return errors.New("播放缓存应为 0 至 16384 MiB（0 为关闭）")
 	}
 	if err := validateProxy(settings.ProxyMode, settings.ProxyURL); err != nil {
 		return err
@@ -199,6 +207,7 @@ func (engine *nativeEngine) applyResourceSettings(settings nativeResourceSetting
 	limiter.notifyLocked()
 	limiter.mu.Unlock()
 	engine.downloader.disableHLSAdFilter.Store(!settings.FilterHLSAds)
+	engine.downloader.setPlaybackCacheMiB(settings.PlaybackCacheMiB)
 	if engine.downloads != nil {
 		engine.downloads.mu.Lock()
 		engine.downloads.concurrency = settings.DownloadConcurrency

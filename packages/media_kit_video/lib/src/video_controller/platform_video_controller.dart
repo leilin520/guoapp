@@ -121,6 +121,18 @@ class VideoControllerConfiguration {
   /// * [vo] != gpu : `false`
   final bool? androidAttachSurfaceAfterVideoParameters;
 
+  /// Whether to use the compatible `SurfaceTexture` video output on
+  /// Android instead of the standard `SurfaceProducer` output.
+  ///
+  /// Some hardware decoders (e.g. H726 / 海精灵 S1) leak stride padding
+  /// as a green edge through the SurfaceProducer path; the
+  /// SurfaceTexture transform matrix (including decoder crop) hides it.
+  /// Only takes effect when the [VideoController] is created; switching
+  /// requires a new player/controller.
+  ///
+  /// Default: `false`
+  final bool androidUseSurfaceTexture;
+
   /// {@macro video_controller_configuration}
   const VideoControllerConfiguration({
     this.vo,
@@ -130,6 +142,7 @@ class VideoControllerConfiguration {
     this.scale = 1.0,
     this.enableHardwareAcceleration = true,
     this.androidAttachSurfaceAfterVideoParameters,
+    this.androidUseSurfaceTexture = false,
   });
 
   /// Returns a copy of this class with the given fields replaced by the new values.
@@ -141,6 +154,7 @@ class VideoControllerConfiguration {
     int? height,
     bool? enableHardwareAcceleration,
     bool? androidAttachSurfaceAfterVideoParameters,
+    bool? androidUseSurfaceTexture,
   }) =>
       VideoControllerConfiguration(
         vo: vo ?? this.vo,
@@ -153,5 +167,7 @@ class VideoControllerConfiguration {
         androidAttachSurfaceAfterVideoParameters:
             androidAttachSurfaceAfterVideoParameters ??
                 this.androidAttachSurfaceAfterVideoParameters,
+        androidUseSurfaceTexture:
+            androidUseSurfaceTexture ?? this.androidUseSurfaceTexture,
       );
 }

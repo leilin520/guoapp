@@ -56,7 +56,7 @@ func (transport *cdnTransport) RoundTrip(request *http.Request) (*http.Response,
 	var response *http.Response
 	if preferred.address != "" && time.Now().Before(preferred.expires) {
 		tried[preferred.address] = true
-		response, err = transport.roundTripAddress(request, proxyURL, routeKey, preferred.address)
+		response, err, _ = transport.roundTripAddress(request, proxyURL, routeKey, preferred.address)
 		if err == nil {
 			return response, nil
 		}
@@ -106,13 +106,15 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, proxyURL
 			continue
 		}
 		hadLookupSuccess = true
+		// entry.addresses 已是 A/AAAA 交错顺序，备用
+		// 地址尝试总数上限 4 次。
 		for _, address := range entry.addresses {
 			if tried[address] || attempts >= 4 {
 				continue
 			}
 			tried[address] = true
 			attempts++
-			response, err := transport.roundTripAddress(request, proxyURL, routeKey, address)
+			response, err, gotConn := transport.roundTripAddress(request, proxyURL, routeKey, address)
 			if err == nil {
 				transport.mu.Lock()
 				transport.preferred[routeKey] = cdnRoute{address: address, expires: entry.expires}
@@ -126,40 +128,64 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, proxyURL
 				return nil, request.Context().Err()
 			}
 			lastErr = err
+			if gotConn && !isSafeFallbackRequest(request) {
+				// 非安全请求已连上并可能被服务器处理，
+				// 不再换地址重放，防重复提交。
+				return nil, fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址）: %w", request.URL.Hostname(), PublicError(lastErr))
+			}
 		}
 	}
 	if attempts == 0 {
 		if !hadLookupSuccess && lastLookupErr != nil {
-			return nil, fmt.Errorf("资源 %s 连接失败（备用 DNS 查询失败：%v）: %w", request.URL.Hostname(), PublicError(lastLookupErr), PublicError(lastErr))
+			return transport.retryOriginalHost(request,
+				fmt.Errorf("资源 %s 连接失败（备用 DNS 查询失败：%v）: %w", request.URL.Hostname(), PublicError(lastLookupErr), PublicError(lastErr)))
 		}
-		return nil, fmt.Errorf("资源 %s 连接失败（备用 DNS 没有查到可再尝试的地址）: %w", request.URL.Hostname(), PublicError(lastErr))
+		return transport.retryOriginalHost(request,
+			fmt.Errorf("资源 %s 连接失败（备用 DNS 没有查到可再尝试的地址）: %w", request.URL.Hostname(), PublicError(lastErr)))
 	}
-	return nil, fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址）: %w", request.URL.Hostname(), PublicError(lastErr))
+	// 备用地址全失败：安全请求再用原始域名重试一次，
+	// 非安全请求直接返回备用路径错误。
+	return transport.retryOriginalHost(request,
+		fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址）: %w", request.URL.Hostname(), PublicError(lastErr)))
 }
 
-func (transport *cdnTransport) roundTripAddress(request *http.Request, proxyURL *url.URL, routeKey, address string) (*http.Response, error) {
+// roundTripAddress 向指定 IP 发请求（Host/SNI 保持
+// 原域名）。gotConn 表示已拿到连接：非安全请求据此
+// 停止换地址重放，防重复提交。
+func (transport *cdnTransport) roundTripAddress(request *http.Request, proxyURL *url.URL, routeKey, address string) (*http.Response, error, bool) {
 	pinned := transport.pinnedTransport(request.URL.Hostname(), proxyURL, routeKey, address)
-	upstream := request.Clone(request.Context())
+	var gotConn atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+	}
+	upstream := request.Clone(httptrace.WithClientTrace(request.Context(), trace))
 	upstream.Host = request.Host
 	if upstream.Host == "" {
 		upstream.Host = request.URL.Host
 	}
 	upstream.URL.Host = address
 	if request.Body != nil && request.Body != http.NoBody {
+		if request.GetBody == nil {
+			// 带 body 又不可重放：换地址重发会丢 body，
+			// 直接报错让上层走原始路径语义。
+			return nil, errors.New("请求体不可重放，无法切换备用 DNS 地址"), false
+		}
 		body, err := request.GetBody()
 		if err != nil {
-			return nil, err
+			return nil, err, false
 		}
 		upstream.Body = body
 	}
 	if port := request.URL.Port(); port != "" {
 		upstream.URL.Host = net.JoinHostPort(address, port)
+	} else if strings.Contains(address, ":") {
+		upstream.URL.Host = "[" + address + "]" // IPv6 无端口也要方括号
 	}
 	response, err := pinned.RoundTrip(upstream)
 	if response != nil {
 		response.Request = request
 	}
-	return response, err
+	return response, err, gotConn.Load()
 }
 
 func (transport *cdnTransport) pinnedTransport(host string, proxyURL *url.URL, routeKey, address string) *http.Transport {

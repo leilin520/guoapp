@@ -10,8 +10,6 @@ import android.app.RemoteAction
 import android.os.Build
 import android.os.Bundle
 import android.os.BatteryManager
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.content.BroadcastReceiver
@@ -76,6 +74,7 @@ class MainActivity : FlutterActivity() {
     private var dockTilt: DockTilt? = null
     private var mediaControls: MediaControls? = null
     private var exoPlayer: ExoPlayerBridge? = null
+    private var networkChanges: NetworkChanges? = null
     private var headroomReadAt = 0L
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
@@ -355,6 +354,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        networkChanges?.dispose()
+        networkChanges = null
         exoPlayer?.dispose()
         exoPlayer = null
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
@@ -364,12 +365,14 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         dockTilt?.setResumed(false)
+        networkChanges?.onBackground()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         dockTilt?.setResumed(true)
+        networkChanges?.onForeground()
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
@@ -385,6 +388,8 @@ class MainActivity : FlutterActivity() {
         mediaControls = MediaControls(this, flutterEngine.dartExecutor.binaryMessenger)
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
+        networkChanges?.dispose()
+        networkChanges = NetworkChanges(this, flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             ExoSurfaceViewFactory.VIEW_TYPE,
             ExoSurfaceViewFactory { exoPlayer },
@@ -412,6 +417,31 @@ class MainActivity : FlutterActivity() {
                                     "television" to isTelevisionDevice(),
                                     "version" to version,
                                     "compatibleRendering" to compatibleRendering(),
+                                    // 供 Dart 做 androidVideoOutput=auto 判定
+                                    // （如 H726 海精灵 S1 硬解绿边走
+                                    // compatible/SurfaceTexture）。
+                                    "brand" to Build.BRAND,
+                                    "manufacturer" to Build.MANUFACTURER,
+                                    "model" to Build.MODEL,
+                                    "device" to Build.DEVICE,
+                                    "product" to Build.PRODUCT,
+                                    "hardware" to Build.HARDWARE,
+                                    "board" to Build.BOARD,
+                                    "socModel" to if (
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                    ) {
+                                        Build.SOC_MODEL
+                                    } else {
+                                        null
+                                    },
+                                    "socManufacturer" to if (
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                    ) {
+                                        Build.SOC_MANUFACTURER
+                                    } else {
+                                        null
+                                    },
+                                    "sdkInt" to Build.VERSION.SDK_INT,
                                 ),
                             )
                         }
@@ -897,6 +927,8 @@ class MainActivity : FlutterActivity() {
         textInput = null
         mediaControls?.dispose()
         mediaControls = null
+        networkChanges?.dispose()
+        networkChanges = null
         deviceChannel?.setMethodCallHandler(null)
         deviceChannel = null
         super.cleanUpFlutterEngine(flutterEngine)

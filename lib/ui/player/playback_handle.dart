@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as path;
 
 import '../../android_exo_player.dart';
+import '../../app_device.dart';
 import '../../core_bridge.dart';
 import '../../ios_mpv_queue_player.dart';
 import '../../local_store.dart';
@@ -48,7 +50,11 @@ Player _mpvPlayer() {
   );
 }
 
-Player _exoPlayer({required bool software, required bool lowMemory}) {
+Player _exoPlayer({
+  required bool software,
+  required bool lowMemory,
+  required AndroidVideoOutput videoOutput,
+}) {
   final configuration = const PlayerConfiguration();
   return Player(
     configuration: configuration,
@@ -56,6 +62,8 @@ Player _exoPlayer({required bool software, required bool lowMemory}) {
       configuration: configuration,
       software: software,
       lowMemory: lowMemory,
+      // 原样传枚举名：auto 时原生按机型兜底判定。
+      androidVideoOutput: videoOutput.name,
     ),
   );
 }
@@ -73,6 +81,21 @@ class PlaybackHandle {
   }) {
     final preferences = store.playbackPreferences;
     final decoder = preferences.televisionDecoder;
+    // 视频输出方式会话内固定：创建时读一次偏好与机型判定，
+    // 中途改设置下次播放才生效。deviceInfo 读不到时 Exo 传
+    // auto 由原生兜底，mpv 默认标准输出并异步补读判定。
+    final videoOutput = preferences.androidVideoOutput;
+    final hint = AppDevice.compatibleVideoOutputHint;
+    if (Platform.isAndroid &&
+        videoOutput == AndroidVideoOutput.auto &&
+        hint == null) {
+      unawaited(AppDevice.refreshCompatibleVideoOutputHint());
+    }
+    final useSurfaceTexture = switch (videoOutput) {
+      AndroidVideoOutput.compatible => true,
+      AndroidVideoOutput.standard => false,
+      AndroidVideoOutput.auto => hint ?? false,
+    };
     // 直播流（含 FLV）ExoPlayer 不支持，强制 mpv。
     final useExoPlayer =
         Platform.isAndroid &&
@@ -84,11 +107,14 @@ class PlaybackHandle {
       main = _exoPlayer(
         software: decoder == TelevisionDecoder.software,
         lowMemory: television,
+        videoOutput: videoOutput,
       );
       standby = null;
     } else {
-      main = _mpv(decoder);
-      standby = preopen && !Platform.isIOS ? _mpv(decoder) : null;
+      main = _mpv(decoder, useSurfaceTexture: useSurfaceTexture);
+      standby = preopen && !Platform.isIOS
+          ? _mpv(decoder, useSurfaceTexture: useSurfaceTexture)
+          : null;
     }
     session = PlaybackSession(
       repository: repository,
@@ -97,7 +123,9 @@ class PlaybackHandle {
       player: main,
       standby: standby,
       hasVideoTexture: (player) => _videos[player]?.id.value != null,
-      nativeFallback: useExoPlayer ? () => _mpv(decoder) : null,
+      nativeFallback: useExoPlayer
+          ? () => _mpv(decoder, useSurfaceTexture: useSurfaceTexture)
+          : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -111,19 +139,24 @@ class PlaybackHandle {
 
   VideoController? video(Player player) => _videos[player];
 
-  Player _mpv(TelevisionDecoder decoder) {
+  Player _mpv(TelevisionDecoder decoder, {required bool useSurfaceTexture}) {
     final player = _mpvPlayer();
     final configuration =
         Platform.isAndroid && decoder == TelevisionDecoder.hardwareDirect
-        ? const VideoControllerConfiguration(
+        ? VideoControllerConfiguration(
             vo: 'mediacodec_embed',
             hwdec: 'mediacodec',
+            androidUseSurfaceTexture: useSurfaceTexture,
           )
         : VideoControllerConfiguration(
             enableHardwareAcceleration:
                 !Platform.isIOS ||
                 decoder == TelevisionDecoder.optimized ||
                 decoder == TelevisionDecoder.hardwareDirect,
+            // 非直通解码同样要吃视频输出设置，否则 compatible/
+            // auto 判定在默认解码方式下不生效（绿边机型仍走
+            // SurfaceProducer）。
+            androidUseSurfaceTexture: Platform.isAndroid && useSurfaceTexture,
           );
     _videos[player] = VideoController(player, configuration: configuration);
     return player;

@@ -58,6 +58,22 @@ class BossKeySwitchTile extends StatelessWidget {
   );
 }
 
+class BossKeyResumeTile extends StatelessWidget {
+  const BossKeyResumeTile({super.key});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: bossKeyResume,
+    builder: (context, enabled, _) => SwitchTile(
+      title: tr('恢复窗口后继续播放'),
+      subtitle: tr('老板键隐藏时暂停，恢复窗口时自动继续播放'),
+      value: enabled,
+      onChanged: (value) =>
+          saveSetting(context, () => setBossKeyResume(value)),
+    ),
+  );
+}
+
 class _BossKeyDialog extends StatefulWidget {
   const _BossKeyDialog();
 

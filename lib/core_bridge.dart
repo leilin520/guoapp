@@ -1617,9 +1617,14 @@ class NativeRepository extends AppRepository {
     }
     if (!background) {
       unawaited(BackgroundDownloads.prepare());
-      SystemProxyMonitor.start((value) async {
-        await _call({'action': 'updateSystemProxy', 'systemProxy': value});
-      });
+      // 五平台都注册切网监听；代理轮询仅 Android/iOS/macOS。
+      // 切网时先刷新系统代理，再 resetNetwork（见 monitor）。
+      SystemProxyMonitor.start(
+        (value) async {
+          await _call({'action': 'updateSystemProxy', 'systemProxy': value});
+        },
+        resetNetwork: () => resetNetwork(),
+      );
     }
   }
 

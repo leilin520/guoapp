@@ -1661,4 +1661,17 @@ const englishTexts = <String, String>{
   '没有找到匹配的模块。': 'No matching modules found.',
   '修改显示名称': 'Rename display name',
   '清空或填回原名即恢复原名：{0}': 'Clear or re-enter the original name to restore: {0}',
+  '播放缓存': 'Playback cache',
+  '跨会话保留已缓冲的视频，再次播放更快；关闭则不保留':
+      'Keep buffered video across sessions for faster replay; off keeps nothing',
+  '视频输出方式': 'Video output',
+  '自动按机型判定，黑屏或绿边可换兼容，下次播放生效':
+      'Auto detects by device; switch to Compatible for a black screen or green edge. Applies next playback',
+  '标准': 'Standard',
+  '兼容': 'Compatible',
+  '恢复窗口后继续播放': 'Resume playback when window returns',
+  '老板键隐藏时暂停，恢复窗口时自动继续播放':
+      'Boss key pauses on hide and resumes playback when the window returns',
+  '云端同步文件缺少版本标识，已中止同步以免覆盖其他设备的更新':
+      'The cloud sync file has no version marker; sync was stopped to avoid overwriting updates from other devices',
 };

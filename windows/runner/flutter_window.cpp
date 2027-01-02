@@ -149,6 +149,8 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   media_controls_ = std::make_unique<MediaControls>(
       GetHandle(), flutter_controller_->engine()->messenger());
+  network_changes_ = std::make_unique<NetworkChanges>(
+      GetHandle(), flutter_controller_->engine()->messenger());
   device_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "duanju/device",
@@ -763,6 +765,7 @@ void FlutterWindow::ToggleHidden() {
   }
   ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
   SetForegroundWindow(window);
+  if (device_channel_) device_channel_->InvokeMethod("bossKeyRestored", nullptr);
   if (mini_) {
     AddTrayIcon();
   }
@@ -801,6 +804,7 @@ void FlutterWindow::OnDestroy() {
   CancelResizeRecovery();
   UnregisterHotKey(GetHandle(), kBossKeyId);
   RemoveTrayIcon();
+  network_changes_.reset();
   media_controls_.reset();
   device_channel_.reset();
   taskbar_.Reset();
@@ -815,6 +819,29 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // 切网监听的前台判定：应用活跃且窗口可见且未最小化才算前台，
+  // 后台期间的变化在回前台时补发（见 NetworkChanges）。
+  if (message == WM_ACTIVATEAPP) {
+    app_active_ = wparam != FALSE;
+  }
+  if (network_changes_ &&
+      (message == WM_ACTIVATEAPP || message == WM_SHOWWINDOW ||
+       message == WM_SIZE)) {
+    const bool visible = message == WM_SHOWWINDOW
+                             ? wparam != FALSE
+                             : IsWindowVisible(hwnd) != FALSE;
+    const bool minimized =
+        message == WM_SIZE ? wparam == SIZE_MINIMIZED : IsIconic(hwnd) != FALSE;
+    network_changes_->SetForeground(app_active_ && visible && !minimized);
+  }
+  if (message == WM_GETMINMAXINFO && !mini_) {
+    // 普通窗口最小 720x480（逻辑像素，按 DPI 缩放）；小窗模式豁免。
+    auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const double scale = dpi ? dpi / 96.0 : 1.0;
+    info->ptMinTrackSize.x = static_cast<LONG>(720 * scale);
+    info->ptMinTrackSize.y = static_cast<LONG>(480 * scale);
+  }
   if (message == WM_ENTERSIZEMOVE) {
     in_size_move_ = true;
     size_move_sizing_notified_ = false;
@@ -914,6 +941,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       edge_snap_.SetScale(WindowScale(hwnd));
       break;
     case WM_TIMER:
+      if (wparam == NetworkChanges::kDebounceTimerId) {
+        if (network_changes_) {
+          network_changes_->HandleMessage(message, wparam, lparam);
+        }
+        return 0;
+      }
       if (wparam == mini_edge_snap::kTimerId) {
         edge_snap_.OnTimerTick();
         return 0;
@@ -934,6 +967,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
     case MediaControls::kCommandMessage:
       if (media_controls_) media_controls_->HandleCommand(wparam, lparam);
+      return 0;
+    case NetworkChanges::kNetworkMessage:
+      if (network_changes_) {
+        network_changes_->HandleMessage(message, wparam, lparam);
+      }
       return 0;
   }
 

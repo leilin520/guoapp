@@ -396,17 +396,30 @@ class WebDavSyncController extends ChangeNotifier {
       final merged = mergeSyncSnapshots(local, remote, now: _clock());
       final uploaded = result.notFound || merged.remoteChanged;
       if (uploaded) {
+        // 云端已有文件却拿不到可用版本（无 ETag/只有弱 ETag）：
+        // 中止本轮，绝不无条件覆盖其他设备可能刚写的内容。
+        // 裸 ETag（坚果云）可用，弱 ETag 不作写条件。
+        final writeEtag = webDavWriteEtag(etag);
+        if (!result.notFound && writeEtag == null) {
+          _dirty = true;
+          throw WebDavException(
+            tr('云端同步文件缺少版本标识，已中止同步以免覆盖其他设备的更新'),
+          );
+        }
         try {
           etag = await client.upload(
             fileName,
             merged.merged.encode(),
-            ifMatch: etag != null && etag.startsWith('"') && etag.endsWith('"')
-                ? etag
-                : null,
+            ifMatch: writeEtag,
             createOnly: result.notFound,
           );
         } on WebDavException catch (error) {
-          if (error.statusCode != 412 || !_current(config, epoch)) rethrow;
+          // 412 冲突、或新建时 409（文件已被其他设备建好）：
+          // 整轮重读合并再传一次。
+          final conflict =
+              error.statusCode == 412 ||
+              (error.statusCode == 409 && result.notFound);
+          if (!conflict || !_current(config, epoch)) rethrow;
           _dirty = true;
           _baseline = null;
           await store.preferences.remove(_cacheKey);

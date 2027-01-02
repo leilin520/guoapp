@@ -649,7 +649,9 @@ func readPackageFile(file *zip.File, limit int) ([]byte, error) {
 	return data, nil
 }
 
-var placeholderModuleName = regexp.MustCompile(`(?i)^(gnoix js|python 源 [0-9a-f]{6}|js源-[0-9a-f]{4}|转换源)$`)
+// 含剧集/线路名：旧版全文正则误抓 name: "正片" 当源名，已装的
+// 这类也要回填（用户长按改名是独立 override，不受影响）。
+var placeholderModuleName = regexp.MustCompile(`(?i)^(gnoix js|python 源 [0-9a-f]{6}|js源-[0-9a-f]{4}|转换源|正片|全集|播放|默认线路|线路[一二三四五六七八九十0-9]+)$`)
 
 // backfillPlaceholderModuleName 已装旧源占位名回填：从落盘 main.js
 // 内嵌的原源码（JS config.source / PY base64）重新提取真实名，
@@ -671,6 +673,21 @@ func backfillPlaceholderModuleName(directory string, module *jsModule) {
 			if json.Unmarshal([]byte(rest[:end]), &cfg) == nil && cfg.Source != "" {
 				if n := extractJSName(cfg.Source, "", cfg.Kind); n != "" && !placeholderModuleName.MatchString(n) && n != "本地 JS 源" {
 					name = n
+				}
+				if name == "" {
+					// 原文件名已丢失（如 myzys.js），用站点域名首段
+					// 兜底，与插件版显示的文件名一致。
+					host := cfg.BaseURL
+					if parsed, err := url.Parse(host); err == nil && parsed.Host != "" {
+						host = parsed.Host
+					}
+					if host == "" && len(cfg.StaticHosts) > 0 {
+						host = cfg.StaticHosts[0]
+					}
+					host = strings.TrimPrefix(strings.ToLower(host), "www.")
+					if label := strings.Split(host, ".")[0]; len(label) >= 2 && !isGenericSourceName(label) {
+						name = label
+					}
 				}
 			}
 		}

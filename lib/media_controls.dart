@@ -148,6 +148,19 @@ class MediaControls {
 
   bool get playing => _localPlaying;
 
+  /// 老板键隐藏前捕获正在播放的 owner；没在播返回 null。
+  /// 恢复时用 [resumeCaptured] 校验 owner 没换人才续播。
+  Object? captureResume() =>
+      _localPlaying && _handler != null ? _owner : null;
+
+  bool resumeCaptured(Object? owner) {
+    if (owner == null || !identical(owner, _owner) || _handler == null) {
+      return false;
+    }
+    play();
+    return true;
+  }
+
   void play() => _handler?.call(MediaCommand.play, null);
 
   void pause() => _handler?.call(MediaCommand.pause, null);

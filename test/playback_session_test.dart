@@ -9,6 +9,7 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/playback_preloader.dart';
+import 'package:duanju_app/playback_recovery.dart';
 import 'package:duanju_app/playback_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -26,6 +27,7 @@ class _PlaybackRepository extends FakeRepository {
   var fallbacks = 0;
   var resolveFailure = '';
   AppFailure? preloadFailure;
+  Completer<void>? preloadGate;
   var _sessions = 0;
 
   PlaybackPlan _plan({int episode = 0, int route = 0}) {
@@ -70,6 +72,7 @@ class _PlaybackRepository extends FakeRepository {
   }) async {
     preloaded.add(episode.number);
     if (preloadFailure case final failure?) throw failure;
+    await preloadGate?.future;
     return _plan(episode: episode.number);
   }
 
@@ -1798,4 +1801,171 @@ void main() {
       expect(player.seeks, isEmpty);
     });
   });
-}
+  test('preload deadline is min of 8 minutes and credential expiry', () {
+    final now = DateTime.utc(2027, 1, 2, 12);
+    PlaybackPlan plan(int expiresAt) =>
+        PlaybackPlan(url: 'https://media.test/x.m3u8', expiresAt: expiresAt);
+    expect(
+      PlaybackPreloader.deadlineFor(plan(0), now),
+      now.add(const Duration(minutes: 8)),
+    );
+    expect(
+      PlaybackPreloader.deadlineFor(
+        plan(now.add(const Duration(hours: 1)).millisecondsSinceEpoch),
+        now,
+      ),
+      now.add(const Duration(minutes: 8)),
+    );
+    expect(
+      PlaybackPreloader.deadlineFor(
+        plan(now.add(const Duration(minutes: 3)).millisecondsSinceEpoch),
+        now,
+      ),
+      now.add(const Duration(minutes: 3, seconds: -5)),
+    );
+  });
+
+  test('handoff watchdog renews on buffer growth, limits 8s/5s', () {
+    final watchdog = HandoffStartWatchdog();
+    final start = DateTime.utc(2027, 1, 2, 12);
+    watchdog.arm(start, Duration.zero);
+    // buffering 无增长 8 秒超时。
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 7)),
+        buffer: Duration.zero,
+        playing: false,
+        buffering: true,
+      ),
+      isFalse,
+    );
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 8)),
+        buffer: Duration.zero,
+        playing: false,
+        buffering: true,
+      ),
+      isTrue,
+    );
+    // buffer 增长续命：增长后重新计时。
+    watchdog.arm(start, Duration.zero);
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 7)),
+        buffer: const Duration(seconds: 10),
+        playing: false,
+        buffering: true,
+      ),
+      isFalse,
+    );
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 14)),
+        buffer: const Duration(seconds: 10),
+        playing: false,
+        buffering: true,
+      ),
+      isFalse,
+    );
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 15)),
+        buffer: const Duration(seconds: 10),
+        playing: false,
+        buffering: true,
+      ),
+      isTrue,
+    );
+    // 非 playing 且非 buffering：5 秒。
+    watchdog.arm(start, Duration.zero);
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 5)),
+        buffer: Duration.zero,
+        playing: false,
+        buffering: false,
+      ),
+      isTrue,
+    );
+    // playing 非 buffering 不超时。
+    watchdog.arm(start, Duration.zero);
+    expect(
+      watchdog.check(
+        start.add(const Duration(seconds: 30)),
+        buffer: Duration.zero,
+        playing: true,
+        buffering: false,
+      ),
+      isFalse,
+    );
+  });
+
+  test('standby error discards the next episode and cools down', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final standby = FakePlayer();
+    final (session, player) = await _open(repository, store, standby: standby);
+    await _settle(player);
+    expect(session.standbyIndex, 1);
+
+    standby.fail('standby boom');
+    await pumpEventQueue();
+    expect(session.standbyIndex, -1);
+    expect(repository.released, contains('session-2'));
+
+    // 冷却 30 秒内不重新预加载。
+    player.progress(_seconds(61), duration: _seconds(100));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
+    expect(repository.preloaded, [2]);
+  });
+
+  test('standby completion discards the next episode', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final standby = FakePlayer();
+    final (session, player) = await _open(repository, store, standby: standby);
+    await _settle(player);
+    expect(session.standbyIndex, 1);
+
+    standby.finish();
+    await pumpEventQueue();
+    expect(session.standbyIndex, -1);
+    expect(repository.released, contains('session-2'));
+  });
+
+  test('manual next waits briefly for a loading preload on Exo queue',
+      () async {
+    final repository = _PlaybackRepository()..preloadGate = Completer<void>();
+    final store = await openStore();
+    final platform = FakeSeamlessPlatform();
+    final player = FakePlayer()..platform = platform;
+    final session = PlaybackSession(
+      repository: repository,
+      store: store,
+      detail: dramaDetail(_show, count: 3),
+      player: player,
+      index: 0,
+    );
+    addTearDown(() async {
+      session.dispose();
+      await pumpEventQueue();
+    });
+    await pumpEventQueue();
+    await _settle(player);
+    // 预加载还在 loading（gate 未开），尚未入队。
+    expect(repository.preloaded, [2]);
+    expect(platform.queued, isEmpty);
+
+    final switching = session.next();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    repository.preloadGate!.complete();
+    await switching;
+    await pumpEventQueue();
+
+    expect(session.index, 1);
+    expect(platform.advanceCalls, 1);
+    expect(player.opened, hasLength(1));
+    expect(repository.resolved, hasLength(1));
+  })}

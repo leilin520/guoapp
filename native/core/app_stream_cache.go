@@ -61,7 +61,11 @@ type streamCacheEntry struct {
 	done         bool
 	err          error
 	bypass       bool
-	lastAccess   time.Time
+	// diskCacheable 表示上游响应头允许跨会话落盘
+	// （无 Set-Cookie/no-store/private 等），完成时
+	// 据此回填播放磁盘缓存。
+	diskCacheable bool
+	lastAccess    time.Time
 }
 
 func (entry *streamCacheEntry) signalLocked() {
@@ -272,6 +276,9 @@ func (cache *streamSegmentCache) prefetch(stream *nativeStreamServer, session *n
 		if !found || len(asset.data) > 0 {
 			continue // 已预载到内存的分片不用落盘预取
 		}
+		if stream.playbackCacheHasMeta(session, asset) {
+			continue // 跨会话磁盘缓存已有，播放时读盘/补缺口
+		}
 		cache.mu.Lock()
 		_, exists := cache.entries[id]
 		cache.mu.Unlock()
@@ -290,7 +297,7 @@ func (cache *streamSegmentCache) prefetch(stream *nativeStreamServer, session *n
 			session.mu.Lock()
 			current, found := session.assets[id]
 			session.mu.Unlock()
-			if !found || len(current.data) > 0 {
+			if !found || len(current.data) > 0 || stream.playbackCacheHasMeta(session, current) {
 				return
 			}
 			entry := cache.ensure(stream, session, id, asset)
@@ -462,7 +469,7 @@ func (stream *nativeStreamServer) fetchCacheAttempt(ctx context.Context, session
 
 	if downloaded > 0 && response.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		// 已下载字节已达/超过文件总长（上次断在完成边缘）。
-		return stream.finalizeCacheEntry(cache, entry), false, nil
+		return stream.finalizeCacheEntry(session, cache, entry), false, nil
 	}
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
 		entry.mu.Lock()
@@ -538,6 +545,7 @@ func (stream *nativeStreamServer) fetchCacheAttempt(ctx context.Context, session
 	entry.contentType = contentType
 	entry.etag = response.Header.Get("ETag")
 	entry.modified = response.Header.Get("Last-Modified")
+	entry.diskCacheable = playbackCacheResponseCacheable(response.Header)
 	entry.total = total
 	entry.downloaded = downloaded
 	entry.mu.Unlock()
@@ -604,15 +612,15 @@ func (stream *nativeStreamServer) fetchCacheAttempt(ctx context.Context, session
 	entry.signalLocked()
 	entry.mu.Unlock()
 	if total >= 0 && downloaded == total {
-		return stream.finalizeCacheEntry(cache, entry), false, nil
+		return stream.finalizeCacheEntry(session, cache, entry), false, nil
 	}
 	if total < 0 && errors.Is(finalReadErr, io.EOF) && downloaded > 0 {
 		// chunked 响应干净读到 EOF 即完整（提前断开 Go 返回
 		// unexpected EOF，走下面的续传重试）。
-		return stream.finalizeCacheEntry(cache, entry), false, nil
+		return stream.finalizeCacheEntry(session, cache, entry), false, nil
 	}
 	if downloaded == 0 && total == 0 {
-		return stream.finalizeCacheEntry(cache, entry), false, nil
+		return stream.finalizeCacheEntry(session, cache, entry), false, nil
 	}
 	if ctx.Err() != nil {
 		return false, false, ctx.Err()
@@ -623,7 +631,7 @@ func (stream *nativeStreamServer) fetchCacheAttempt(ctx context.Context, session
 // finalizeCacheEntry 把 .part 改名为正式缓存文件并做容量淘汰。
 // 改名失败（如 Windows 上文件正被播放器请求打开）时保留 .part
 // 作为正式文件，serve 时自动找得到。
-func (stream *nativeStreamServer) finalizeCacheEntry(cache *streamSegmentCache, entry *streamCacheEntry) bool {
+func (stream *nativeStreamServer) finalizeCacheEntry(session *nativeStreamSession, cache *streamSegmentCache, entry *streamCacheEntry) bool {
 	if err := os.Rename(entry.partPath, entry.path); err != nil {
 		if _, statErr := os.Stat(entry.partPath); statErr != nil {
 			// 文件没了（会话已释放删目录等）：标记错误，等待者收尾。
@@ -642,6 +650,8 @@ func (stream *nativeStreamServer) finalizeCacheEntry(cache *streamSegmentCache, 
 	entry.signalLocked()
 	entry.mu.Unlock()
 	cache.evict(entry.id)
+	// VOD 分片回填跨会话磁盘缓存，下次播放直接读盘。
+	stream.importPlaybackCacheSegment(session, entry)
 	return true
 }
 

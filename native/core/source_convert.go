@@ -212,9 +212,14 @@ func convertSourcePackagesDetailedDepth(raw []byte, origin, manualName string, d
 	// PY 源允许 GBK 等非 UTF-8 编码（detectPythonSource 保留
 	// 原始字节交 Python 侧解码），UTF-8 校验只拦其余源类型。
 	if isPythonSource(text, origin) {
+		// 只有手动/订阅名覆盖源内名称；文件名仅作无源内名时的兜底，
+		// 否则 myzys.py 这类 getName 有真名的源会被文件名盖掉，
+		// 与插件版显示不一致。
 		pyName := manualName
 		if cleanSourceName(pyName) == "" {
-			pyName = originFileName(origin)
+			if extracted := pythonSourceName(raw, ""); extracted == "" || extracted == "本地 PY 源" {
+				pyName = originFileName(origin)
+			}
 		}
 		manifest, code, ok, err := convertPythonSourceNamedExt(raw, "", pyName)
 		if err != nil {
@@ -754,21 +759,39 @@ var (
 
 var jsNameFieldPattern = regexp.MustCompile(`(?m)(?:^|[,{\n])\s*['"]?(?:title|name)['"]?\s*:\s*['"]([^'"]{1,40})['"]`)
 
+// jsNameHead 只取第一个函数定义之前的源码头：rule/spider 对象的
+// title/name 字段都在这里，函数体里的 name: "正片" 是剧集/线路名，
+// 全文正则会误抓成源名（myzys.js 即如此，插件版显示文件名）。
+func jsNameHead(source string) string {
+	head := source
+	if index := strings.Index(head, "function"); index >= 0 {
+		head = head[:index]
+	}
+	if len(head) > 8192 {
+		head = head[:8192]
+	}
+	return head
+}
+
 func extractJSName(source, origin, kind string) string {
-	for _, pattern := range []*regexp.Regexp{ruleTitlePattern, jsNameFieldPattern} {
-		if match := pattern.FindStringSubmatch(source); match != nil {
-			if name := cleanSourceName(match[1]); name != "" && !isGenericSourceName(name) {
-				return name
-			}
+	head := jsNameHead(source)
+	if match := ruleTitlePattern.FindStringSubmatch(head); match != nil {
+		if name := cleanSourceName(match[1]); name != "" && !isGenericSourceName(name) {
+			return name
 		}
 	}
 	if match := atNamePattern.FindStringSubmatch(source); match != nil {
-		if name := cleanSourceName(match[1]); name != "" {
+		if name := cleanSourceName(match[1]); name != "" && !isGenericSourceName(name) {
 			return name
 		}
 	}
 	if name := extractCommentName(source); name != "" {
 		return name
+	}
+	if match := jsNameFieldPattern.FindStringSubmatch(head); match != nil {
+		if name := cleanSourceName(match[1]); name != "" && !isGenericSourceName(name) {
+			return name
+		}
 	}
 	if name := originFileName(origin); name != "" {
 		return name
@@ -823,6 +846,9 @@ func extractCommentName(source string) string {
 		if len(runes) >= 2 && len(runes) <= 24 && !isGenericSourceName(name) && containsLetter(name) {
 			return name
 		}
+		// 只认第一行有效注释：首行是泛称/说明时不再往下 scavenging
+		// 描述行（myzys.js 会误取「播放直连」），回落文件名与插件版一致。
+		return ""
 	}
 	return ""
 }
@@ -838,7 +864,7 @@ func containsLetter(text string) bool {
 
 func isGenericSourceName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "源", "视频源", "爬虫源", "影视", "视频", "main", "index", "source", "spider", "rule", "module", "converted", "module-picked", "js", "cms", "gnoix js", "gnoix", "本地 js 源", "本地 py 源", "python 源", "转换源":
+	case "", "源", "视频源", "爬虫源", "影视", "视频", "main", "index", "source", "spider", "rule", "module", "converted", "module-picked", "js", "cms", "gnoix js", "gnoix", "本地 js 源", "本地 py 源", "python 源", "转换源", "正片", "全集", "播放", "默认", "默认线路", "线路一", "线路二", "线路三", "第1集", "第一集":
 		return true
 	}
 	return false

@@ -15,6 +15,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "media_controls.cpp"
   "mini_edge_snap.cpp"
+  "network_changes.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -43,6 +44,8 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "comctl32.lib" "windowsapp.lib")
+# 切网监听：IP Helper 路由/接口通知 + WinHTTP 系统代理读取。
+target_link_libraries(${BINARY_NAME} PRIVATE "iphlpapi.lib" "ws2_32.lib" "winhttp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 

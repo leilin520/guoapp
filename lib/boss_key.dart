@@ -14,6 +14,7 @@ import 'picture_in_picture.dart';
 
 const _preferenceKey = 'bossKey';
 const _enabledPreferenceKey = 'bossKeyEnabled';
+const _resumePreferenceKey = 'bossKeyResume';
 final _keyPattern = RegExp(r'^([A-Z0-9]|F([1-9]|1[0-2]))$');
 
 @immutable
@@ -90,6 +91,10 @@ class BossKey {
 final bossKey = ValueNotifier<BossKey?>(null);
 final bossKeyEnabled = ValueNotifier<bool>(false);
 
+/// 老板键恢复窗口后是否自动续播（默认关）。
+final bossKeyResume = ValueNotifier<bool>(false);
+Object? _resumeOwner;
+
 Future<bool> _register(BossKey? value) async {
   try {
     return await AppDevice.channel.invokeMethod<bool>(
@@ -103,7 +108,20 @@ Future<bool> _register(BossKey? value) async {
 }
 
 Future<void> _handle(MethodCall call) async {
-  if (call.method == 'bossKeyHidden') MediaControls.instance.pause();
+  if (call.method == 'bossKeyHidden') {
+    // 隐藏时若正在播放先捕获 owner，恢复时校验同一 owner
+    // 才续播；重复隐藏不覆盖已捕获的 owner。
+    if (bossKeyResume.value) {
+      _resumeOwner ??= MediaControls.instance.captureResume();
+    }
+    MediaControls.instance.pause();
+  } else if (call.method == 'bossKeyRestored') {
+    final owner = _resumeOwner;
+    _resumeOwner = null;
+    if (bossKeyResume.value) {
+      MediaControls.instance.resumeCaptured(owner);
+    }
+  }
   handleMiniEdgeCall(call);
   PictureInPicture.instance.handleDesktopCall(call);
 }
@@ -115,6 +133,7 @@ Future<void> restoreBossKey() async {
   final enabled = preferences.getBool(_enabledPreferenceKey) ?? value != null;
   bossKey.value = value;
   bossKeyEnabled.value = value != null && enabled;
+  bossKeyResume.value = preferences.getBool(_resumePreferenceKey) ?? false;
   if (bossKeyEnabled.value && value != null && !await _register(value)) {
     DiaryService.add('[App] 老板键 ${value.label} 注册失败，可能已被其他程序占用');
   }
@@ -160,4 +179,11 @@ Future<void> setBossKeyEnabled(bool enabled) async {
   final preferences = await SharedPreferences.getInstance();
   await preferences.setBool(_enabledPreferenceKey, enabled);
   bossKeyEnabled.value = enabled;
+}
+
+Future<void> setBossKeyResume(bool enabled) async {
+  final preferences = await SharedPreferences.getInstance();
+  await preferences.setBool(_resumePreferenceKey, enabled);
+  bossKeyResume.value = enabled;
+  if (!enabled) _resumeOwner = null;
 }

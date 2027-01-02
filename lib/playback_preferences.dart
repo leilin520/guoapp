@@ -29,6 +29,20 @@ const danmakuColors = [
 
 enum AndroidPlayerEngine { exoplayer, mpv }
 
+/// Android 视频输出方式：auto 按机型判定（H726/海精灵走
+/// compatible），standard 标准输出，compatible SurfaceTexture
+/// 兼容输出。会话创建时固定，下次播放生效。
+enum AndroidVideoOutput {
+  auto('自动'),
+  standard('标准'),
+  compatible('兼容');
+
+  const AndroidVideoOutput(this._label);
+
+  final String _label;
+  String get label => tr(_label);
+}
+
 enum TelevisionDecoder { optimized, hardware, software, hardwareDirect }
 
 enum DanmakuCoverage {
@@ -126,6 +140,7 @@ class PlaybackPreferences {
     this.danmakuBlockEnabled = true,
     this.preload = true,
     this.androidEngine = AndroidPlayerEngine.exoplayer,
+    this.androidVideoOutput = AndroidVideoOutput.auto,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.preopen,
     this.doubleTapSeek = true,
@@ -166,6 +181,7 @@ class PlaybackPreferences {
   final bool danmakuBlockEnabled;
   final bool preload;
   final AndroidPlayerEngine androidEngine;
+  final AndroidVideoOutput androidVideoOutput;
   final TelevisionDecoder televisionDecoder;
   final bool? preopen;
   final bool doubleTapSeek;
@@ -205,6 +221,7 @@ class PlaybackPreferences {
     bool? danmakuBlockEnabled,
     bool? preload,
     AndroidPlayerEngine? androidEngine,
+    AndroidVideoOutput? androidVideoOutput,
     TelevisionDecoder? televisionDecoder,
     bool? preopen,
     bool? doubleTapSeek,
@@ -241,6 +258,7 @@ class PlaybackPreferences {
     danmakuBlockEnabled: danmakuBlockEnabled ?? this.danmakuBlockEnabled,
     preload: preload ?? this.preload,
     androidEngine: androidEngine ?? this.androidEngine,
+    androidVideoOutput: androidVideoOutput ?? this.androidVideoOutput,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
@@ -280,6 +298,8 @@ class PlaybackPreferences {
     'preload': preload,
     if (androidEngine != AndroidPlayerEngine.exoplayer)
       'androidEngine': androidEngine.name,
+    if (androidVideoOutput != AndroidVideoOutput.auto)
+      'androidVideoOutput': androidVideoOutput.name,
     'televisionDecoder': televisionDecoder.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
@@ -355,6 +375,9 @@ class PlaybackPreferences {
       androidEngine:
           AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
           AndroidPlayerEngine.exoplayer,
+      androidVideoOutput:
+          AndroidVideoOutput.values.asNameMap()[value['androidVideoOutput']] ??
+          AndroidVideoOutput.auto,
       televisionDecoder:
           TelevisionDecoder.values.asNameMap()[value['televisionDecoder']] ??
           TelevisionDecoder.optimized,

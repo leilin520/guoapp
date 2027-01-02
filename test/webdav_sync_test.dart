@@ -41,6 +41,17 @@ class _FakeWebDavServer {
   int conflicts = 0;
   bool sendEtag = true;
   bool rejectWrites = false;
+  bool supportMove = true;
+  bool supportStagingCondition = true;
+  bool moveChecksSource = false;
+  bool getPreconditionOnMatch = false;
+  bool etagInPropfindOnly = false;
+  bool bareEtag = false;
+  bool weakEtag = false;
+  int moveConflicts = 0;
+  int targetPutConflicts = 0;
+  int moveRequests = 0;
+  int deleteRequests = 0;
   Future<void> Function()? beforeGet;
   Future<void> Function()? beforePut;
   String? lastMatch;
@@ -66,6 +77,14 @@ class _FakeWebDavServer {
     return request.headers.value(HttpHeaders.authorizationHeader) == expected;
   }
 
+  String _newEtag() {
+    final rev = ++_rev;
+    if (weakEtag) return 'W/"v$rev"';
+    return bareEtag ? 'v$rev' : '"v$rev"';
+  }
+
+  bool get _headerEtag => sendEtag && !etagInPropfindOnly;
+
   Future<void> _handle(HttpRequest request) async {
     if (!_authorized(request)) {
       request.response
@@ -77,10 +96,39 @@ class _FakeWebDavServer {
     final reqPath = request.uri.path;
     switch (request.method) {
       case 'PROPFIND':
+        final entry = files[reqPath];
+        if (entry != null) {
+          request.response
+            ..statusCode = 207
+            ..headers.contentType = ContentType('application', 'xml')
+            ..write(
+              '<?xml version="1.0"?><multistatus xmlns="DAV:"><response>'
+              '<href>$reqPath</href><propstat><prop>'
+              '${sendEtag ? '<getetag>${entry.etag}</getetag>' : ''}'
+              '</prop></propstat></response></multistatus>',
+            );
+          await request.response.close();
+          return;
+        }
         final normalized = reqPath.endsWith('/') ? reqPath : '$reqPath/';
-        request.response.statusCode = collections.contains(normalized)
-            ? 207
-            : HttpStatus.notFound;
+        if (!collections.contains(normalized)) {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+        final depth = request.headers.value('depth') ?? '0';
+        final children = depth == '1'
+            ? files.keys.where((path) => path.startsWith(normalized))
+            : const <String>[];
+        request.response
+          ..statusCode = 207
+          ..headers.contentType = ContentType('application', 'xml')
+          ..write(
+            '<?xml version="1.0"?><multistatus xmlns="DAV:">'
+            '<response><href>$normalized</href></response>'
+            '${children.map((path) => '<response><href>$path</href></response>').join()}'
+            '</multistatus>',
+          );
         await request.response.close();
       case 'MKCOL':
         final normalized = reqPath.endsWith('/') ? reqPath : '$reqPath/';
@@ -111,8 +159,15 @@ class _FakeWebDavServer {
           await request.response.close();
           return;
         }
-        if (sendEtag) {
+        if (_headerEtag) {
           request.response.headers.set(HttpHeaders.etagHeader, entry.etag);
+        }
+        if (getPreconditionOnMatch &&
+            request.headers.value(HttpHeaders.ifNoneMatchHeader) ==
+                entry.etag) {
+          request.response.statusCode = HttpStatus.preconditionFailed;
+          await request.response.close();
+          return;
         }
         if (request.headers.value(HttpHeaders.ifNoneMatchHeader) ==
             entry.etag) {
@@ -142,23 +197,84 @@ class _FakeWebDavServer {
         final hook = beforePut;
         beforePut = null;
         await hook?.call();
-        lastMatch = request.headers.value(HttpHeaders.ifMatchHeader);
+        final match = request.headers.value(HttpHeaders.ifMatchHeader);
+        if (reqPath == path) lastMatch = match;
         final create =
             request.headers.value(HttpHeaders.ifNoneMatchHeader) == '*';
+        if (reqPath == path && targetPutConflicts > 0) {
+          targetPutConflicts--;
+          request.response.statusCode = HttpStatus.conflict;
+          await request.response.close();
+          return;
+        }
         if (rejectWrites ||
+            (!supportStagingCondition && create && reqPath != path) ||
             (create && files.containsKey(reqPath)) ||
-            (lastMatch != null && lastMatch != files[reqPath]?.etag)) {
+            (match != null && match != files[reqPath]?.etag)) {
           conflicts++;
           request.response.statusCode = HttpStatus.preconditionFailed;
           await request.response.close();
           return;
         }
-        final etag = '"v${++_rev}"';
+        final etag = _newEtag();
         files[reqPath] = (bytes: bytes, etag: etag);
         request.response.statusCode = HttpStatus.created;
-        if (sendEtag) {
+        if (_headerEtag) {
           request.response.headers.set(HttpHeaders.etagHeader, etag);
         }
+        await request.response.close();
+      case 'MOVE':
+        moveRequests++;
+        if (!supportMove) {
+          request.response.statusCode = HttpStatus.methodNotAllowed;
+          await request.response.close();
+          return;
+        }
+        if (moveConflicts > 0) {
+          moveConflicts--;
+          request.response.statusCode = HttpStatus.conflict;
+          await request.response.close();
+          return;
+        }
+        final destination = Uri.parse(
+          request.headers.value('destination') ?? '',
+        ).path;
+        final source = files[reqPath];
+        if (source == null) {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+        final match = request.headers.value(HttpHeaders.ifMatchHeader);
+        if (destination == path) lastMatch = match;
+        final create =
+            request.headers.value(HttpHeaders.ifNoneMatchHeader) == '*';
+        final compared = moveChecksSource
+            ? source.etag
+            : files[destination]?.etag;
+        if (rejectWrites ||
+            (create && files.containsKey(destination)) ||
+            (match != null && match != compared)) {
+          conflicts++;
+          request.response.statusCode = HttpStatus.preconditionFailed;
+          await request.response.close();
+          return;
+        }
+        final existed = files.containsKey(destination);
+        final etag = _newEtag();
+        files[destination] = (bytes: source.bytes, etag: etag);
+        files.remove(reqPath);
+        request.response.statusCode = existed
+            ? HttpStatus.noContent
+            : HttpStatus.created;
+        if (_headerEtag) {
+          request.response.headers.set(HttpHeaders.etagHeader, etag);
+        }
+        await request.response.close();
+      case 'DELETE':
+        deleteRequests++;
+        files.remove(reqPath);
+        request.response.statusCode = HttpStatus.noContent;
         await request.response.close();
       default:
         request.response.statusCode = HttpStatus.methodNotAllowed;
@@ -207,7 +323,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
 
-  test('reads legacy JSON and compresses only on the next change', () async {
+  test('reads legacy JSON and uploads plain JSON on the next change', () async {
     final server = await _server();
     final device = await _device(server);
     final history = [
@@ -242,9 +358,8 @@ void main() {
     await device.store.rememberSearch('悬疑');
     await device.syncNow();
     final bytes = server.files[_FakeWebDavServer.path]!.bytes;
-    expect(bytes.take(2), [0x1f, 0x8b]);
-    final raw = gzip.decode(bytes);
-    expect(bytes.length, lessThan(raw.length ~/ 2));
+    expect(bytes.first, 0x7b); // 明文 JSON，不再 gzip
+    expect(SyncSnapshot.decode(utf8.decode(bytes)).recentSearches, ['悬疑']);
     final other = await _device(server);
     await other.pullOverwrite();
     expect(
@@ -383,7 +498,8 @@ void main() {
           isA<WebDavException>().having((e) => e.statusCode, 'status', 412),
         ),
       );
-      expect(server.conflicts, 2);
+      // 每轮暂存探针 412 + 回退直传 412，两轮共 4 次。
+      expect(server.conflicts, 4);
       expect(server.files, isEmpty);
       expect(device.lastSyncAt, isNull);
     },
@@ -407,16 +523,15 @@ void main() {
     },
   );
 
-  test('without an ETag sync downloads the full file and merges', () async {
+  test('without an ETag sync aborts instead of overwriting', () async {
     final server = await _server();
     server.sendEtag = false;
     final device = await _device(server);
     await device.syncNow();
     await device.store.rememberSearch('新剧');
-    await device.syncNow();
-    expect(server.downloadedBytes, greaterThan(0));
-    expect(server.lastMatch, isNull);
-    expect(server.snapshot.recentSearches, ['新剧']);
+    await expectLater(device.syncNow(), throwsA(isA<WebDavException>()));
+    expect(server.snapshot.recentSearches, isEmpty);
+    expect(server.putRequests, 1);
   });
 
   test(
@@ -777,4 +892,151 @@ void main() {
       expect(cdnPutHits, 0);
     },
   );
-}
+  test('atomic upload moves temp file and cleans stale residuals', () async {
+    final server = await _server();
+    final staleStamp =
+        DateTime.now().millisecondsSinceEpoch -
+        const Duration(hours: 1).inMilliseconds;
+    for (var i = 0; i < 6; i++) {
+      server.files['/dav/guoapp/sync-default.json.tmp-${staleStamp + i}-1'] = (
+        bytes: utf8.encode('{}'),
+        etag: '"tmp$i"',
+      );
+    }
+    final freshStamp = DateTime.now().millisecondsSinceEpoch;
+    server.files['/dav/guoapp/sync-default.json.tmp-$freshStamp-1'] = (
+      bytes: utf8.encode('{}'),
+      etag: '"fresh"',
+    );
+    final client = WebDavClient(server.config);
+    final etag = await client.upload('sync-default.json', '{"hello":1}');
+    expect(etag, isNotNull);
+    expect(server.moveRequests, 1);
+    expect(
+      utf8.decode(server.files[_FakeWebDavServer.path]!.bytes),
+      '{"hello":1}',
+    );
+    final remaining = server.files.keys
+        .where((path) => path.contains('.tmp-'))
+        .toList();
+    // 残留每次最多清 4 个，新的临时文件不删。
+    expect(remaining, hasLength(3));
+    expect(remaining.any((path) => path.contains('$freshStamp')), isTrue);
+  });
+
+  test('upload falls back to direct PUT when MOVE is unsupported', () async {
+    final server = await _server();
+    server.supportMove = false;
+    final client = WebDavClient(server.config);
+    await client.upload('sync-default.json', '{"a":1}');
+    expect(
+      utf8.decode(server.files[_FakeWebDavServer.path]!.bytes),
+      '{"a":1}',
+    );
+    expect(server.files.keys.where((p) => p.contains('.tmp-')), isEmpty);
+  });
+
+  test('staging probe 412 falls back to conditional direct PUT', () async {
+    final server = await _server();
+    server.supportStagingCondition = false;
+    final client = WebDavClient(server.config);
+    final etag = await client.upload('sync-default.json', '{"a":1}');
+    expect(etag, isNotNull);
+    expect(
+      utf8.decode(server.files[_FakeWebDavServer.path]!.bytes),
+      '{"a":1}',
+    );
+  });
+
+  test('MOVE 409 falls back to direct PUT', () async {
+    final server = await _server();
+    server.moveConflicts = 1;
+    final client = WebDavClient(server.config);
+    await client.upload('sync-default.json', '{"a":1}');
+    expect(
+      utf8.decode(server.files[_FakeWebDavServer.path]!.bytes),
+      '{"a":1}',
+    );
+    expect(server.files.keys.where((p) => p.contains('.tmp-')), isEmpty);
+  });
+
+  test('MOVE If-Match misjudged against source falls back to direct', () async {
+    final server = await _server();
+    final client = WebDavClient(server.config);
+    final etag = await client.upload('sync-default.json', '{"a":1}');
+    server.moveChecksSource = true;
+    final next = await client.upload(
+      'sync-default.json',
+      '{"a":2}',
+      ifMatch: etag,
+    );
+    expect(next, isNotNull);
+    expect(
+      utf8.decode(server.files[_FakeWebDavServer.path]!.bytes),
+      '{"a":2}',
+    );
+  });
+
+  test('bare ETag (Nutstore style) is used as write condition', () async {
+    final server = await _server();
+    server.bareEtag = true;
+    final device = await _device(server);
+    await device.store.rememberSearch('甲');
+    await device.syncNow();
+    await device.store.rememberSearch('乙');
+    await device.syncNow();
+    expect(server.lastMatch, 'v1');
+    expect(server.snapshot.recentSearches, unorderedEquals(['甲', '乙']));
+  });
+
+  test('weak ETag only aborts instead of unconditional overwrite', () async {
+    final server = await _server();
+    server.weakEtag = true;
+    final device = await _device(server);
+    await device.syncNow();
+    await device.store.rememberSearch('新剧');
+    await expectLater(device.syncNow(), throwsA(isA<WebDavException>()));
+    expect(server.snapshot.recentSearches, isEmpty);
+    expect(server.putRequests, 1);
+  });
+
+  test('PROPFIND getetag supplies the version when GET has none', () async {
+    final server = await _server();
+    server.etagInPropfindOnly = true;
+    final device = await _device(server);
+    await device.store.rememberSearch('甲');
+    await device.syncNow();
+    await device.store.rememberSearch('乙');
+    await device.syncNow();
+    expect(server.lastMatch, '"v1"');
+    expect(server.snapshot.recentSearches, unorderedEquals(['甲', '乙']));
+  });
+
+  test('GET If-None-Match 412 retries without the condition', () async {
+    final server = await _server();
+    final client = WebDavClient(server.config);
+    final etag = await client.upload('sync-default.json', '{"a":1}');
+    server.getPreconditionOnMatch = true;
+    final downloaded = await client.download(
+      'sync-default.json',
+      ifNoneMatch: etag,
+    );
+    expect(downloaded.content, '{"a":1}');
+    expect(downloaded.etag, etag);
+  });
+
+  test('create conflict 409 re-reads, merges and re-uploads', () async {
+    final server = await _server();
+    final a = await _device(server);
+    final b = await _device(server);
+    await a.store.toggleFavorite(drama('a'));
+    await b.store.toggleFavorite(drama('b'));
+    server.beforePut = () async {
+      await b.syncNow();
+      server.moveConflicts = 1;
+      server.targetPutConflicts = 2;
+    };
+    await a.syncNow();
+    expect(server.snapshot.favorites, hasLength(2));
+    expect(a.store.favorites, hasLength(2));
+  })}

@@ -39,11 +39,13 @@ private var bossKeyRef: EventHotKeyRef?
 private var bossKeyHandler: EventHandlerRef?
 private var deviceChannel: FlutterMethodChannel?
 private var mediaControls: MediaControls?
+private var networkChanges: NetworkChanges?
 
 private func toggleHidden() {
   if NSApp.isHidden {
     NSApp.unhide(nil)
     NSApp.activate(ignoringOtherApps: true)
+    deviceChannel?.invokeMethod("bossKeyRestored", arguments: nil)
   } else {
     deviceChannel?.invokeMethod("bossKeyHidden", arguments: nil)
     NSApp.hide(nil)
@@ -103,6 +105,7 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     mediaControls = MediaControls(messenger: flutterViewController.engine.binaryMessenger)
+    networkChanges = NetworkChanges(messenger: flutterViewController.engine.binaryMessenger)
     let channel = FlutterMethodChannel(
       name: "duanju/device", binaryMessenger: flutterViewController.engine.binaryMessenger)
     deviceChannel = channel

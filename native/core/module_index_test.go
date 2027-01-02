@@ -62,7 +62,9 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	moduleIndexAddresses = []string{server.URL + "/broken/index.json", server.URL + "/index.json"}
 	moduleLegacyIndexAddresses = nil
 	moduleFileAddresses = []string{server.URL + "/stale/%s/%s/%s", server.URL + "/files/%s/%s/%s"}
-	t.Cleanup(func() { moduleIndexAddresses, moduleLegacyIndexAddresses, moduleFileAddresses = addresses, legacy, patterns })
+	t.Cleanup(func() {
+		moduleIndexAddresses, moduleLegacyIndexAddresses, moduleFileAddresses = addresses, legacy, patterns
+	})
 
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	ctx := context.Background()
@@ -116,5 +118,18 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 func TestModuleIndexMirrorsMatchFilePatterns(t *testing.T) {
 	if len(moduleIndexAddresses) != len(moduleFileAddresses) {
 		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(moduleIndexAddresses), len(moduleFileAddresses))
+	}
+}
+
+func TestParseModuleIndexInvalidMessage(t *testing.T) {
+	for _, raw := range []string{
+		`<html>not an index</html>`,
+		`{"modules": []}`,
+		`{}`,
+	} {
+		_, err := parseModuleIndex([]byte(raw))
+		if err == nil || err.Error() != "模块仓库索引格式无效，请检查订阅地址" {
+			t.Fatalf("parseModuleIndex(%s) error = %v", raw, err)
+		}
 	}
 }

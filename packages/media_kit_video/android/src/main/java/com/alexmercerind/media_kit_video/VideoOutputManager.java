@@ -27,10 +27,14 @@ public class VideoOutputManager {
     }
 
     public void create(long handle, TextureUpdateCallback textureUpdateCallback) {
+        create(handle, false, textureUpdateCallback);
+    }
+
+    public void create(long handle, boolean useSurfaceTexture, TextureUpdateCallback textureUpdateCallback) {
         synchronized (lock) {
-            Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.create: %d", handle));
+            Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.create: %d useSurfaceTexture=%b", handle, useSurfaceTexture));
             if (!videoOutputs.containsKey(handle)) {
-                final VideoOutput videoOutput = new VideoOutput(textureRegistryReference, textureUpdateCallback);
+                final VideoOutput videoOutput = new VideoOutput(textureRegistryReference, textureUpdateCallback, useSurfaceTexture);
                 videoOutputs.put(handle, videoOutput);
             }
         }

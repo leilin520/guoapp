@@ -88,6 +88,9 @@ func (d *Downloader) resetNetwork() {
 	if d == nil {
 		return
 	}
+	// 切网：先作废 DNS generation 与 CDN 优选路由，
+	// 在途 DoH 查询随之取消并按新网络重查。
+	d.resetNetworkFallback()
 	if d.proxyRouter != nil {
 		d.proxyRouter.resetCache()
 	}

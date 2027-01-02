@@ -118,7 +118,12 @@ func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
 		Modules []moduleIndexEntry `json:"modules"`
 	}
 	if err := json.Unmarshal(raw, &index); err != nil {
-		return nil, errors.New("索引格式无效")
+		return nil, errors.New("模块仓库索引格式无效，请检查订阅地址")
+	}
+	if index.Format == 0 {
+		// 能解析成 JSON 但没有 format 字段，多半是订阅
+		// 地址指到了别的内容，不是索引版本问题。
+		return nil, errors.New("模块仓库索引格式无效，请检查订阅地址")
 	}
 	if index.Format != moduleIndexFormat {
 		return nil, fmt.Errorf("索引格式为第 %d 版，请更新应用", index.Format)

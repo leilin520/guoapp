@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
@@ -76,6 +75,9 @@ const _counts = {1: '1', 2: '2', 3: '3', 4: '4', 5: '5', 6: '6'};
 Map<AndroidPlayerEngine, String> get _androidEngines => {
   AndroidPlayerEngine.exoplayer: tr('ExoPlayer（默认）'),
   AndroidPlayerEngine.mpv: tr('mpv（兼容）'),
+};
+Map<AndroidVideoOutput, String> get _androidVideoOutputs => {
+  for (final output in AndroidVideoOutput.values) output: output.label,
 };
 Map<TelevisionDecoder, String> get _exoDecoders => {
   TelevisionDecoder.optimized: tr('默认（硬解优先）'),
@@ -269,6 +271,16 @@ class SettingsSection extends StatelessWidget {
               value: preferences.androidEngine,
               onChanged: (engine) =>
                   savePreferences(preferences.copyWith(androidEngine: engine)),
+            ),
+          if (Platform.isAndroid)
+            ValueTile<AndroidVideoOutput>(
+              title: tr('视频输出方式'),
+              subtitle: tr('自动按机型判定，黑屏或绿边可换兼容，下次播放生效'),
+              options: _androidVideoOutputs,
+              value: preferences.androidVideoOutput,
+              onChanged: (output) => savePreferences(
+                preferences.copyWith(androidVideoOutput: output),
+              ),
             ),
           ValueTile<TelevisionDecoder>(
             title: tr('解码方式'),
@@ -570,6 +582,7 @@ class SettingsSection extends StatelessWidget {
           children: [
             const BossKeySwitchTile(),
             const BossKeyTile(),
+            const BossKeyResumeTile(),
             if (Platform.isWindows)
               ValueListenableBuilder(
                 valueListenable: miniEdgeSnap,
@@ -777,6 +790,30 @@ class SettingsSection extends StatelessWidget {
                 ? (value) => _saveResource(
                     context,
                     settings.copyWith(catalogConcurrency: value),
+                  )
+                : null,
+          ),
+          ValueTile<int>(
+            title: tr('播放缓存'),
+            subtitle: admin
+                ? tr('跨会话保留已缓冲的视频，再次播放更快；关闭则不保留')
+                : adminOnly,
+            options: {
+              for (final mib in {
+                0,
+                256,
+                512,
+                1024,
+                2048,
+                ?settings?.playbackCacheMiB,
+              }.toList()..sort())
+                mib: mib == 0 ? tr('关闭') : '$mib MiB',
+            },
+            value: settings?.playbackCacheMiB,
+            onChanged: editable
+                ? (value) => _saveResource(
+                    context,
+                    settings.copyWith(playbackCacheMiB: value),
                   )
                 : null,
           ),

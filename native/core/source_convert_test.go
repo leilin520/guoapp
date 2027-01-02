@@ -343,3 +343,38 @@ func TestPrepareAndInstallConvertedSpider(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 函数体里的 name: "正片" 是剧集名，不能误抓成源名（myzys.js）；
+// 注释头无有效名时回落文件名，与插件版一致。
+func TestExtractJSNameIgnoresEpisodeName(t *testing.T) {
+	source := "/*\n * Gnoix JS 爬虫源 —— 梦影资源社\n * 站点：https://myzys.cc\n */\n" +
+		" * 播放直连：页面里的视频地址本身就是直链。\n */\n" +
+		"var HOST = \"https://myzys.cc\";\n" +
+		"function detail() { return { eps: [{ name: \"正片\", url: \"https://myzys.cc/1.m3u8\" }] }; }\n" +
+		"var spider = { home: function() { return {}; } };"
+	if name := extractJSName(source, "myzys.js", convertedKindSpider); name != "myzys" {
+		t.Fatalf("name = %q, want myzys", name)
+	}
+	if !placeholderModuleName.MatchString("正片") {
+		t.Fatal("正片 should be treated as placeholder for backfill")
+	}
+}
+
+// myzys.py：getName 返回 SRC_NAME 常量，源内名优先于文件名，
+// 与插件版显示一致（梦影资源社），不被 myzys 文件名盖掉。
+func TestPythonSourceNameResolvesGetNameConstant(t *testing.T) {
+	source := "# 梦影资源社\nimport base.spider\nSRC_NAME = \"梦影资源社\"\n" +
+		"class Spider(base.spider.Spider):\n    def getName(self):\n        return SRC_NAME\n" +
+		"    def homeContent(self, filter):\n        return {}\n"
+	if name := pythonSourceName([]byte(source), ""); name != "梦影资源社" {
+		t.Fatalf("name = %q, want 梦影资源社", name)
+	}
+	entries, _, err := convertSourcePackagesDetailedFull([]byte(source), "myzys.py", "")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("convert = %v, %v", entries, err)
+	}
+	module, err := unpackModule(entries[0].pkg)
+	if err != nil || module.manifest.Name != "梦影资源社" {
+		t.Fatalf("converted name = %+v, %v", module, err)
+	}
+}
