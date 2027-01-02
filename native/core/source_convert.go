@@ -212,7 +212,11 @@ func convertSourcePackagesDetailedDepth(raw []byte, origin, manualName string, d
 	// PY 源允许 GBK 等非 UTF-8 编码（detectPythonSource 保留
 	// 原始字节交 Python 侧解码），UTF-8 校验只拦其余源类型。
 	if isPythonSource(text, origin) {
-		manifest, code, ok, err := convertPythonSourceNamedExt(raw, "", manualName)
+		pyName := manualName
+		if cleanSourceName(pyName) == "" {
+			pyName = originFileName(origin)
+		}
+		manifest, code, ok, err := convertPythonSourceNamedExt(raw, "", pyName)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -748,10 +752,12 @@ var (
 	lanUploadPrefixPattern = regexp.MustCompile(`^lan-[0-9a-f]{24}-`)
 )
 
+var jsNameFieldPattern = regexp.MustCompile(`(?m)(?:^|[,{\n])\s*['"]?(?:title|name)['"]?\s*:\s*['"]([^'"]{1,40})['"]`)
+
 func extractJSName(source, origin, kind string) string {
-	if kind == convertedKindRule {
-		if match := ruleTitlePattern.FindStringSubmatch(source); match != nil {
-			if name := cleanSourceName(match[1]); name != "" {
+	for _, pattern := range []*regexp.Regexp{ruleTitlePattern, jsNameFieldPattern} {
+		if match := pattern.FindStringSubmatch(source); match != nil {
+			if name := cleanSourceName(match[1]); name != "" && !isGenericSourceName(name) {
 				return name
 			}
 		}
@@ -767,8 +773,7 @@ func extractJSName(source, origin, kind string) string {
 	if name := originFileName(origin); name != "" {
 		return name
 	}
-	sum := sha256.Sum256([]byte(source))
-	return "JS源-" + strings.ToUpper(hex.EncodeToString(sum[:])[:4])
+	return "本地 JS 源"
 }
 
 func extractCommentName(source string) string {
@@ -833,7 +838,7 @@ func containsLetter(text string) bool {
 
 func isGenericSourceName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "源", "视频源", "爬虫源", "影视", "视频", "main", "index", "source", "spider", "rule", "module", "converted", "module-picked", "js", "cms":
+	case "", "源", "视频源", "爬虫源", "影视", "视频", "main", "index", "source", "spider", "rule", "module", "converted", "module-picked", "js", "cms", "gnoix js", "gnoix", "本地 js 源", "本地 py 源", "python 源", "转换源":
 		return true
 	}
 	return false

@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -128,6 +130,7 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 			items = append(items, nativeModuleInfo{ID: entry.Name(), Name: entry.Name(), Error: err.Error()})
 			continue
 		}
+		backfillPlaceholderModuleName(filepath.Join(engine.downloader.moduleRoot(), entry.Name()), module)
 		info := moduleInfo(module.manifest)
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
@@ -644,4 +647,61 @@ func readPackageFile(file *zip.File, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("%s 超过 %d KB", path.Base(file.Name), limit>>10)
 	}
 	return data, nil
+}
+
+var placeholderModuleName = regexp.MustCompile(`(?i)^(gnoix js|python 源 [0-9a-f]{6}|js源-[0-9a-f]{4}|转换源)$`)
+
+// backfillPlaceholderModuleName 已装旧源占位名回填：从落盘 main.js
+// 内嵌的原源码（JS config.source / PY base64）重新提取真实名，
+// 写回 manifest；提取不到保持原样。
+func backfillPlaceholderModuleName(directory string, module *jsModule) {
+	if module == nil || !placeholderModuleName.MatchString(strings.TrimSpace(module.manifest.Name)) {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(directory, moduleEntry))
+	if err != nil {
+		return
+	}
+	code := string(raw)
+	name := ""
+	if start := strings.Index(code, "var __config = "); start >= 0 {
+		rest := code[start+len("var __config = "):]
+		if end := strings.Index(rest, ";\n"); end > 0 {
+			var cfg convertedSourceConfig
+			if json.Unmarshal([]byte(rest[:end]), &cfg) == nil && cfg.Source != "" {
+				if n := extractJSName(cfg.Source, "", cfg.Kind); n != "" && !placeholderModuleName.MatchString(n) && n != "本地 JS 源" {
+					name = n
+				}
+			}
+		}
+	}
+	if name == "" {
+		if match := regexp.MustCompile(`"([A-Za-z0-9+/=]{200,})"`).FindAllStringSubmatch(code, -1); match != nil {
+			var joined strings.Builder
+			for _, chunk := range match {
+				joined.WriteString(chunk[1])
+			}
+			if decoded, err := base64.StdEncoding.DecodeString(joined.String()); err == nil {
+				if n := pythonSourceName(decoded, ""); n != "" && n != "本地 PY 源" {
+					name = n
+				}
+			}
+		}
+	}
+	if name == "" {
+		return
+	}
+	module.manifest.Name = name
+	manifestRaw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	if err != nil {
+		return
+	}
+	var manifestMap map[string]any
+	if json.Unmarshal(manifestRaw, &manifestMap) != nil {
+		return
+	}
+	manifestMap["name"] = name
+	if out, err := json.MarshalIndent(manifestMap, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(directory, moduleManifest), out, 0o644)
+	}
 }

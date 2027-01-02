@@ -240,7 +240,40 @@ func pythonSourceName(source []byte, digest string) string {
 			}
 		}
 	}
-	return "Python 源 " + digest[:6]
+	if name := pythonCommentName(text); name != "" {
+		return name
+	}
+	return "本地 PY 源"
+}
+
+// pythonCommentName 取文件头注释首行作源名（对齐插件版文件名/
+// 注释取名，不生成 hash 占位名）。
+func pythonCommentName(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) > 30 {
+		lines = lines[:30]
+	}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		name := cleanPythonName(strings.TrimSpace(strings.TrimLeft(line, "# ")))
+		lower := strings.ToLower(name)
+		if name == "" || strings.Contains(lower, "coding") || strings.Contains(lower, "http") || strings.Contains(name, "作者") || strings.Contains(name, "版本") {
+			continue
+		}
+		for _, sep := range []string{"——", "—", " - ", "：", ":", "|"} {
+			if i := strings.Index(name, sep); i > 0 {
+				name = strings.TrimSpace(name[:i])
+				break
+			}
+		}
+		if len([]rune(name)) >= 2 && len([]rune(name)) <= 24 && !isGenericSourceName(name) {
+			return name
+		}
+	}
+	return ""
 }
 
 func cleanPythonName(name string) string {

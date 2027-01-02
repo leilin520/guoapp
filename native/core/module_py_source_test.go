@@ -112,7 +112,7 @@ func TestPythonSourceNameFallback(t *testing.T) {
 	if err := json.Unmarshal(manifest, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(parsed.Name, "Python 源 ") {
+	if parsed.Name == "" || strings.HasPrefix(parsed.Name, "Python 源 ") {
 		t.Fatalf("fallback name = %q", parsed.Name)
 	}
 }
