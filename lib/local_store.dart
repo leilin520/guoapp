@@ -958,8 +958,35 @@ class LocalStore extends ChangeNotifier {
 
   bool restrictedOverride(String id) => _restrictedOverrides[id] == true;
 
-  void _syncRestrictedOverrides() =>
-      SourceSite.setRestrictedOverrides(_restrictedOverrides.keys);
+  void _syncRestrictedOverrides() {
+    SourceSite.setRestrictedOverrides(_restrictedOverrides.keys);
+    SourceSite.setNameOverrides(sourceNames);
+  }
+
+  /// 用户改名的模块显示名称（id -> 名称），优先于自动取名。
+  Map<String, String> get sourceNames => {
+    for (final entry in _map(_settings['sourceNames']).entries)
+      if (validSourceId(entry.key) &&
+          entry.value is String &&
+          (entry.value as String).trim().isNotEmpty)
+        entry.key: (entry.value as String).trim(),
+  };
+
+  Future<void> setSourceName(String id, String name) {
+    if (!validSourceId(id)) {
+      return Future.error(StateError(tr('站源无效')));
+    }
+    return _queue(() async {
+      _requireAdmin();
+      final names = {...sourceNames};
+      if (name.trim().isEmpty) {
+        names.remove(id);
+      } else {
+        names[id] = name.trim();
+      }
+      await _saveSettings({..._settings, 'sourceNames': names});
+    });
+  }
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -2442,6 +2469,7 @@ class LocalStore extends ChangeNotifier {
       'restrictedOverrides': Map.fromEntries(
         _restrictedOverrides.entries.take(5000),
       ),
+      'sourceNames': Map.fromEntries(sourceNames.entries.take(5000)),
       'sourceOrder': sourceOrder.where(validSourceId).toSet().take(5000).toList(),
       'modules': modules.where(validSourceId).toSet().take(5000).toList(),
       // manifest 的 name/version 无长度上限（Go 侧只限
@@ -2535,6 +2563,19 @@ class LocalStore extends ChangeNotifier {
                 entry.key is! String ||
                 !validSourceId(entry.key as String) ||
                 entry.value is! bool,
+          )) {
+        throw FormatException(tr('备份站源设置无效'));
+      }
+    }
+    if (data['sourceNames'] case final Object names) {
+      if (names is! Map ||
+          names.length > 5000 ||
+          names.entries.any(
+            (entry) =>
+                entry.key is! String ||
+                !validSourceId(entry.key as String) ||
+                entry.value is! String ||
+                (entry.value as String).length > 200,
           )) {
         throw FormatException(tr('备份站源设置无效'));
       }
@@ -2878,6 +2919,13 @@ class LocalStore extends ChangeNotifier {
           'restrictedOverrides': {
             for (final entry in overrides.entries)
               if (entry.value == true) entry.key: true,
+          },
+        if (data['sourceNames'] case final Map names)
+          'sourceNames': {
+            for (final entry in names.entries)
+              if (entry.value is String &&
+                  (entry.value as String).trim().isNotEmpty)
+                entry.key: (entry.value as String).trim(),
           },
         if (data['sourceOrder'] case final List order) 'sourceOrder': order,
         if (data['blurCoversLaunch'] case final String mode)

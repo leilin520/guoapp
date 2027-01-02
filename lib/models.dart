@@ -14,7 +14,7 @@ bool validSourceId(String id) => _sourceIdPattern.hasMatch(id);
 class SourceSite {
   const SourceSite(
     this.id,
-    this.name,
+    this._name,
     this.description, {
     this.group = '',
     this.groupLabel = '',
@@ -63,7 +63,11 @@ class SourceSite {
     convertedFrom: json['convertedFrom'] as String? ?? '',
   );
   final String id;
-  final String name;
+  final String _name;
+
+  /// 显示名称：用户在模块页长按改名优先于源内名称/自动取名，
+  /// 改名表由 LocalStore 同步，自动回填不得覆盖。
+  String get name => _nameOverrides[id] ?? _name;
   final String description;
   final String group;
   final String groupLabel;
@@ -88,12 +92,23 @@ class SourceSite {
   final bool image;
   bool get onlineSearch => pagedSearch;
   String get groupId => group.isEmpty ? id : group;
-  String get groupName => groupLabel.isEmpty ? name : groupLabel;
-  String get entryName => entryLabel.isEmpty ? name : entryLabel;
+  String get groupName => _nameOverrides[id] ?? (groupLabel.isEmpty ? name : groupLabel);
+  String get entryName => _nameOverrides[id] ?? (entryLabel.isEmpty ? name : entryLabel);
 
   /// 手动标记的限制级站源 id（cms/js-py 源卡开关），由 LocalStore
   /// 加载/变更时同步；与 install 相互独立，任一先到都不丢标记。
   static Set<String> _restrictedOverrides = const {};
+  static Map<String, String> _nameOverrides = const {};
+
+  static void setNameOverrides(Map<String, String> names) {
+    _nameOverrides = Map.unmodifiable({
+      for (final entry in names.entries)
+        if (entry.key.isNotEmpty && entry.value.trim().isNotEmpty)
+          entry.key: entry.value.trim(),
+    });
+  }
+
+  static String? nameOverride(String id) => _nameOverrides[id];
   static List<SourceSite> _installed = const [];
   static List<String> _order = const [];
   static List<SourceSite> _all = const [];

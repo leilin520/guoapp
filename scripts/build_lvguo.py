@@ -9,6 +9,7 @@ build_ios.py）。对应源码义务见 docs/hongguo.md。
 """
 import hashlib
 import os
+import stat
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,15 @@ SOURCE = WORK / 'src'
 REPO = 'https://github.com/oilycn/Gnoix-HongGuoPlugin.git'
 
 
+def _remove_tree(path):
+    # Windows 上 git pack 文件带只读属性，直接 rmtree 报
+    # WinError 5，红果会降级 stub；删除前清只读重试。
+    def onexc(func, target, _error):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    shutil.rmtree(path, onexc=onexc)
+
+
 def run(arguments, **kwargs):
     print('+', ' '.join(str(a) for a in arguments), flush=True)
     subprocess.run(arguments, check=True, **kwargs)
@@ -32,13 +42,13 @@ def ensure_vendor():
         return
     clone = WORK / 'hongguo-plugin'
     if clone.exists():
-        shutil.rmtree(clone)
+        _remove_tree(clone)
     WORK.mkdir(parents=True, exist_ok=True)
     run(['git', 'clone', '--depth', '1', REPO, str(clone)])
     if VENDOR.exists():
-        shutil.rmtree(VENDOR)
+        _remove_tree(VENDOR)
     shutil.copytree(clone / 'Vendor' / 'lvguo', VENDOR)
-    shutil.rmtree(clone)
+    _remove_tree(clone)
 
 
 def ensure_source():
@@ -53,7 +63,7 @@ def ensure_source():
     if stamp.is_file() and stamp.read_text(encoding='utf-8') == digest:
         return
     if SOURCE.exists():
-        shutil.rmtree(SOURCE)
+        _remove_tree(SOURCE)
     SOURCE.mkdir(parents=True)
     with tarfile.open(tarball) as archive:
         for member in archive.getmembers():

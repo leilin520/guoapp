@@ -144,6 +144,11 @@ class _ModulesPageState extends State<ModulesPage>
   String? _installedCategory;
   var _gridView = _cachedGridView ?? false;
   var _selecting = false;
+  var _searching = false;
+  final _searchController = TextEditingController();
+  String get _query => _searchController.text.trim().toLowerCase();
+  bool _matches(String text) =>
+      _query.isEmpty || text.toLowerCase().contains(_query);
   final _checked = <String>{};
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
@@ -174,6 +179,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   @override
   void dispose() {
+    _searchController.dispose();
     _tabs.dispose();
     _groupsScope.dispose();
     _detailScope.dispose();
@@ -931,6 +937,25 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  String _displayName(SourceModule module) =>
+      SourceSite.nameOverride(module.id) ?? module.name;
+
+  Future<void> _rename(SourceModule module) async {
+    if (!_store.profile.admin || _store.locked) return;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameDialog(
+        initial: _displayName(module),
+        original: module.name,
+      ),
+    );
+    if (result == null || !mounted) return;
+    // 与原名相同或清空都恢复原名（删改名记录）。
+    final name = result.trim() == module.name ? '' : result.trim();
+    await saveSetting(context, () => _store.setSourceName(module.id, name));
+    if (mounted) setState(() => _revision++);
+  }
+
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
     builder: (_) => _ModuleDialog(module: module, install: false),
@@ -1056,6 +1081,7 @@ class _ModulesPageState extends State<ModulesPage>
       restricted: _showRestricted(module) ? _restrictedOf(module) : null,
       restrictedLocked: _restrictedLocked(module),
       onRestrictedChanged: _restrictedToggleFor(module),
+      onRename: _selecting ? null : () => _rename(module),
       onDetails: AppScope.of(context).television
           ? () => _menu(module, _updateFor(module, latest[module.id]))
           : () => _details(module),
@@ -1077,6 +1103,7 @@ class _ModulesPageState extends State<ModulesPage>
       onTap: AppScope.of(context).television
           ? () => _menu(module, _updateFor(module, latest[module.id]))
           : () => _details(module),
+      onRename: _selecting ? null : () => _rename(module),
       onUninstall: enabled ? () => _uninstall(module) : null,
     );
     if (modules == null) {
@@ -1087,8 +1114,11 @@ class _ModulesPageState extends State<ModulesPage>
     }
     final filtered = [
       for (final module in modules)
-        if (_installedCategory == null ||
-            _moduleGroupOf(module) == _installedCategory)
+        if ((_installedCategory == null ||
+                _moduleGroupOf(module) == _installedCategory) &&
+            (_matches(_displayName(module)) ||
+                _matches(module.id) ||
+                _matches(module.description)))
           module,
     ];
     final header = <Widget>[
@@ -1102,6 +1132,8 @@ class _ModulesPageState extends State<ModulesPage>
         _Note(
           modules.isEmpty
               ? tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。')
+              : _query.isNotEmpty
+              ? tr('没有找到匹配的模块。')
               : tr('本分类还没有站源。'),
         ),
       ]);
@@ -1142,6 +1174,7 @@ class _ModulesPageState extends State<ModulesPage>
     // 拖拽排序只在全部+列表+非选择时：分类子集/图册/勾选下
     // 排序会把子集顺序写回，语义不清，直接禁用。
     if (modules.length > 1 &&
+        _query.isEmpty &&
         _installedCategory == null &&
         !_selecting &&
         _store.profile.admin &&
@@ -1177,7 +1210,12 @@ class _ModulesPageState extends State<ModulesPage>
     final entries =
         [
           for (final entry in uninstalled)
-            if (selected == null || entry.categoryTitle == selected) entry,
+            if ((selected == null || entry.categoryTitle == selected) &&
+                (_matches(entry.name) ||
+                    _matches(entry.id) ||
+                    _matches(entry.description) ||
+                    _matches(entry.categoryTitle)))
+              entry,
         ]..sort(
           (a, b) => (missing.containsKey(a.id) ? 0 : 1).compareTo(
             missing.containsKey(b.id) ? 0 : 1,
@@ -1235,7 +1273,15 @@ class _ModulesPageState extends State<ModulesPage>
       else if (listed.isEmpty && warning.isEmpty)
         _Note(bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'))
       else if (entries.isEmpty && listed.isNotEmpty)
-        _Note(bundled ? tr('内置模块都已安装。') : selected == null ? tr('仓库里的模块都已安装。') : tr('本分类模块都已安装。'))
+        _Note(
+          _query.isNotEmpty
+              ? tr('没有找到匹配的模块。')
+              : bundled
+              ? tr('内置模块都已安装。')
+              : selected == null
+              ? tr('仓库里的模块都已安装。')
+              : tr('本分类模块都已安装。'),
+        )
       else
         for (final entry in entries)
           _IndexCard(
@@ -1338,6 +1384,43 @@ class _ModulesPageState extends State<ModulesPage>
   /// 刷新/删除都在 LivePage 工具行与源管理弹窗里）。
   Widget _iptvTab() => LivePage(store: _store, embedded: true);
 
+  Widget? _searchButton() => _tabs.index <= 1
+      ? BarButton(
+          icon: _searching
+              ? Icons.search_off_rounded
+              : Icons.search_rounded,
+          tooltip: tr('搜索模块'),
+          onPressed: () => setState(() {
+            _searching = !_searching;
+            if (!_searching) _searchController.clear();
+          }),
+        )
+      : null;
+
+  /// 模块搜索框：范围随当前标签（已安装搜已安装、在线仓库
+  /// 搜在线仓库），输入即过滤。
+  Widget _searchBar() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+    child: TextField(
+      controller: _searchController,
+      autofocus: true,
+      decoration: InputDecoration(
+        hintText: _tabs.index == 0 ? tr('搜索已安装模块') : tr('搜索在线仓库模块'),
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.clear_rounded),
+                tooltip: tr('清除'),
+                onPressed: () => setState(_searchController.clear),
+              ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        isDense: true,
+      ),
+      onChanged: (_) => setState(() {}),
+    ),
+  );
+
   Widget? _refreshButton() => _tabs.index == 1
       ? BarButton(
           icon: Icons.refresh_rounded,
@@ -1369,6 +1452,7 @@ class _ModulesPageState extends State<ModulesPage>
   Widget _body() => Column(
     children: [
       if (_busy) const LinearProgressIndicator(),
+      if (_searching && _tabs.index <= 1) _searchBar(),
       Expanded(
         child: TabBarView(
           controller: _tabs,
@@ -1501,11 +1585,13 @@ class _ModulesPageState extends State<ModulesPage>
                   ),
                 ),
               ),
+              ?_searchButton(),
               ?_refreshButton(),
             ],
           ),
         ),
       ),
+      if (_searching && _tabs.index <= 1) _searchBar(),
       if (_busy) const LinearProgressIndicator(),
       Expanded(
         child: KeyedSubtree(key: ValueKey(_tabs.index), child: _content()),
@@ -1556,7 +1642,11 @@ class _ModulesPageState extends State<ModulesPage>
         : Scaffold(
             appBar: AppBar(
               title: Text(tr('模块')),
-              actions: [?_refreshButton(), const SizedBox(width: 8)],
+              actions: [
+                ?_searchButton(),
+                ?_refreshButton(),
+                const SizedBox(width: 8),
+              ],
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(48),
                 child: _tabBar(),
@@ -1578,6 +1668,7 @@ class _ModuleCard extends StatelessWidget {
     this.leading = const [],
     this.actions = const [],
     this.onTap,
+    this.onLongPress,
   });
   final String name;
   final bool adult;
@@ -1588,6 +1679,7 @@ class _ModuleCard extends StatelessWidget {
   final List<Widget> leading;
   final List<Widget> actions;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   void _reveal(BuildContext context) {
     final box = context.findRenderObject();
@@ -1654,6 +1746,7 @@ class _ModuleCard extends StatelessWidget {
         children: [
           InkWell(
             onTap: television ? null : onTap,
+            onLongPress: television ? null : onLongPress,
             child: Column(
               children: [
                 header,
@@ -1792,6 +1885,7 @@ class _InstalledCard extends StatelessWidget {
     required this.admin,
     required this.revision,
     required this.onDetails,
+    this.onRename,
     required this.onUpdate,
     required this.onUninstall,
     this.restricted,
@@ -1811,6 +1905,7 @@ class _InstalledCard extends StatelessWidget {
   final bool checked;
   final ValueChanged<bool>? onCheck;
   final VoidCallback onDetails;
+  final VoidCallback? onRename;
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
 
@@ -1824,7 +1919,8 @@ class _InstalledCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final card = _ModuleCard(
-      name: module.name,
+      name: SourceSite.nameOverride(module.id) ?? module.name,
+      onLongPress: onRename,
       adult: restricted ?? module.adult,
       version: module.version,
       id: module.id,
@@ -1869,7 +1965,7 @@ class _InstalledCard extends StatelessWidget {
           SourceAccountButton(
             key: ValueKey(module.id),
             source: module.id,
-            sourceName: module.name,
+            sourceName: SourceSite.nameOverride(module.id) ?? module.name,
             admin: admin,
             revision: revision,
             style: _cardButton(colors),
@@ -1927,6 +2023,7 @@ class _InstalledGridCard extends StatelessWidget {
     required this.checked,
     required this.onCheck,
     required this.onTap,
+    this.onRename,
     required this.onUninstall,
     this.restricted,
     this.restrictedLocked = false,
@@ -1940,6 +2037,7 @@ class _InstalledGridCard extends StatelessWidget {
   final bool checked;
   final ValueChanged<bool> onCheck;
   final VoidCallback onTap;
+  final VoidCallback? onRename;
   final VoidCallback? onUninstall;
 
   /// 有效限制级状态，null = 不显示开关（guo/内置）。
@@ -1962,6 +2060,7 @@ class _InstalledGridCard extends StatelessWidget {
         Expanded(
           child: InkWell(
             onTap: selecting ? () => onCheck(!checked) : onTap,
+            onLongPress: selecting ? null : onRename,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
               child: Column(
@@ -1970,7 +2069,7 @@ class _InstalledGridCard extends StatelessWidget {
                   DefaultTextStyle.merge(
                     style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
                     child: _ModuleTitle(
-                      module.name,
+                      SourceSite.nameOverride(module.id) ?? module.name,
                       adult: restricted ?? module.adult,
                       maxLines: 2,
                     ),
@@ -2661,6 +2760,62 @@ class _ModuleMenu extends StatelessWidget {
       ],
     );
   }
+}
+
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.initial, required this.original});
+  final String initial;
+  final String original;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, _controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('修改显示名称')),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FormTextField(
+          controller: _controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: widget.original),
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          tr('清空或填回原名即恢复原名：{0}', [widget.original]),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    ),
+    actions: [
+      FocusRing(
+        radius: 20,
+        child: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+      ),
+      FocusRing(
+        radius: 20,
+        child: FilledButton(onPressed: _submit, child: Text(tr('保存'))),
+      ),
+    ],
+  );
 }
 
 class _AddressDialog extends StatefulWidget {

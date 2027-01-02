@@ -1655,4 +1655,10 @@ const englishTexts = <String, String>{
   '服务器账号': 'Server account',
   '服务器密码': 'Server password',
   '该内容暂时没有可读的正文': 'No readable text for this item yet',
+  '搜索模块': 'Search modules',
+  '搜索已安装模块': 'Search installed modules',
+  '搜索在线仓库模块': 'Search online repository modules',
+  '没有找到匹配的模块。': 'No matching modules found.',
+  '修改显示名称': 'Rename display name',
+  '清空或填回原名即恢复原名：{0}': 'Clear or re-enter the original name to restore: {0}',
 };
