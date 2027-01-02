@@ -359,9 +359,9 @@ class AppShellState extends State<AppShell>
 
   bool _scrolled(ScrollNotification notification) {
     final metrics = notification.metrics;
-    // 手机点播（lei 2027-01-02）：往下滑与往上滑一样，封面不进
-    // 分类栏——下滑不露源名行（切换按钮），分类栏钉在顶部，
-    // 直到滑回顶部、第一行封面完全显示才把源名行放出来。
+    // 手机点播（lei 2027-01-02 补充口径）：往下滑切换源按钮
+    // 跟分类一起出现，顶栏垫不透背景底，封面不透到顶栏/
+    // 分类栏后面（见 ExplorePage 手机顶栏 PageBackdrop）。
     final phoneExplore =
         _tab == AppTab.explore &&
         AppScope.formFactorOf(context) == FormFactor.phone;
@@ -373,11 +373,7 @@ class AppShellState extends State<AppShell>
       return false;
     }
     if (metrics.axis != Axis.vertical) {
-      // 横滑切分类不直接放出源名行：新分类页在顶部时由
-      // ExplorePage 调 showBars，滑过的分类保持隐藏。
-      if (!phoneExplore &&
-          notification is ScrollStartNotification &&
-          metrics is PageMetrics) {
+      if (notification is ScrollStartNotification && metrics is PageMetrics) {
         _settleBars(0);
       }
       return false;
@@ -387,20 +383,12 @@ class AppShellState extends State<AppShell>
     } else if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta ?? 0;
       final before = metrics.extentBefore;
-      if (phoneExplore && delta < 0) {
-        if (before <= 0.5) _settleBars(0);
-        return false;
-      }
       final next = (_bars.value + delta / PageHeader.phoneHeight).clamp(
         0.0,
         (before / PageHeader.phoneHeight).clamp(0.0, 1.0),
       );
       if (next != _bars.value) _bars.value = next;
     } else if (notification is ScrollEndNotification) {
-      if (phoneExplore) {
-        _settleBars(metrics.extentBefore <= 0.5 ? 0 : 1);
-        return false;
-      }
       final hide =
           _bars.value >= .5 && metrics.extentBefore >= PageHeader.phoneHeight;
       _settleBars(hide ? 1 : 0);

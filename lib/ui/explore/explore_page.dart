@@ -18,6 +18,7 @@ import '../../page_animation.dart';
 import '../detail/detail_page.dart';
 import '../reader/bookshelf_page.dart';
 import '../search/global_search_page.dart';
+import '../widgets/background_scope.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
@@ -529,24 +530,27 @@ class ExplorePageState extends State<ExplorePage> {
                       child: RepaintBoundary(
                         // 顶栏限高裁剪：源名行整体上移 6，按钮贴
                         // 顶栏上沿、不溢出下沿盖住下方标题。
-                        // 背景保持透明与壁纸一致，不加白色蒙版
-                        // （lei 2027-01-02：撤掉 1.1.67 不透明底衬）。
+                        // PageBackdrop 垫与全局背景对齐的不透底：
+                        // 下滑切换源与分类一起出现时，后面没有
+                        // 封面透出，也不是白色蒙版（背景图原样）。
                         child: ClipRect(
                           child: SizedBox(
                             height:
                                 PageHeader.phoneHeight +
                                 CategoryTabs.phoneHeight +
                                 searchRowHeight,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Transform.translate(
-                                  offset: const Offset(0, -6),
-                                  child: sourceBar,
-                                ),
-                                tabs,
-                                _searchRow(source, inset),
-                              ],
+                            child: PageBackdrop(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Transform.translate(
+                                    offset: const Offset(0, -6),
+                                    child: sourceBar,
+                                  ),
+                                  tabs,
+                                  _searchRow(source, inset),
+                                ],
+                              ),
                             ),
                           ),
                         ),
