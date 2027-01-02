@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yingguo/lyrics_service.dart';
+import 'package:duanju_app/lyrics_service.dart';
 
 void main() {
   test('parseLrc parses timestamps and sorts', () {
