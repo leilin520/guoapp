@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../app_language.dart';
 import '../../desktop_player_bindings.dart';
 import '../../local_store.dart';
+import '../../lyrics_service.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
@@ -60,6 +61,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   Player? _bound;
   double? _seekValue;
   bool _showPlaylist = true;
+  bool _showLyrics = false;
+  List<LyricLine> _lyrics = const [];
+  String _lyricsKey = '';
+  bool _lyricsLoading = false;
+  final _lyricsScroll = ScrollController();
+  int _lyricIndex = -1;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -72,6 +79,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeFetchLyrics());
     WidgetsBinding.instance.addObserver(this);
     _session.addListener(_changed);
     _session.skipNotice.addListener(_onSkipNotice);
@@ -108,6 +116,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
 
   @override
   void dispose() {
+    _lyricsScroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _session.removeListener(_changed);
     _session.skipNotice.removeListener(_onSkipNotice);
@@ -143,6 +152,33 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   void _changed() {
     _bind();
     _refresh();
+    _maybeFetchLyrics();
+  }
+
+  void _maybeFetchLyrics() {
+    final session = _session;
+    final key = '${session.detail.drama.id}|${session.index}';
+    if (key == _lyricsKey) return;
+    _lyricsKey = key;
+    _lyrics = const [];
+    _lyricIndex = -1;
+    _lyricsLoading = true;
+    final raw = session.episode.raw;
+    final sourceLyric = '${raw['lyric'] ?? raw['lyrics'] ?? raw['lrc'] ?? ''}';
+    unawaited(
+      LyricsService.fetch(
+        title: session.episode.label,
+        artist: session.detail.drama.title,
+        duration: session.player.state.duration,
+        sourceLyric: sourceLyric == 'null' ? '' : sourceLyric,
+      ).then((lines) {
+        if (!mounted || _lyricsKey != key) return;
+        setState(() {
+          _lyrics = lines;
+          _lyricsLoading = false;
+        });
+      }),
+    );
   }
 
   void _refresh() {
@@ -445,7 +481,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _artwork(fade: true),
+              if (_showLyrics) _lyricsView() else _artwork(fade: true),
               Positioned(
                 left: padding.left,
                 right: padding.right,
@@ -548,7 +584,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 Expanded(child: stage),
                 if (_showPlaylist) ...[
                   const SizedBox(width: 16),
-                  SizedBox(width: panelWidth, child: _playlistCard()),
+                  SizedBox(width: panelWidth, child: _showLyrics ? _lyricsCard() : _playlistCard()),
                 ],
               ],
             ),
@@ -641,6 +677,86 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           ),
         ),
       ),
+    );
+  }
+
+  Widget _lyricsCard() => ClipRRect(
+    borderRadius: BorderRadius.circular(20),
+    child: ColoredBox(
+      color: Colors.black.withValues(alpha: .36),
+      child: _lyricsView(),
+    ),
+  );
+
+  Widget _lyricsView() {
+    if (_lyricsLoading) {
+      return const Center(
+        child: CircularProgressIndicator(color: Colors.white),
+      );
+    }
+    if (_lyrics.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            tr('暂无歌词'),
+            style: TextStyle(color: Colors.white.withValues(alpha: .7)),
+          ),
+        ),
+      );
+    }
+    return StreamBuilder<Duration>(
+      stream: _session.player.stream.position,
+      initialData: _session.player.state.position,
+      builder: (context, snapshot) {
+        final position = snapshot.data ?? Duration.zero;
+        var current = -1;
+        for (var i = 0; i < _lyrics.length; i++) {
+          if (_lyrics[i].time <= position) current = i;
+        }
+        if (current != _lyricIndex && current >= 0) {
+          _lyricIndex = current;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!_lyricsScroll.hasClients) return;
+            final target = (current * 52.0).clamp(
+              0.0,
+              _lyricsScroll.position.maxScrollExtent,
+            );
+            unawaited(
+              _lyricsScroll.animateTo(
+                target,
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOut,
+              ),
+            );
+          });
+        }
+        return ListView.builder(
+          controller: _lyricsScroll,
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 120),
+          itemCount: _lyrics.length,
+          itemBuilder: (context, i) => SizedBox(
+            height: 52,
+            child: Center(
+              child: Text(
+                _lyrics[i].text,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: i == current
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: .45),
+                  fontSize: i == current ? 20 : 16,
+                  fontWeight: i == current
+                      ? FontWeight.w700
+                      : FontWeight.w400,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -853,9 +969,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       ),
       const SizedBox(height: 14),
       _transport(wide: wide, hasSidebar: hasSidebar, sidebarOpen: sidebarOpen),
-      // 音量条全布局显示（参考音乐播放界面：大封面+歌名歌手+
-      // 进度+上一首/暂停/下一首+音量，宽屏右选集）；随机/循环
-      // 会话层无此播放模式、歌词源无数据，均不伪造按钮。
+      // 音量条全布局显示；随机/循环在操作行，歌词可切换。
       const SizedBox(height: 14),
       _volumeBar(),
       const SizedBox(height: 16),
@@ -1092,7 +1206,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           ),
         ),
         IconButton(
-          onPressed: session.hasPrevious
+          onPressed: session.hasPreviousTrack
               ? () => unawaited(session.previous())
               : null,
           icon: const Icon(Icons.skip_previous_rounded, size: 40),
@@ -1123,7 +1237,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 ),
         ),
         IconButton(
-          onPressed: session.hasNext ? () => unawaited(session.next()) : null,
+          onPressed: session.hasNextTrack ? () => unawaited(session.next()) : null,
           icon: const Icon(Icons.skip_next_rounded, size: 40),
           color: Colors.white,
           disabledColor: Colors.white38,
@@ -1152,6 +1266,32 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
+        IconButton(
+          onPressed: session.cycleAudioPlayMode,
+          icon: Icon(switch (session.audioPlayMode) {
+            AudioPlayMode.sequence => Icons.repeat_rounded,
+            AudioPlayMode.repeatAll => Icons.repeat_rounded,
+            AudioPlayMode.repeatOne => Icons.repeat_one_rounded,
+            AudioPlayMode.shuffle => Icons.shuffle_rounded,
+          }),
+          color: session.audioPlayMode == AudioPlayMode.sequence
+              ? idle
+              : Theme.of(context).colorScheme.primary,
+          tooltip: tr(switch (session.audioPlayMode) {
+            AudioPlayMode.sequence => '顺序播放',
+            AudioPlayMode.repeatAll => '列表循环',
+            AudioPlayMode.repeatOne => '单曲循环',
+            AudioPlayMode.shuffle => '随机播放',
+          }),
+        ),
+        IconButton(
+          onPressed: () => setState(() => _showLyrics = !_showLyrics),
+          icon: const Icon(Icons.lyrics_rounded),
+          color: _showLyrics
+              ? Theme.of(context).colorScheme.primary
+              : idle,
+          tooltip: tr('歌词'),
+        ),
         Builder(
           builder: (anchor) => IconButton(
             onPressed: () =>

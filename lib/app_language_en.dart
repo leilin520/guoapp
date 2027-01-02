@@ -1695,4 +1695,10 @@ const englishTexts = <String, String>{
       'Music you like or play will appear here',
   '收藏的音乐会出现在这里': 'Music you like will appear here',
   '播放过的音乐会出现在这里': 'Music you play will appear here',
+  '顺序播放': 'Sequential',
+  '列表循环': 'Repeat all',
+  '单曲循环': 'Repeat one',
+  '随机播放': 'Shuffle',
+  '歌词': 'Lyrics',
+  '暂无歌词': 'No lyrics',
 };

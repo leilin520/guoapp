@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
@@ -93,6 +94,9 @@ String _diagnosticPlaybackTarget(String? address) {
   }
   return 'remote';
 }
+
+/// 音乐播放模式（lei 2027-01-02）：顺序/列表循环/单曲循环/随机。
+enum AudioPlayMode { sequence, repeatAll, repeatOne, shuffle }
 
 class PlaybackSession extends ChangeNotifier {
   PlaybackSession({
@@ -477,6 +481,8 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _operations = Future<void>.value();
   Future<void> _rates = Future<void>.value();
   int _index;
+  static AudioPlayMode _sharedAudioPlayMode = AudioPlayMode.sequence;
+  final List<int> _shuffleHistory = [];
   int _openedIndex = -1;
   int _generation = 0;
   int? _openingVideoGeneration;
@@ -648,6 +654,34 @@ class PlaybackSession extends ChangeNotifier {
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
   bool get hasPrevious => _index > 0;
   bool get hasNext => _index + 1 < detail.episodes.length;
+  AudioPlayMode get audioPlayMode => _sharedAudioPlayMode;
+  bool get _audioQueue =>
+      detail.drama.isAudio || episode.audio || _audioDetected;
+  bool get hasNextTrack =>
+      hasNext ||
+      _audioQueue &&
+          _sharedAudioPlayMode != AudioPlayMode.sequence &&
+          detail.episodes.length > 1;
+  bool get hasPreviousTrack =>
+      hasPrevious ||
+      _audioQueue &&
+          _sharedAudioPlayMode != AudioPlayMode.sequence &&
+          detail.episodes.length > 1;
+  void cycleAudioPlayMode() {
+    _sharedAudioPlayMode = AudioPlayMode
+        .values[(_sharedAudioPlayMode.index + 1) % AudioPlayMode.values.length];
+    _shuffleHistory.clear();
+    _notify();
+  }
+  int _randomTrack() {
+    final count = detail.episodes.length;
+    if (count <= 1) return _index;
+    var next = _index;
+    while (next == _index) {
+      next = math.Random().nextInt(count);
+    }
+    return next;
+  }
   String get qualityLabel {
     final plan = _plan;
     if (plan != null && plan.local) {
@@ -1226,6 +1260,22 @@ class PlaybackSession extends ChangeNotifier {
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
+    } else if (_audioQueue &&
+        _sharedAudioPlayMode != AudioPlayMode.sequence &&
+        !_sleepAtEpisodeEnd) {
+      switch (_sharedAudioPlayMode) {
+        case AudioPlayMode.repeatOne:
+          unawaited(play(_index, position: 0, applyIntro: false));
+        case AudioPlayMode.shuffle:
+          _shuffleHistory.add(_index);
+          unawaited(play(_randomTrack(), position: 0, applyIntro: false));
+        case AudioPlayMode.repeatAll:
+          unawaited(
+            play(hasNext ? _index + 1 : 0, position: 0, applyIntro: false),
+          );
+        case AudioPlayMode.sequence:
+          break;
+      }
     } else if (_foreground && autoAdvance && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
     } else if (_foreground &&
@@ -2700,15 +2750,43 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<bool> next() async {
-    if (!hasNext) return false;
-    await play(_index + 1);
-    return true;
+    if (_audioQueue && _sharedAudioPlayMode == AudioPlayMode.shuffle) {
+      if (detail.episodes.length <= 1) return false;
+      _shuffleHistory.add(_index);
+      await play(_randomTrack(), position: 0, applyIntro: false);
+      return true;
+    }
+    if (hasNext) {
+      await play(_index + 1);
+      return true;
+    }
+    if (_audioQueue &&
+        _sharedAudioPlayMode != AudioPlayMode.sequence &&
+        detail.episodes.isNotEmpty) {
+      await play(0, position: 0, applyIntro: false);
+      return true;
+    }
+    return false;
   }
 
   Future<bool> previous() async {
-    if (!hasPrevious) return false;
-    await play(_index - 1);
-    return true;
+    if (_audioQueue &&
+        _sharedAudioPlayMode == AudioPlayMode.shuffle &&
+        _shuffleHistory.isNotEmpty) {
+      await play(_shuffleHistory.removeLast(), position: 0, applyIntro: false);
+      return true;
+    }
+    if (hasPrevious) {
+      await play(_index - 1);
+      return true;
+    }
+    if (_audioQueue &&
+        _sharedAudioPlayMode != AudioPlayMode.sequence &&
+        detail.episodes.isNotEmpty) {
+      await play(detail.episodes.length - 1, position: 0, applyIntro: false);
+      return true;
+    }
+    return false;
   }
 
   void togglePlayback() => _setPlaying(!player.state.playing, toggle: true);

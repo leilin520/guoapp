@@ -171,7 +171,31 @@ class _BarContent extends StatelessWidget {
                           );
                         },
                       ),
-                      if (session.hasNext)
+                      if (drama.isAudio || session.episode.audio)
+                        IconButton(
+                          tooltip: tr(switch (session.audioPlayMode) {
+                            AudioPlayMode.sequence => '顺序播放',
+                            AudioPlayMode.repeatAll => '列表循环',
+                            AudioPlayMode.repeatOne => '单曲循环',
+                            AudioPlayMode.shuffle => '随机播放',
+                          }),
+                          onPressed: session.cycleAudioPlayMode,
+                          icon: Icon(
+                            switch (session.audioPlayMode) {
+                              AudioPlayMode.shuffle =>
+                                Icons.shuffle_rounded,
+                              AudioPlayMode.repeatOne =>
+                                Icons.repeat_one_rounded,
+                              _ => Icons.repeat_rounded,
+                            },
+                            color:
+                                session.audioPlayMode ==
+                                    AudioPlayMode.sequence
+                                ? null
+                                : colors.primary,
+                          ),
+                        ),
+                      if (session.hasNextTrack)
                         IconButton(
                           tooltip: tr('下一集'),
                           onPressed: () => unawaited(session.next()),
