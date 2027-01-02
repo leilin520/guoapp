@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';

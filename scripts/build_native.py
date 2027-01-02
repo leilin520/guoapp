@@ -102,7 +102,7 @@ elif options.platform == 'windows':
         # Rust std（windows-gnu）与 reqwest/rustls 的系统库。
         system_libs = ('-lws2_32 -lbcrypt -ladvapi32 -luserenv '
                        '-lkernel32 -lntdll -lcrypt32 -lsecur32 '
-                       '-liphlpapi -lpowrprof')
+                       '-liphlpapi -lpowrprof -lole32 -lshell32')
         try:
             build('windows', 'amd64', compiler,
                   root / 'windows' / 'runner' / 'duanju_core.dll',
