@@ -26,7 +26,7 @@ import '../explore/explore_page.dart';
 import '../follow/follow_page.dart';
 import '../live/live_page.dart';
 import '../mine/mine_page.dart';
-import '../discover/discover_page.dart';
+import '../discover/music_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../reader/bookshelf_page.dart';
 import '../update_prompt.dart';
@@ -519,7 +519,9 @@ class AppShellState extends State<AppShell>
 
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore => ExplorePage(key: _explore, store: widget.store),
-    AppTab.discover => DiscoverPage(store: widget.store),
+    // 底栏「音乐」：聚合已装源的音乐/电台分类（music_page.dart）；
+    // 原 DiscoverPage 文件保留，电视主页仍用 discover_feed 海报。
+    AppTab.discover => MusicPage(store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
       updater: _followUpdater,
@@ -539,7 +541,7 @@ class AppShellState extends State<AppShell>
     final form = AppScope.formFactorOf(context);
     if (form == FormFactor.television) {
       // 电视唯一一级界面就是主页：不建标签页栈，点播/收藏/
-      // 历史/我的/书架/搜索/详情都推根导航二级页，返回逐级
+      // 历史/我的/音乐/搜索/详情都推根导航二级页，返回逐级
       // 弹回主页；主页上返回第一次提示、第二次（2 秒内）退出。
       // Shell 服务（下载/合并/收藏更新）下传主页再转二级页。
       // 推二级页后主页被盖住：作废双击退出窗口，回主页再按

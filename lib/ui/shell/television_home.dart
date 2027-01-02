@@ -14,7 +14,7 @@ import '../explore/explore_page.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
-import '../reader/bookshelf_page.dart';
+import '../discover/music_page.dart';
 import '../search/global_search_page.dart';
 import '../settings/settings_page.dart';
 import '../widgets/bar_button.dart';
@@ -27,7 +27,7 @@ import 'app_shell.dart' show openPage;
 /// 电视唯一一级界面（2.1/2.2）：顶行无整条背景，左「映果」
 /// 与右日期时间各自胶囊气泡（搜索/刷新/主题亦各自气泡），
 /// 焦点框统一随主题色；分类行胶囊气泡、点按进二级分类视频界面（焦点
-/// 横移不换内容），左列胶囊按钮（点播/收藏/历史记录/我的/书架，
+/// 横移不换内容），左列胶囊按钮（点播/收藏/历史记录/我的/音乐，
 /// 按可用高宽均分填满左列、字号图标随按钮高自适应，全部推二级页），中间
 /// 直播左右收窄，右列与底部海报固定「今日剧集」不随分类变、
 /// 只显横版 16:9 封面不显剧名；底排封面整宽铺在左列按钮与
@@ -225,6 +225,13 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
     _push(ExplorePage(store: widget.store));
   }
 
+  /// 音乐入口（左列与顶行搜索框右侧各一）：推音乐页二级页，
+  /// 与点播同需浏览权限。
+  void _openMusic() {
+    if (!_canBrowse) return _noticeNoBrowse();
+    _push(MusicPage(store: widget.store, showBack: true));
+  }
+
   void _openFollow() {
     widget.followUpdater?.trigger();
     _push(
@@ -412,11 +419,11 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
   Widget _topRow(double searchWidth, double width) {
     final colors = Theme.of(context).colorScheme;
     // 窄宽（手机手动电视模式竖屏等）顶行固定件（映果气泡+
-    // 两按钮+时钟气泡+间距）加搜索框必溢出：窄于 760 藏
+    // 三按钮+时钟气泡+间距）加搜索框必溢出：窄于 760 藏
     // 时钟，搜索框再按剩余宽收窄，正常电视宽不变。
     final showClock = width >= 760;
-    // 映果气泡约 118 + 两按钮 80 + 时钟气泡约 160 + 间距 84。
-    final fixedWidth = showClock ? 452.0 : 276.0;
+    // 映果气泡约 118 + 三按钮 120 + 时钟气泡约 160 + 间距 98。
+    final fixedWidth = showClock ? 506.0 : 330.0;
     final effectiveSearchWidth = searchWidth.clamp(
       0.0,
       (width - fixedWidth).clamp(0.0, double.infinity),
@@ -473,6 +480,12 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
             ),
           ),
           const Spacer(),
+          // 音乐入口在搜索框右侧、刷新/主题旁（lei 红笔位置）。
+          BarButton(
+            icon: Icons.music_note,
+            tooltip: tr('音乐'),
+            onPressed: _openMusic,
+          ),
           BarButton(
             icon: Icons.refresh_rounded,
             tooltip: tr('刷新'),
@@ -823,10 +836,10 @@ class _TelevisionHomePageState extends State<TelevisionHomePage> {
       ),
       (Icons.person_outline_rounded, tr('我的'), _openMine, true),
       (
-        Icons.menu_book_outlined,
-        tr('书架'),
-        () => _push(BookshelfPage(store: widget.store)),
-        true,
+        Icons.music_note,
+        tr('音乐'),
+        () => _openMusic(),
+        _canBrowse,
       ),
     ];
     // 按分辨率自适应填满左列：宽随 leftWidth 拉满，高由五

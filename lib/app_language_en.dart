@@ -1672,4 +1672,27 @@ const englishTexts = <String, String>{
       'Boss key pauses on hide and resumes playback when the window returns',
   '云端同步文件缺少版本标识，已中止同步以免覆盖其他设备的更新':
       'The cloud sync file has no version marker; sync was stopped to avoid overwriting updates from other devices',
+  '探索': 'Explore',
+  '每日推荐': 'Daily Mix',
+  '私人漫游': 'Personal Roam',
+  '喜欢的音乐': 'Liked Music',
+  '最近播放': 'Recently Played',
+  '歌曲': 'Songs',
+  '{0} 首': '{0} tracks',
+  '{0} 首 · 点按播放': '{0} tracks · Tap to play',
+  '随机播放一首': 'Play a random track',
+  '在音乐源中搜索': 'Search music sources',
+  '还没有音乐源': 'No music sources yet',
+  '去模块安装带音乐/电台分类的源，装好后回来刷新':
+      'Install a source with a music or radio category in Modules, then come back and refresh',
+  '去模块': 'Go to Modules',
+  '暂无音乐': 'No music yet',
+  '音乐源暂时没有返回条目，稍后刷新试试':
+      'Music sources returned nothing for now. Refresh and try again later',
+  '没有找到相关音乐': 'No matching music found',
+  '换个关键词或分类试试': 'Try another keyword or category',
+  '收藏或播放过的音乐会出现在这里':
+      'Music you like or play will appear here',
+  '收藏的音乐会出现在这里': 'Music you like will appear here',
+  '播放过的音乐会出现在这里': 'Music you play will appear here',
 };

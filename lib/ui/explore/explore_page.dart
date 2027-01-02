@@ -140,7 +140,8 @@ class ExplorePageState extends State<ExplorePage> {
     openPage<void>(context, (_) => BookshelfPage(store: widget.store)),
   );
 
-  /// 分类下一行本源搜索框行高（44 框 + 上下各 6）。
+  /// 手机分类下一行本源搜索框行高（44 框 + 上下各 6）。
+  /// 平板/桌面/电视搜索框已并入分类行，不再占这一行高。
   static const searchRowHeight = 56.0;
 
   void _openGlobalSearch() => unawaited(
@@ -150,30 +151,59 @@ class ExplorePageState extends State<ExplorePage> {
     ),
   );
 
-  /// 分类下一行搜索框：搜本源内容（右上角按钮已改全局搜索）。
-  Widget _searchRow(SourceSite source, double inset, {bool desktop = false}) =>
-      ListenableBuilder(
-        listenable: widget.store,
-        builder: (context, _) => Padding(
-        padding: EdgeInsets.fromLTRB(inset, 6, inset, 6),
-        child: LayoutBuilder(
-          builder: (context, box) => Align(
-            alignment: Alignment.centerLeft,
-            child: RecentSearchField(
-              width: desktop
-                  ? box.maxWidth.clamp(0.0, 420.0)
-                  : box.maxWidth,
-              hint: tr('在 {0} 中搜索', [source.name]),
-              controller: _search,
-              recent: widget.store.recentSearches,
-              onSubmitted: (query) => _searchSubmitted(source, query),
-              onForget: (query) =>
-                  widget.store.forgetSearch(query).catchError((Object _) {}),
+  /// 本源搜索框本体（带最近搜索下拉）：搜本源内容，右上角
+  /// 按钮是全局搜索。手机整行与平板/桌面/电视同行定宽共用，
+  /// 宽度由调用方按可用宽算好传入。
+  Widget _searchField(SourceSite source, double width) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) => RecentSearchField(
+      width: width,
+      hint: tr('在 {0} 中搜索', [source.name]),
+      controller: _search,
+      recent: widget.store.recentSearches,
+      onSubmitted: (query) => _searchSubmitted(source, query),
+      onForget: (query) =>
+          widget.store.forgetSearch(query).catchError((Object _) {}),
+    ),
+  );
+
+  /// 手机分类下一行搜索框：整宽一行，保持不变。
+  Widget _searchRow(SourceSite source, double inset) => Padding(
+    padding: EdgeInsets.fromLTRB(inset, 6, inset, 6),
+    child: LayoutBuilder(
+      builder: (context, box) => _searchField(source, box.maxWidth),
+    ),
+  );
+
+  /// 平板/桌面分类行：分类横滑占余宽，本源搜索框定宽贴右
+  /// 同行，不再另起一行。搜索宽随可用宽收放（宽屏约 300–340，
+  /// 窄宽先收搜索框），并给分类区留至少约 200，横滑区与
+  /// 全部分类按钮不被挤没、行不溢出。rightInset 是搜索框
+  /// 右端距行右端的距离：平板对齐内容边距；桌面分类行在
+  /// SourceBar 内、右侧还有全局搜索等按钮，传 0。
+  Widget _tabsWithSearch(
+    SourceSite source,
+    Widget tabs, {
+    required double rightInset,
+  }) => LayoutBuilder(
+    builder: (context, box) {
+      final desired = (box.maxWidth * 0.38).clamp(220.0, 340.0);
+      final cap = box.maxWidth - 12 - rightInset - 200;
+      return Row(
+        spacing: 12,
+        children: [
+          Expanded(child: tabs),
+          Padding(
+            padding: EdgeInsets.only(right: rightInset),
+            child: _searchField(
+              source,
+              math.min(desired, math.max(160.0, cap)),
             ),
           ),
-        ),
-        ),
+        ],
       );
+    },
+  );
 
   Widget get _bookshelfButton => BarButton(
     appearance: BarAppearance.plain,
@@ -315,8 +345,9 @@ class ExplorePageState extends State<ExplorePage> {
 
   /// 平板顶栏：源名称行 80→52（字号 28→约 22，缩小一号，行中心
   /// 上移），分类行随之上移 28 定格在顶栏下方。顶栏本身不随内容
-  /// 滚动（Column 占位），所以分类行始终 sticky 可点。
-  Widget _padHeader(Widget sourceBar, Widget tabs, Widget searchRow) =>
+  /// 滚动（Column 占位），所以分类行始终 sticky 可点。本源搜索框
+  /// 已并入分类行右端（见 _tabsWithSearch），顶栏只剩两行。
+  Widget _padHeader(Widget sourceBar, Widget tabs) =>
       ValueListenableBuilder<bool>(
         valueListenable: _headerCollapsed,
         builder: (context, collapsed, _) => TweenAnimationBuilder<double>(
@@ -354,7 +385,6 @@ class ExplorePageState extends State<ExplorePage> {
                     ),
                   ),
                   tabs,
-                  searchRow,
                 ],
               ),
             );
@@ -426,12 +456,12 @@ class ExplorePageState extends State<ExplorePage> {
       final categoryTabs = ListenableBuilder(
         listenable: _translationListenable,
         builder: (context, _) => Padding(
-          // 电视分类行左端让给换源按钮（见下 tabs 行），
-          // 分类整体右移，不再贴左上角；其余形态左距由
-          // CategoryTabs.startInset 给。
-          padding: EdgeInsets.only(
-            right: form == FormFactor.phone || desktop ? 0 : inset,
-          ),
+          // 电视分类行左端让给换源按钮与本源搜索框（见下 tabs
+          // 行），分类整体右移，不再贴左上角；其余形态左距由
+          // CategoryTabs.startInset 给。右距：平板/桌面分类行
+          // 右端是本源搜索框（间隙由 _tabsWithSearch 给）、
+          // 电视右端是全局搜索按钮，只留小间隙；手机保持 0。
+          padding: EdgeInsets.only(right: television ? 12 : 0),
           child: CategoryTabs<String>(
             key: _tabsKey,
             startInset: television || desktop ? 0 : inset,
@@ -446,35 +476,47 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         ),
       );
-      // 电视点播顶行：换源按钮在左上角、与分类同行，分类
-      // 右移占余宽。原电视不渲染 SourceBar，换源入口消失；
-      // 空列表与有内容两种状态共用这一行（tabs 两处互斥）。
+      // 电视点播顶行单行：换源按钮、本源搜索框、分类（全部分类
+      // 按钮在分类区左端）、全局搜索依次同行，搜索框在换源与
+      // 分类之间，不再另起一行；分类右移占余宽横滑。搜索框宽
+      // 约 320、窄屏收窄保分类区，遥控方向键可达（与原下一行
+      // 同一 RecentSearchField 焦点节点）。原电视不渲染
+      // SourceBar，换源入口消失；空列表与有内容两种状态共用
+      // 这一行（tabs 两处互斥，GlobalKey 保元素与焦点）。
+      // 平板/桌面：分类行右端同行放本源搜索框（桌面此行经
+      // SourceBar.categories 传入、与源名同行，窄窗堆叠时
+      // 搜索框仍跟分类同行）；手机分类行不变，搜索框在下一行。
       final tabs = television
-          ? Column(
+          ? LayoutBuilder(
               key: _televisionTabsKey,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.only(left: inset, right: 12),
-                      child: _televisionSourceButton(source),
+              builder: (context, box) => Row(
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(left: inset, right: 12),
+                    child: _televisionSourceButton(source),
+                  ),
+                  _searchField(
+                    source,
+                    math.min(320.0, math.max(200.0, box.maxWidth - 560)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: categoryTabs),
+                  Padding(
+                    padding: EdgeInsets.only(right: inset),
+                    child: BarButton(
+                      appearance: BarAppearance.standard,
+                      icon: Icons.search_rounded,
+                      tooltip: tr('全局搜索'),
+                      onPressed: _openGlobalSearch,
                     ),
-                    Expanded(child: categoryTabs),
-                    Padding(
-                      padding: EdgeInsets.only(right: inset),
-                      child: BarButton(
-                        appearance: BarAppearance.standard,
-                        icon: Icons.search_rounded,
-                        tooltip: tr('全局搜索'),
-                        onPressed: _openGlobalSearch,
-                      ),
-                    ),
-                  ],
-                ),
-                _searchRow(source, inset),
-              ],
+                  ),
+                ],
+              ),
             )
+          : desktop
+          ? _tabsWithSearch(source, categoryTabs, rightInset: 0)
+          : form == FormFactor.pad
+          ? _tabsWithSearch(source, categoryTabs, rightInset: inset)
           : categoryTabs;
       final sourceBar = ListenableBuilder(
         listenable: widget.store,
@@ -583,10 +625,7 @@ class ExplorePageState extends State<ExplorePage> {
             child: Column(
               children: [
                 if (!television)
-                  pad
-                      ? _padHeader(sourceBar, tabs, _searchRow(source, inset))
-                      : sourceBar,
-                if (desktop) _searchRow(source, inset, desktop: true),
+                  pad ? _padHeader(sourceBar, tabs) : sourceBar,
               if (television)
                 ListenableBuilder(
                   listenable: explore.feed!,

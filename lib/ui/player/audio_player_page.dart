@@ -853,7 +853,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       ),
       const SizedBox(height: 14),
       _transport(wide: wide, hasSidebar: hasSidebar, sidebarOpen: sidebarOpen),
-      if (wide && !_touch) ...[const SizedBox(height: 14), _volumeBar()],
+      // 音量条全布局显示（参考音乐播放界面：大封面+歌名歌手+
+      // 进度+上一首/暂停/下一首+音量，宽屏右选集）；随机/循环
+      // 会话层无此播放模式、歌词源无数据，均不伪造按钮。
+      const SizedBox(height: 14),
+      _volumeBar(),
       const SizedBox(height: 16),
       _actions(wide: wide),
     ],

@@ -20,8 +20,8 @@ class SourceBar extends StatelessWidget {
   final List<Widget> leading;
   final String source;
   final void Function(BuildContext anchor) onSwitchSource;
-  /// 右上角搜索按钮：全局搜索（本源搜索框在分类下一行，
-  /// 见 ExplorePage 的 RecentSearchField）。
+  /// 右上角搜索按钮：全局搜索（本源搜索框手机在分类下一行、
+  /// 平板/桌面/电视在分类行内，见 ExplorePage）。
   final VoidCallback onOpenSearch;
   final Widget? televisionLeading;
   final Widget? categories;
@@ -159,7 +159,8 @@ class _SourceSelector extends StatelessWidget {
   }
 }
 
-/// 本源搜索框（带最近搜索下拉）：点播分类下一行用。
+/// 本源搜索框（带最近搜索下拉）：点播页用，手机分类下一行
+/// 整宽，平板/桌面/电视分类行内定宽。
 class RecentSearchField extends StatefulWidget {
   const RecentSearchField({
     required this.width,
