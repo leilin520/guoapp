@@ -1106,6 +1106,11 @@ func convertJSONSourceDetailed(text, origin, manualName string) ([]convertedEntr
 				continue
 			}
 			seen[normalized] = true
+			if len(entries) >= cmsBatchMaxSites {
+				// 先查上限再建包：buildCMSModule 要拼 71KB wrapper
+				// 并 goja.Compile，几万条目全建完才报错会被导入放大。
+				return nil, nil, fmt.Errorf("站点过多（超过 %d 个），请拆分订阅后导入", cmsBatchMaxSites)
+			}
 			note := ""
 			if len(value) > 1 {
 				note = "CMS 配置数组，本次全部安装；"

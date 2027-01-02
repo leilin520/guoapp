@@ -210,13 +210,6 @@ class AppearanceSettings extends StatelessWidget {
     final content = _Section(
       title: tr('页面内容'),
       children: [
-        SwitchTile(
-          title: tr('点播页横幅'),
-          subtitle: tr('显示继续观看与今日推荐'),
-          value: store.exploreBanner,
-          onChanged: (value) =>
-              saveSetting(context, () => store.setExploreBanner(value)),
-        ),
         // macOS 固定左侧竖栏，不再提供开关；其余桌面窗口保留选择。
         if (AppScope.formFactorOf(context) == FormFactor.window &&
             !macLayoutPlatform)
@@ -1099,9 +1092,9 @@ class _DockSectionState extends State<_DockSection> {
         label: tr('直播'),
       ),
       NavigationDestination(
-        icon: const Icon(Icons.travel_explore_outlined),
-        selectedIcon: const Icon(Icons.travel_explore_rounded),
-        label: tr('发现'),
+        icon: const Icon(Icons.music_note_outlined),
+        selectedIcon: const Icon(Icons.music_note_rounded),
+        label: tr('音乐'),
       ),
       NavigationDestination(
         icon: const Icon(Icons.bookmark_border_rounded),

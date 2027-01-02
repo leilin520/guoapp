@@ -154,8 +154,11 @@ func bundledIndexEntries() []moduleIndexEntry {
 	modules, _ := readBundledModules()
 	entries := make([]moduleIndexEntry, 0, len(modules))
 	for _, module := range modules {
+		// readBundledModules 只校验 ID，manifest 缺 adult 时
+		// 直接解引用会 panic；缺失按 false。
+		adult := module.manifest.Adult != nil && *module.manifest.Adult
 		entries = append(entries, moduleIndexEntry{ID: module.manifest.ID, Name: module.manifest.Name, Version: module.manifest.Version,
-			Description: module.manifest.Description, API: module.manifest.API, Adult: *module.manifest.Adult, Bundled: true})
+			Description: module.manifest.Description, API: module.manifest.API, Adult: adult, Bundled: true})
 	}
 	// 内置红果短剧是原生 provider，不是 JS 模块，
 	// 同样列在「内置」区，停用后可在此重新加入。

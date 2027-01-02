@@ -36,10 +36,6 @@ class ExploreFeed extends ChangeNotifier {
   Object? _storeSignature;
   List<CatalogCategory>? _tabsCache;
   int _tabsRevision = -1;
-  String? _resumeSource;
-  String? _resumeTab;
-  int _resumeRevision = -1;
-  WatchEntry? _resumeEntry;
   bool _disposed = false;
 
   Listenable get structure => _structure;
@@ -49,27 +45,9 @@ class ExploreFeed extends ChangeNotifier {
   bool get recommending => _tab.id == recommendTab.id;
 
   Object _captureStoreSignature() {
-    final currentSource = store.source;
-    final banner = store.exploreBanner;
-    WatchEntry? resume;
-    if (banner && currentSource.isNotEmpty) {
-      for (final entry in store.history) {
-        if (entry.drama.source == currentSource) {
-          resume = entry;
-          break;
-        }
-      }
-    }
     return (
-      currentSource,
-      banner,
+      store.source,
       store.libraryRevision,
-      resume?.drama.id,
-      resume?.episode,
-      resume?.finished,
-      resume?.drama.episodes,
-      resume?.drama.title,
-      resume?.drama.cover,
       SourceSite.values,
     );
   }
@@ -90,38 +68,11 @@ class ExploreFeed extends ChangeNotifier {
   }
 
   int? rankOf(Drama drama) => rankIn(_tab, drama);
-  WatchEntry? get resume => resumeIn(_tab);
-  Drama? get featured => featuredIn(_tab);
   List<Drama> get items => itemsIn(_tab);
 
   DramaFeed feedOf(CatalogCategory tab) => _feeds[tab.id] ?? _create(tab);
 
   int? rankIn(CatalogCategory tab, Drama drama) => _rankings[tab.id]?[drama.id];
-
-  WatchEntry? resumeIn(CatalogCategory tab) {
-    if (!store.exploreBanner) return null;
-    final source = this.source;
-    final catalog = _catalog;
-    if (source == null || catalog == null) return null;
-    // 继续观看只挂在落地页：有推荐挂推荐，否则挂源的第一个
-    // 真实分类（分类未到时是占位「全部」，到达后随之迁移）。
-    final home = catalog.recommends
-        ? recommendTab.id
-        : catalog.categories.first.id;
-    if (tab.id != home) return null;
-    final revision = store.libraryRevision;
-    if (_resumeSource == source.id &&
-        _resumeTab == tab.id &&
-        _resumeRevision == revision) {
-      return _resumeEntry;
-    }
-    _resumeSource = source.id;
-    _resumeTab = tab.id;
-    _resumeRevision = revision;
-    return _resumeEntry = store.history
-        .where((entry) => entry.drama.source == source.id)
-        .firstOrNull;
-  }
 
   /// 青少年模式过滤限制级源条目（当前源本身限制级时 store.source
   /// 已自动切走，这里再挡同列表里混入的其他限制级源内容）。
@@ -132,15 +83,8 @@ class ExploreFeed extends ChangeNotifier {
         ]
       : items;
 
-  Drama? featuredIn(CatalogCategory tab) =>
-      store.exploreBanner && tab.id == recommendTab.id && resumeIn(tab) == null
-      ? _visible(_feeds[tab.id]?.items ?? const <Drama>[]).firstOrNull
-      : null;
-
-  List<Drama> itemsIn(CatalogCategory tab) {
-    final items = _visible(_feeds[tab.id]?.items ?? const <Drama>[]);
-    return featuredIn(tab) == null ? items : items.skip(1).toList();
-  }
+  List<Drama> itemsIn(CatalogCategory tab) =>
+      _visible(_feeds[tab.id]?.items ?? const <Drama>[]);
 
   void select(String id) {
     if (id == _tab.id) return;
@@ -166,10 +110,6 @@ class ExploreFeed extends ChangeNotifier {
     _dropFeeds();
     _tabsCache = null;
     _tabsRevision = -1;
-    _resumeSource = null;
-    _resumeTab = null;
-    _resumeRevision = -1;
-    _resumeEntry = null;
     if (id.isEmpty) {
       _catalog = null;
       return;

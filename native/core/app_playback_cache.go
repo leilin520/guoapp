@@ -1117,10 +1117,15 @@ func (stream *nativeStreamServer) servePlaybackCacheCold(ctx context.Context, wr
 				writer.Header().Set("Content-Range",
 					fmt.Sprintf("bytes %d-%d/%d", start, writeEnd, total))
 			}
-		} else if ranged {
+		} else if ranged && writeEnd >= start {
 			writer.Header().Set("Content-Length", strconv.FormatInt(writeEnd-start+1, 10))
 			writer.Header().Set("Content-Range",
 				fmt.Sprintf("bytes %d-%d/*", start, writeEnd))
+		} else if ranged {
+			// 开区间 Range 且总长未知（chunked）：writeEnd=-1，
+			// 不能写负 Content-Length / bytes N--1/*，只报起点。
+			writer.Header().Set("Content-Range",
+				fmt.Sprintf("bytes %d-/*", start))
 		}
 		if ranged {
 			writer.WriteHeader(http.StatusPartialContent)

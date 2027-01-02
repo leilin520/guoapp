@@ -10,6 +10,9 @@ struct NetworkChanges {
   guint debounce_source = 0;
   gboolean foreground = TRUE;
   gboolean pending = FALSE;
+  // 切网代次：networkId 只填 connectivity 名时 full->full 切网
+  // 与基线相同会被 Dart 去重吞掉，带代次后每次信号都不同。
+  guint generation = 0;
 };
 
 const char* ConnectivityName(GNetworkConnectivity connectivity) {
@@ -42,8 +45,10 @@ FlValue* SnapshotValue(NetworkChanges* self, const char* reason,
   fl_value_set_string_take(value, "timestampMs",
                            fl_value_new_int(g_get_real_time() / 1000));
   fl_value_set_string_take(value, "resumed", fl_value_new_bool(resumed));
+  g_autofree gchar* network_id =
+      g_strdup_printf("%s#%u", connectivity, self->generation);
   fl_value_set_string_take(value, "networkId",
-                           fl_value_new_string(connectivity));
+                           fl_value_new_string(network_id));
   fl_value_set_string_take(value, "transports", fl_value_new_list());
   fl_value_set_string_take(value, "proxy", fl_value_new_string(""));
   fl_value_set_string_take(value, "connectivity",
@@ -82,7 +87,9 @@ void Schedule(NetworkChanges* self) {
 void NetworkChangedCallback(GNetworkMonitor* /*monitor*/,
                             gboolean /*network_available*/,
                             gpointer user_data) {
-  Schedule(static_cast<NetworkChanges*>(user_data));
+  auto* self = static_cast<NetworkChanges*>(user_data);
+  ++self->generation;
+  Schedule(self);
 }
 
 void WindowActiveCallback(GtkWindow* window, GParamSpec* /*pspec*/,

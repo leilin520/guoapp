@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -30,7 +31,7 @@ import (
 var (
 	lvguoInitOnce sync.Once
 	lvguoInitErr  error
-	lvguoReady    bool
+	lvguoReady    atomic.Bool
 )
 
 func lvguoCall(dataDir, action string, params map[string]any) (any, error) {
@@ -72,7 +73,7 @@ func lvguoInit(dataDir string) error {
 	if _, err := lvguoParse(C.lvguo_init(cConfig)); err != nil {
 		return err
 	}
-	lvguoReady = true
+	lvguoReady.Store(true)
 	lvguoStartLocalAPI()
 	return nil
 }
@@ -97,7 +98,7 @@ func lvguoStartLocalAPI() {
 }
 
 func hongguoCoreRevive() {
-	if lvguoReady {
+	if lvguoReady.Load() {
 		C.lvguo_media_revive()
 	}
 }

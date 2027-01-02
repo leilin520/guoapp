@@ -806,8 +806,16 @@ func (stream *nativeStreamServer) serveCachedSegment(ctx context.Context, writer
 	if end >= start {
 		writer.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	}
-	if ranged && snap.total >= 0 {
-		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, snap.total))
+	if ranged && (snap.total >= 0 || start > 0) {
+		// 总长未知（chunked 分片下载中）但从偏移处喂数据时也必须
+		// 回 206，否则播放器按完整分片从 0 解析会错位。
+		if snap.total >= 0 {
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, snap.total))
+		} else if end >= start {
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/*", start, end))
+		} else {
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-/*", start))
+		}
 		writer.WriteHeader(http.StatusPartialContent)
 	} else {
 		writer.WriteHeader(http.StatusOK)

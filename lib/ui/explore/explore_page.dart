@@ -17,6 +17,7 @@ import '../shell/page_transition.dart';
 import '../../page_animation.dart';
 import '../detail/detail_page.dart';
 import '../reader/bookshelf_page.dart';
+import '../search/global_search_page.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
@@ -28,7 +29,6 @@ import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
-import 'explore_hero.dart';
 import 'source_actions.dart';
 import 'source_welcome.dart';
 
@@ -93,6 +93,7 @@ class ExplorePageState extends State<ExplorePage> {
   Future<void> refresh() async {
     final scroll = _activeScroll;
     if (scroll != null && scroll.hasClients) scroll.jumpTo(0);
+    AppShellState.showBars();
     _headerCollapsed.value = false;
     await _explore?.refresh();
   }
@@ -117,6 +118,7 @@ class ExplorePageState extends State<ExplorePage> {
     if (id != _explore!.tab.id) {
       _explore!.select(id);
       _syncHeaderCollapsed();
+      _showBarsIfAtTop();
       return;
     }
     final scroll = _activeScroll;
@@ -136,6 +138,41 @@ class ExplorePageState extends State<ExplorePage> {
   void _openBookshelf() => unawaited(
     openPage<void>(context, (_) => BookshelfPage(store: widget.store)),
   );
+
+  /// 分类下一行本源搜索框行高（44 框 + 上下各 6）。
+  static const searchRowHeight = 56.0;
+
+  void _openGlobalSearch() => unawaited(
+    openPage<void>(
+      context,
+      (_) => GlobalSearchPage(store: widget.store, showBack: true),
+    ),
+  );
+
+  /// 分类下一行搜索框：搜本源内容（右上角按钮已改全局搜索）。
+  Widget _searchRow(SourceSite source, double inset, {bool desktop = false}) =>
+      ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) => Padding(
+        padding: EdgeInsets.fromLTRB(inset, 6, inset, 6),
+        child: LayoutBuilder(
+          builder: (context, box) => Align(
+            alignment: Alignment.centerLeft,
+            child: RecentSearchField(
+              width: desktop
+                  ? box.maxWidth.clamp(0.0, 420.0)
+                  : box.maxWidth,
+              hint: tr('在 {0} 中搜索', [source.name]),
+              controller: _search,
+              recent: widget.store.recentSearches,
+              onSubmitted: (query) => _searchSubmitted(source, query),
+              onForget: (query) =>
+                  widget.store.forgetSearch(query).catchError((Object _) {}),
+            ),
+          ),
+        ),
+        ),
+      );
 
   Widget get _bookshelfButton => BarButton(
     appearance: BarAppearance.plain,
@@ -219,6 +256,7 @@ class ExplorePageState extends State<ExplorePage> {
     if (value != null) {
       explore.select(value);
       _syncHeaderCollapsed();
+      _showBarsIfAtTop();
     }
   }
 
@@ -236,6 +274,17 @@ class ExplorePageState extends State<ExplorePage> {
     _shown = shown;
     if (deferred && switched) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _toTop());
+  }
+
+  /// 手机切分类后新页在顶部（第一行封面完全显示）才放出
+  /// 源名行；回到滑过的分类保持隐藏（lei 2027-01-02）。
+  void _showBarsIfAtTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scroll = _activeScroll;
+      final offset = scroll != null && scroll.hasClients ? scroll.offset : 0.0;
+      if (offset <= 0.5) AppShellState.showBars();
+    });
   }
 
   /// 内容滚动驱动顶栏收缩。用阈值迟滞（>72 收、<12 放）而不是
@@ -266,7 +315,7 @@ class ExplorePageState extends State<ExplorePage> {
   /// 平板顶栏：源名称行 80→52（字号 28→约 22，缩小一号，行中心
   /// 上移），分类行随之上移 28 定格在顶栏下方。顶栏本身不随内容
   /// 滚动（Column 占位），所以分类行始终 sticky 可点。
-  Widget _padHeader(Widget sourceBar, Widget tabs) =>
+  Widget _padHeader(Widget sourceBar, Widget tabs, Widget searchRow) =>
       ValueListenableBuilder<bool>(
         valueListenable: _headerCollapsed,
         builder: (context, collapsed, _) => TweenAnimationBuilder<double>(
@@ -304,6 +353,7 @@ class ExplorePageState extends State<ExplorePage> {
                     ),
                   ),
                   tabs,
+                  searchRow,
                 ],
               ),
             );
@@ -399,14 +449,29 @@ class ExplorePageState extends State<ExplorePage> {
       // 右移占余宽。原电视不渲染 SourceBar，换源入口消失；
       // 空列表与有内容两种状态共用这一行（tabs 两处互斥）。
       final tabs = television
-          ? Row(
+          ? Column(
               key: _televisionTabsKey,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: EdgeInsets.only(left: inset, right: 12),
-                  child: _televisionSourceButton(source),
+                Row(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(left: inset, right: 12),
+                      child: _televisionSourceButton(source),
+                    ),
+                    Expanded(child: categoryTabs),
+                    Padding(
+                      padding: EdgeInsets.only(right: inset),
+                      child: BarButton(
+                        appearance: BarAppearance.standard,
+                        icon: Icons.search_rounded,
+                        tooltip: tr('全局搜索'),
+                        onPressed: _openGlobalSearch,
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(child: categoryTabs),
+                _searchRow(source, inset),
               ],
             )
           : categoryTabs;
@@ -415,13 +480,8 @@ class ExplorePageState extends State<ExplorePage> {
         builder: (context, _) => SourceBar(
           source: source.name,
           categories: desktop ? tabs : null,
-          searchController: _search,
-          recentSearches: widget.store.recentSearches,
-          onForgetSearch: (query) =>
-              widget.store.forgetSearch(query).catchError((Object _) {}),
           onSwitchSource: (anchor) => pickSource(anchor, widget.store),
-          onOpenSearch: () => openSearch(context, widget.store, source),
-          onSearchSubmitted: (query) => _searchSubmitted(source, query),
+          onOpenSearch: _openGlobalSearch,
           leading: [
             if (widget.store.blurCoversButton)
               if (CoverBlurScope.of(context) case final blur?)
@@ -456,7 +516,7 @@ class ExplorePageState extends State<ExplorePage> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(
-                      top: CategoryTabs.phoneHeight,
+                      top: CategoryTabs.phoneHeight + searchRowHeight,
                     ),
                     child: _pagerView(explore, inset, tabs),
                   ),
@@ -475,7 +535,8 @@ class ExplorePageState extends State<ExplorePage> {
                           child: SizedBox(
                             height:
                                 PageHeader.phoneHeight +
-                                CategoryTabs.phoneHeight,
+                                CategoryTabs.phoneHeight +
+                                searchRowHeight,
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -484,6 +545,7 @@ class ExplorePageState extends State<ExplorePage> {
                                   child: sourceBar,
                                 ),
                                 tabs,
+                                _searchRow(source, inset),
                               ],
                             ),
                           ),
@@ -517,8 +579,10 @@ class ExplorePageState extends State<ExplorePage> {
             child: Column(
               children: [
                 if (!television)
-                  pad ? _padHeader(sourceBar, tabs) : sourceBar,
-                if (!television && !desktop && !pad) tabs,
+                  pad
+                      ? _padHeader(sourceBar, tabs, _searchRow(source, inset))
+                      : sourceBar,
+                if (desktop) _searchRow(source, inset, desktop: true),
               if (television)
                 ListenableBuilder(
                   listenable: explore.feed!,
@@ -662,6 +726,7 @@ class ExplorePageState extends State<ExplorePage> {
       if (page != null && page >= 0 && page < pages.length) {
         explore.select(pages[page].id);
         _syncHeaderCollapsed();
+        _showBarsIfAtTop();
       }
     }
     return false;
@@ -722,7 +787,6 @@ class ExplorePageState extends State<ExplorePage> {
     ScrollController scroll,
     GlobalKey<PullRefreshState> refreshKey,
   ) {
-    final hero = _hero(explore, tab);
     final items = explore.itemsIn(tab);
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     if (feed.items.isEmpty) {
@@ -743,7 +807,6 @@ class ExplorePageState extends State<ExplorePage> {
         explore,
         tab,
         feed,
-        hero,
         items,
         inset,
         television,
@@ -788,7 +851,6 @@ class ExplorePageState extends State<ExplorePage> {
     ExploreFeed explore,
     CatalogCategory tab,
     DramaFeed feed,
-    Widget? hero,
     List<Drama> items,
     double inset,
     bool television,
@@ -798,13 +860,6 @@ class ExplorePageState extends State<ExplorePage> {
     ScrollController controller,
     GlobalKey<PullRefreshState> refreshKey,
   ) {
-    final heroSection = hero == null
-        ? const SizedBox(key: ValueKey('none'), width: double.infinity)
-        : Padding(
-            key: hero.key,
-            padding: EdgeInsets.fromLTRB(inset, phone ? 12 : 16, inset, 0),
-            child: hero,
-          );
     final scroll = CustomScrollView(
       controller: controller,
       dragStartBehavior: AppScope.dragStartOf(context),
@@ -819,18 +874,6 @@ class ExplorePageState extends State<ExplorePage> {
             padding: const EdgeInsets.only(top: 8),
             sliver: SliverToBoxAdapter(child: tabs),
           ),
-        SliverToBoxAdapter(
-          child: television
-              ? heroSection
-              : _HeroSlot(
-                  key: ValueKey(tab.id),
-                  hasHero: hero != null,
-                  child: FadeSwitcher(
-                    alignment: Alignment.topCenter,
-                    child: heroSection,
-                  ),
-                ),
-        ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
           sliver: DramaSliverGrid(
@@ -838,7 +881,7 @@ class ExplorePageState extends State<ExplorePage> {
             rankOf: (drama) => explore.rankIn(tab, drama),
             watchedOf: (drama) => widget.store.watched(drama.id) != null,
             autofocus:
-                television && hero == null && ShellForeground.of(context),
+                television && ShellForeground.of(context),
             showScore: tab.id != recommendTab.id,
             exploreBlur: true,
             onOpen: _open,
@@ -872,7 +915,11 @@ class ExplorePageState extends State<ExplorePage> {
         Positioned(
           left: 0,
           right: 0,
-          top: phone ? PageHeader.phoneHeight : 0,
+          top: phone
+              ? PageHeader.phoneHeight +
+                    CategoryTabs.phoneHeight +
+                    searchRowHeight
+              : 0,
           child: SlideOnScroll(
             distance: -PageHeader.phoneHeight,
             child: IgnorePointer(
@@ -895,105 +942,6 @@ class ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  Widget? _hero(ExploreFeed explore, CatalogCategory tab) {
-    if (explore.resumeIn(tab) case final entry?) {
-      final drama = entry.drama;
-      final total = drama.episodes;
-      final next = entry.finished && entry.episode < total
-          ? entry.episode + 1
-          : entry.episode;
-      return ExploreHero(
-        key: ValueKey(('resume', drama.id)),
-        drama: drama,
-        kicker: tr('继续观看'),
-        meta: total > 0
-            ? tr('看到第 {0} 集 · 共 {1} 集', [entry.episode, total])
-            : tr('看到第 {0} 集', [entry.episode]),
-        progress: total > 0 ? entry.episode / total : null,
-        action: tr('继续第 {0} 集', [next]),
-        onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
-      );
-    }
-    if (explore.featuredIn(tab) case final drama?) {
-      return ExploreHero(
-        key: ValueKey(('featured', drama.id)),
-        drama: drama,
-        kicker: tr('今日推荐'),
-        meta: [
-          if (drama.category.isNotEmpty) drama.category,
-          if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-        ].join(' · '),
-        action: tr('立即观看'),
-        onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
-      );
-    }
-    return null;
-  }
-}
-
-class _HeroSlot extends StatefulWidget {
-  const _HeroSlot({super.key, required this.hasHero, required this.child});
-  final bool hasHero;
-  final Widget child;
-
-  @override
-  State<_HeroSlot> createState() => _HeroSlotState();
-}
-
-class _HeroSlotState extends State<_HeroSlot>
-    with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    value: widget.hasHero ? 1 : 0,
-  );
-  late final _curve = CurvedAnimation(
-    parent: _controller,
-    curve: Motion.enter,
-    reverseCurve: Motion.exit,
-  );
-
-  @override
-  void didUpdateWidget(covariant _HeroSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.hasHero == widget.hasHero) return;
-    final duration = Motion.of(context, Motion.long);
-    if (duration == Duration.zero) {
-      _controller.value = widget.hasHero ? 1 : 0;
-      return;
-    }
-    _controller.duration = duration;
-    if (widget.hasHero) {
-      unawaited(_controller.forward());
-    } else {
-      unawaited(_controller.reverse());
-    }
-  }
-
-  @override
-  void dispose() {
-    _curve.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _curve,
-    child: widget.child,
-    builder: (context, child) {
-      final factor = _curve.value.clamp(0.0, 1.0);
-      return ClipRect(
-        clipBehavior: factor >= 1 ? Clip.none : Clip.hardEdge,
-        child: Align(
-          alignment: Alignment.topCenter,
-          heightFactor: factor >= 1 ? null : factor,
-          child: child,
-        ),
-      );
-    },
-  );
 }
 
 class _ExploreContent extends StatefulWidget {

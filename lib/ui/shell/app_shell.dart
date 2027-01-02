@@ -43,7 +43,7 @@ import '../widgets/notice_bar.dart';
 enum AppTab {
   explore('点播', Icons.explore_outlined, Icons.explore),
   live('直播', Icons.live_tv_outlined, Icons.live_tv_rounded),
-  discover('发现', Icons.travel_explore_outlined, Icons.travel_explore_rounded),
+  discover('音乐', Icons.music_note_outlined, Icons.music_note_rounded),
   follow('收藏', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
 
@@ -178,6 +178,10 @@ class AppShellState extends State<AppShell>
     if (shell._tab != tab) shell._select(tab);
     return true;
   }
+
+  /// 手机点播切分类/刷新回顶部时把源名行放出来（滚动通知
+  /// 不会为新分类页的零偏移补发）。
+  static void showBars() => _current?._settleBars(0);
 
   bool get _isTelevision =>
       mounted && AppScope.formFactorOf(context) == FormFactor.television;
@@ -355,8 +359,25 @@ class AppShellState extends State<AppShell>
 
   bool _scrolled(ScrollNotification notification) {
     final metrics = notification.metrics;
+    // 手机点播（lei 2027-01-02）：往下滑与往上滑一样，封面不进
+    // 分类栏——下滑不露源名行（切换按钮），分类栏钉在顶部，
+    // 直到滑回顶部、第一行封面完全显示才把源名行放出来。
+    final phoneExplore =
+        _tab == AppTab.explore &&
+        AppScope.formFactorOf(context) == FormFactor.phone;
+    // 只认点播页自身的滚动：搜索最近下拉、详情页等同标签内
+    // 其他滚动不驱动顶栏，免得选最近搜索时源名行被藏掉。
+    if (phoneExplore &&
+        notification.context?.findAncestorWidgetOfExactType<ExplorePage>() ==
+            null) {
+      return false;
+    }
     if (metrics.axis != Axis.vertical) {
-      if (notification is ScrollStartNotification && metrics is PageMetrics) {
+      // 横滑切分类不直接放出源名行：新分类页在顶部时由
+      // ExplorePage 调 showBars，滑过的分类保持隐藏。
+      if (!phoneExplore &&
+          notification is ScrollStartNotification &&
+          metrics is PageMetrics) {
         _settleBars(0);
       }
       return false;
@@ -366,12 +387,20 @@ class AppShellState extends State<AppShell>
     } else if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta ?? 0;
       final before = metrics.extentBefore;
+      if (phoneExplore && delta < 0) {
+        if (before <= 0.5) _settleBars(0);
+        return false;
+      }
       final next = (_bars.value + delta / PageHeader.phoneHeight).clamp(
         0.0,
         (before / PageHeader.phoneHeight).clamp(0.0, 1.0),
       );
       if (next != _bars.value) _bars.value = next;
     } else if (notification is ScrollEndNotification) {
+      if (phoneExplore) {
+        _settleBars(metrics.extentBefore <= 0.5 ? 0 : 1);
+        return false;
+      }
       final hide =
           _bars.value >= .5 && metrics.extentBefore >= PageHeader.phoneHeight;
       _settleBars(hide ? 1 : 0);

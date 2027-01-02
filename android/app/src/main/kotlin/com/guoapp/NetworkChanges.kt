@@ -119,6 +119,10 @@ class NetworkChanges(
     /** Activity onPause 调用：后台暂停发事件，只记待补发。 */
     fun onBackground() {
         foreground = false
+        // 防抖窗口内切后台：摘掉防抖的同时记待补发，否则
+        // onForeground 无 pending 可补、事件永久丢失。
+        // flush 自带 snapshotKey 去重，无变化时不发。
+        if (pendingReason == null) pendingReason = lastReason
         mainHandler.removeCallbacks(debounceRunnable)
     }
 

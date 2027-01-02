@@ -12,10 +12,6 @@ class SourceBar extends StatelessWidget {
     required this.source,
     required this.onSwitchSource,
     required this.onOpenSearch,
-    required this.onSearchSubmitted,
-    this.searchController,
-    this.recentSearches = const [],
-    this.onForgetSearch,
     this.televisionLeading,
     this.categories,
     this.leading = const [],
@@ -24,11 +20,9 @@ class SourceBar extends StatelessWidget {
   final List<Widget> leading;
   final String source;
   final void Function(BuildContext anchor) onSwitchSource;
+  /// 右上角搜索按钮：全局搜索（本源搜索框在分类下一行，
+  /// 见 ExplorePage 的 RecentSearchField）。
   final VoidCallback onOpenSearch;
-  final ValueChanged<String> onSearchSubmitted;
-  final TextEditingController? searchController;
-  final List<String> recentSearches;
-  final ValueChanged<String>? onForgetSearch;
   final Widget? televisionLeading;
   final Widget? categories;
   final List<Widget> actions;
@@ -37,11 +31,10 @@ class SourceBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
     final television = form == FormFactor.television;
-    final hint = tr('在 {0} 中搜索', [source]);
     final search = BarButton(
       appearance: television ? BarAppearance.standard : BarAppearance.accent,
       icon: Icons.search_rounded,
-      tooltip: hint,
+      tooltip: tr('全局搜索'),
       onPressed: onOpenSearch,
     );
     return switch (form) {
@@ -57,7 +50,6 @@ class SourceBar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, box) {
             final stacked = box.maxWidth < 920;
-            final searchWidth = (box.maxWidth * .23).clamp(220.0, 420.0);
             return Column(
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
@@ -80,17 +72,7 @@ class SourceBar extends StatelessWidget {
                           : categories ?? const SizedBox.shrink(),
                     ),
                     ...leading,
-                    if (box.maxWidth >= 460)
-                      _RecentSearchField(
-                        width: searchWidth,
-                        hint: hint,
-                        controller: searchController,
-                        recent: recentSearches,
-                        onSubmitted: onSearchSubmitted,
-                        onForget: onForgetSearch,
-                      )
-                    else
-                      search,
+                    search,
                     ...actions,
                   ],
                 ),
@@ -177,8 +159,9 @@ class _SourceSelector extends StatelessWidget {
   }
 }
 
-class _RecentSearchField extends StatefulWidget {
-  const _RecentSearchField({
+/// 本源搜索框（带最近搜索下拉）：点播分类下一行用。
+class RecentSearchField extends StatefulWidget {
+  const RecentSearchField({
     required this.width,
     required this.hint,
     required this.controller,
@@ -194,10 +177,10 @@ class _RecentSearchField extends StatefulWidget {
   final ValueChanged<String>? onForget;
 
   @override
-  State<_RecentSearchField> createState() => _RecentSearchFieldState();
+  State<RecentSearchField> createState() => _RecentSearchFieldState();
 }
 
-class _RecentSearchFieldState extends State<_RecentSearchField> {
+class _RecentSearchFieldState extends State<RecentSearchField> {
   final _ownController = TextEditingController();
   final _focus = FocusNode();
   final _overlay = OverlayPortalController()..show();

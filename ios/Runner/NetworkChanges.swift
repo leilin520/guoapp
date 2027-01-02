@@ -60,6 +60,10 @@ final class NetworkChanges {
       object: nil, queue: .main
     ) { [weak self] _ in
       self?.foreground = false
+      if self?.debounceWorkItem != nil {
+        // 防抖窗口内切后台：记待补发，回前台 flush（自带去重）。
+        self?.pendingChange = true
+      }
       self?.debounceWorkItem?.cancel()
       self?.debounceWorkItem = nil
     })

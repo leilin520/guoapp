@@ -10,6 +10,8 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.IOException
 import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,7 +50,25 @@ object LoopbackHttp {
      */
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
+            // 按跳分流：回环 host 直连（绝不能走系统/VPN 代理），
+            // 重定向到外网时逐跳委托系统默认选择器，避免外网
+            // 请求被固定 NO_PROXY 绕过代理策略直连。
+            .proxySelector(object : ProxySelector() {
+                override fun select(uri: URI): List<Proxy> =
+                    if (uri.host in loopbackHosts) {
+                        listOf(Proxy.NO_PROXY)
+                    } else {
+                        ProxySelector.getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
+                    }
+
+                override fun connectFailed(
+                    uri: URI,
+                    sa: SocketAddress,
+                    ioe: IOException,
+                ) {
+                    ProxySelector.getDefault()?.connectFailed(uri, sa, ioe)
+                }
+            })
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

@@ -50,7 +50,6 @@ const _movedTexts = {'themeColor', 'ignoredUpdate'};
 const _backupFlagDefaults = {
   'followSystemColor': true,
   'televisionKeyboard': false,
-  'exploreBanner': true,
   'pureBlack': false,
   'translateContent': false,
   'blurCoversButton': true,
@@ -912,7 +911,6 @@ class LocalStore extends ChangeNotifier {
   }
 
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
-  bool get exploreBanner => _backupFlag('exploreBanner');
   bool get pureBlack => _backupFlag('pureBlack');
 
   /// 自定义背景图（files.root 下的文件名，空 = 无）与图片不透明度。
@@ -1352,7 +1350,6 @@ class LocalStore extends ChangeNotifier {
   );
   Future<void> setTelevisionKeyboard(bool value) =>
       _setting('televisionKeyboard', value);
-  Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setBackgroundImage(String name) =>
       _setting('backgroundImage', name);
