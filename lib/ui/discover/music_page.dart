@@ -30,6 +30,8 @@ import '../widgets/status_view.dart';
 const _musicWords = [
   '音乐',
   '音樂',
+  '音源',
+  '落雪',
   '电台',
   '電台',
   '音频',
@@ -409,7 +411,7 @@ class _MusicPageState extends State<MusicPage> {
 
   Widget _emptySource() => StatusView(
     title: tr('还没有音乐源'),
-    message: tr('去模块安装带音乐/电台分类的源，装好后回来刷新'),
+    message: tr('去模块安装带音乐/电台分类的源，或在模块手动导入落雪音乐源 JS，装好后回来刷新'),
     icon: Icons.music_note_outlined,
     action: tr('去模块'),
     autofocus: AppScope.of(context).television,

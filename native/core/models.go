@@ -87,6 +87,9 @@ type Chapter struct {
 	ContentKind    string          `json:"contentKind,omitempty"`
 	Images         any             `json:"images,omitempty"`
 	Content        string          `json:"content,omitempty"`
+	// Lyric 是音频章节的同步歌词（LRC 文本），落雪源/音乐源
+	// 在详情里带出，播放页优先于 LRCLIB 匹配。
+	Lyric string `json:"lyric,omitempty"`
 }
 
 func (c Chapter) EpisodeString(fallback int) string {

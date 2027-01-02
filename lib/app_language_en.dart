@@ -1683,8 +1683,8 @@ const englishTexts = <String, String>{
   '随机播放一首': 'Play a random track',
   '在音乐源中搜索': 'Search music sources',
   '还没有音乐源': 'No music sources yet',
-  '去模块安装带音乐/电台分类的源，装好后回来刷新':
-      'Install a source with a music or radio category in Modules, then come back and refresh',
+  '去模块安装带音乐/电台分类的源，或在模块手动导入落雪音乐源 JS，装好后回来刷新':
+      'Install a source with a music or radio category in Modules, or import an LX Music source JS manually, then come back and refresh',
   '去模块': 'Go to Modules',
   '暂无音乐': 'No music yet',
   '音乐源暂时没有返回条目，稍后刷新试试':

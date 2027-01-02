@@ -23,12 +23,48 @@ const (
 	moduleRedirectLimit = 512
 )
 
+// moduleInvoker 支持返回 Promise 的导出（落雪源 handler 必须
+// 返回 Promise）：goja 的微任务队列在顶层调用返回时排空，
+// lx.request 又是同步回调，所以 Promise 只差几轮微任务就能
+// 落定。invoker 先把结果暂存并返回哨兵，Go 侧轮询 __poll
+// （每轮进出 goja 排空一轮微任务 + 泵一轮定时器）直到落定。
+const modulePendingSentinel = "\x00yingguo-pending\x00"
+
+// modulePendingSentinelJS 是哨兵的 JS 转义形态，避免 NUL
+// 字节直接进 goja 源码。
+const modulePendingSentinelJS = `\u0000yingguo-pending\u0000`
+
 var moduleInvoker = goja.MustCompile("module-invoker", `(function(exports) {
+	var pending = null;
 	return function(name, encoded) {
+		if (name === "__poll") {
+			if (typeof globalThis.__pumpTimers === "function") globalThis.__pumpTimers();
+			if (!pending) return JSON.stringify(null);
+			if (!pending.done) return "`+modulePendingSentinelJS+`";
+			var settled = pending;
+			pending = null;
+			if (settled.error) throw settled.error;
+			return settled.value;
+		}
 		var target = exports[name];
 		if (typeof target !== "function") throw new Error("模块未导出函数 " + name);
 		var result = target.apply(exports, JSON.parse(encoded));
-		if (result instanceof Promise) throw new Error("模块函数 " + name + " 不能是异步函数");
+		if (result instanceof Promise) {
+			pending = { done: false, value: "", error: null };
+			var slot = pending;
+			result.then(function(value) {
+				slot.done = true;
+				try {
+					slot.value = JSON.stringify(value === undefined ? null : value);
+				} catch (e) {
+					slot.error = e;
+				}
+			}, function(error) {
+				slot.done = true;
+				slot.error = error || new Error("站源异步任务失败");
+			});
+			return "`+modulePendingSentinelJS+`";
+		}
 		return JSON.stringify(result === undefined ? null : result);
 	};
 })`, true)
@@ -344,7 +380,27 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 		instance.vm.Interrupt(ctx.Err())
 		close(interrupted)
 	})
-	value, err := instance.invoke(goja.Undefined(), instance.vm.ToValue(function), instance.vm.ToValue(string(encoded)))
+	invoke := func(name, payload string) (string, error) {
+		value, err := instance.invoke(goja.Undefined(), instance.vm.ToValue(name), instance.vm.ToValue(payload))
+		if err != nil {
+			return "", err
+		}
+		return value.String(), nil
+	}
+	raw, err := invoke(function, string(encoded))
+	// Promise 导出轮询：每轮 __poll 进出 goja 排空微任务队列。
+	// 同步回调的源几轮即落定；上限防源挂在永不回调的等待上。
+	for round := 0; err == nil && raw == modulePendingSentinel; round++ {
+		if round >= 1000 {
+			err = errors.New("站源异步任务长时间未完成")
+			break
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+			break
+		}
+		raw, err = invoke("__poll", "[]")
+	}
 	if !stop() {
 		<-interrupted
 		instance.vm.ClearInterrupt()
@@ -352,7 +408,6 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return moduleError(ctx, err)
 	}
-	raw := value.String()
 	if len(raw) > ProviderMaxBodyBytes {
 		return errors.New("站源返回的数据过大")
 	}

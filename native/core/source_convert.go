@@ -266,7 +266,7 @@ func convertSourcePackagesDetailedDepth(raw []byte, origin, manualName string, d
 		}
 		return nil, nil, errors.New("这是接口返回的 XML/HTML，不是源配置；请直接填 CMS 接口地址，或导入 .js 源 / CMS 配置 JSON")
 	}
-	if looksLikeJSSource(text) || hasSourceExtension(origin, ".js") {
+	if looksLikeJSSource(text) || looksLikeLXSource(text) || hasSourceExtension(origin, ".js") {
 		pkg, err := convertJSSourceNamed(text, origin, manualName, "")
 		if err != nil {
 			return nil, nil, err
@@ -280,7 +280,7 @@ func convertSourcePackagesDetailedDepth(raw []byte, origin, manualName string, d
 			return convertSourcePackagesDetailedDepth(decoded, origin, manualName, depth+1)
 		}
 	}
-	return nil, nil, errors.New("无法识别的源格式：支持 .zip 模块包、JS 爬虫源（var spider）、DRpy 规则（var rule，js: 子集）、MacCMS 配置/接口、Python 源与 TVBox 配置 JSON")
+	return nil, nil, errors.New("无法识别的源格式：支持 .zip 模块包、JS 爬虫源（var spider）、DRpy 规则（var rule，js: 子集）、落雪音乐源（LX Music 自定义源 JS）、MacCMS 配置/接口、Python 源与 TVBox 配置 JSON")
 }
 
 func isHTTPOrigin(origin string) bool {
@@ -407,6 +407,8 @@ func convertedModuleID(kind, name, seed string) string {
 		prefix = "rule-"
 	case convertedKindCMS:
 		prefix = "cms-"
+	case convertedKindLX:
+		prefix = "lx-"
 	}
 	sum := sha256.Sum256([]byte(kind + "\n" + name + "\n" + seed))
 	hash := hex.EncodeToString(sum[:])[:10]
@@ -491,6 +493,11 @@ func convertJSSourceNamedSearch(source, origin, name, ext string, searchable int
 }
 
 func convertJSSourceNamedSearchFrom(source, origin, name, ext string, searchable int, convertedFrom string) ([]byte, error) {
+	// 落雪音乐源先识别：它也是 .js，但结构与爬虫源完全不同
+	// （globalThis.lx 事件取链），走专用转换（source_lx.go）。
+	if looksLikeLXSource(source) {
+		return convertLXSourceNamed(source, origin, name)
+	}
 	if esModulePattern.MatchString(source) {
 		return nil, errors.New("ES module 语法的 JS 源暂不支持转换安装，请改用 var spider / var rule / module.exports 形态")
 	}

@@ -218,6 +218,28 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 			cipher.NewCBCDecrypter(block, vector).CryptBlocks(sealed, sealed)
 			return bytesValue(sealed), nil
 		},
+		// ECB 原始分块（无填充）：落雪源 utils.crypto.aesEncrypt
+		// 的 aes-*-ecb 模式用，PKCS7 填充由 JS 侧处理。
+		"aesEcbEncrypt": func(key, data goja.Value) (goja.Value, error) {
+			block, plain, err := moduleECB(bytesOf(key), bytesOf(data))
+			if err != nil {
+				return nil, err
+			}
+			for offset := 0; offset < len(plain); offset += aes.BlockSize {
+				block.Encrypt(plain[offset:], plain[offset:])
+			}
+			return bytesValue(plain), nil
+		},
+		"aesEcbDecrypt": func(key, data goja.Value) (goja.Value, error) {
+			block, sealed, err := moduleECB(bytesOf(key), bytesOf(data))
+			if err != nil {
+				return nil, err
+			}
+			for offset := 0; offset < len(sealed); offset += aes.BlockSize {
+				block.Decrypt(sealed[offset:], sealed[offset:])
+			}
+			return bytesValue(sealed), nil
+		},
 		"gzip": func(data goja.Value) (goja.Value, error) {
 			var packed bytes.Buffer
 			writer := moduleGzipWriterPool.Get().(*gzip.Writer)
@@ -314,6 +336,17 @@ func moduleCBC(key, iv, data []byte) (cipher.Block, []byte, []byte, error) {
 		return nil, nil, nil, errors.New("AES 向量或数据长度无效")
 	}
 	return block, iv, data, nil
+}
+
+func moduleECB(key, data []byte) (cipher.Block, []byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, nil, errors.New("AES 密钥长度无效")
+	}
+	if len(data)%aes.BlockSize != 0 {
+		return nil, nil, errors.New("AES 数据长度无效")
+	}
+	return block, data, nil
 }
 
 func moduleGCM(key, nonce []byte) (cipher.AEAD, []byte, error) {
