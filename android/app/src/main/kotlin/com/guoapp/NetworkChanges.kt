@@ -70,7 +70,7 @@ class NetworkChanges(
 
     private val proxyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_PROXY_CHANGE) schedule("proxy")
+            if (intent.action == ACTION_PROXY_CHANGE) schedule("proxy")
         }
     }
 
@@ -86,7 +86,7 @@ class NetworkChanges(
         lastEmittedKey = snapshotKey()
         runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
         runCatching {
-            val filter = IntentFilter(Intent.ACTION_PROXY_CHANGE)
+            val filter = IntentFilter(ACTION_PROXY_CHANGE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 // 系统代理广播；EXPORTED 才能收到系统发送的广播，
                 // 伪造广播至多触发一次快照比对，无副作用。
@@ -206,5 +206,7 @@ class NetworkChanges(
     companion object {
         const val CHANNEL_NAME = "duanju/network_changes"
         private const val DEBOUNCE_MS = 250L
+        // Intent 无此常量（在 android.net.Proxy 且为隐藏 API），用广播 action 字面量。
+        private const val ACTION_PROXY_CHANGE = "android.intent.action.PROXY_CHANGE"
     }
 }
